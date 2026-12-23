@@ -1,0 +1,35 @@
+import rateLimit from 'express-rate-limit';
+
+export function createGeneralRateLimiter() {
+  const windowMs = Number(process.env.RATE_LIMIT_WINDOW_MS ?? 15 * 60 * 1000);
+  const max = Number(process.env.RATE_LIMIT_MAX_REQUESTS ?? 300);
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: () => process.env.NODE_ENV === 'test',
+    message: {
+      success: false,
+      code: 'RATE_LIMIT_EXCEEDED',
+      message: 'Too many requests, please try again later.',
+    },
+  });
+}
+
+export function createAuthRateLimiter() {
+  const windowMs = Number(process.env.RATE_LIMIT_WINDOW_MS ?? 15 * 60 * 1000);
+  const max = Number(process.env.AUTH_RATE_LIMIT_MAX_REQUESTS ?? 30);
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: () => process.env.NODE_ENV === 'test',
+    message: {
+      success: false,
+      code: 'AUTH_RATE_LIMIT_EXCEEDED',
+      message: 'Too many authentication attempts, please try again later.',
+    },
+  });
+}

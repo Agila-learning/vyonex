@@ -1,0 +1,40 @@
+{
+  "expo": {
+    "name": "VYONEX",
+    "slug": "vyonex-user",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "vyonex",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.vyonex.user",
+      "buildNumber": "1",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "VYONEX uses the camera to record business pitch and creator videos.",
+        "NSMicrophoneUsageDescription": "VYONEX uses the microphone when recording creator videos and audio.",
+        "NSPhotoLibraryUsageDescription": "VYONEX accesses your photo library to upload profile photos, project attachments, and business videos."
+      }
+    },
+    "android": {
+      "package": "com.vyonex.user",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#14213D"
+      },
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO"
+      ]
+    },
+    "plugins": ["expo-secure-store"],
+    "extra": {
+      "environment": "production"
+    }
+  }
+}

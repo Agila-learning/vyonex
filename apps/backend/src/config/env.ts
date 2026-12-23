@@ -1,0 +1,267 @@
+import crypto from 'crypto';
+import path from 'path';
+import dotenv from 'dotenv';
+import { z } from 'zod';
+
+dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+
+const PLACEHOLDER_PATTERNS = [
+  'replace_with',
+  'changeme',
+  'dev_secret',
+  'test_secret',
+  '<',
+  'example',
+];
+
+function containsPlaceholderSecret(value: string): boolean {
+  const lower = value.toLowerCase();
+  return PLACEHOLDER_PATTERNS.some((p) => lower.includes(p));
+}
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(5000),
+  API_PREFIX: z.string().default('/api/v1'),
+  MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
+  MONGODB_MAX_POOL_SIZE: z.coerce.number().int().min(2).max(200).optional(),
+  MONGODB_MIN_POOL_SIZE: z.coerce.number().int().min(0).max(50).default(2),
+  MONGODB_SOCKET_TIMEOUT_MS: z.coerce.number().int().min(5000).max(120000).default(45000),
+  MONGODB_SERVER_SELECTION_TIMEOUT_MS: z.coerce.number().int().min(3000).max(60000).default(20000),
+  JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
+  JWT_REFRESH_SECRET: z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
+  ACCESS_TOKEN_EXPIRY: z.string().default('15m'),
+  REFRESH_TOKEN_EXPIRY: z.string().default('7d'),
+  ADMIN_MFA_REQUIRED: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true' || v === '1'),
+  CLIENT_ORIGINS: z
+    .string()
+    .default('http://localhost:5173,http://localhost:8081,http://localhost:8082,http://localhost:19006'),
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
+  RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(300),
+  AUTH_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(30),
+  SEED_ADMIN_EMAIL: z.string().email().optional(),
+  SEED_ADMIN_PASSWORD: z.string().min(8).optional(),
+  SEED_ADMIN_NAME: z.string().min(2).optional(),
+  STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
+  LOCAL_STORAGE_DIR: z.string().default('uploads'),
+  MAX_VIDEO_SIZE_MB: z.coerce.number().positive().default(200),
+  MAX_IMAGE_SIZE_MB: z.coerce.number().positive().default(10),
+  PUBLIC_BASE_URL: z.string().default('http://localhost:5000'),
+  S3_BUCKET: z.string().optional(),
+  S3_REGION: z.string().optional(),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
+  S3_ENDPOINT: z.string().optional(),
+  CDN_BASE_URL: z.string().optional(),
+  CLOUDFRONT_KEY_PAIR_ID: z.string().optional(),
+  CLOUDFRONT_PRIVATE_KEY: z.string().optional(),
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  RAZORPAY_PLAN_ID_MONTHLY: z.string().optional(),
+  RAZORPAY_MODE: z.enum(['test', 'live']).default('test'),
+  TRANSLATION_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined ? true : v === 'true' || v === '1')),
+  TRANSLATION_PROVIDER: z.enum(['OPENAI', 'GOOGLE', 'AWS', 'DISABLED', 'MOCK']).default('OPENAI'),
+  TRANSCRIPTION_PROVIDER: z.enum(['OPENAI', 'GOOGLE', 'AWS', 'DISABLED', 'MOCK']).default('OPENAI'),
+  TTS_PROVIDER: z.enum(['OPENAI', 'GOOGLE', 'AWS', 'DISABLED', 'MOCK']).default('OPENAI'),
+  TRANSLATION_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
+  ENABLE_IN_PROCESS_WORKERS: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === 'true' || v === '1')),
+  WORKER_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().min(5000).max(300000).default(30000),
+  OPENAI_API_KEY: z.string().optional(),
+  GOOGLE_CLOUD_PROJECT_ID: z.string().optional(),
+  GOOGLE_APPLICATION_CREDENTIALS: z.string().optional(),
+  FFMPEG_PATH: z.string().optional(),
+  SENTRY_DSN: z.string().optional(),
+  ALERT_WEBHOOK_URL: z.string().optional(),
+  METRICS_AUTH_TOKEN: z.string().optional(),
+});
+
+export interface AppEnv {
+  NODE_ENV: 'development' | 'test' | 'staging' | 'production';
+  PORT: number;
+  API_PREFIX: string;
+  MONGODB_URI: string;
+  MONGODB_MAX_POOL_SIZE: number;
+  MONGODB_MIN_POOL_SIZE: number;
+  MONGODB_SOCKET_TIMEOUT_MS: number;
+  MONGODB_SERVER_SELECTION_TIMEOUT_MS: number;
+  JWT_ACCESS_SECRET: string;
+  JWT_REFRESH_SECRET: string;
+  ACCESS_TOKEN_EXPIRY: string;
+  REFRESH_TOKEN_EXPIRY: string;
+  ADMIN_MFA_REQUIRED: boolean;
+  CLIENT_ORIGINS_LIST: string[];
+  RATE_LIMIT_WINDOW_MS: number;
+  RATE_LIMIT_MAX_REQUESTS: number;
+  AUTH_RATE_LIMIT_MAX_REQUESTS: number;
+  SEED_ADMIN_EMAIL?: string;
+  SEED_ADMIN_PASSWORD?: string;
+  SEED_ADMIN_NAME?: string;
+  STORAGE_PROVIDER: 'local' | 's3';
+  LOCAL_STORAGE_DIR: string;
+  MAX_VIDEO_SIZE_MB: number;
+  MAX_IMAGE_SIZE_MB: number;
+  PUBLIC_BASE_URL: string;
+  S3_BUCKET?: string;
+  S3_REGION?: string;
+  S3_ACCESS_KEY_ID?: string;
+  S3_SECRET_ACCESS_KEY?: string;
+  S3_ENDPOINT?: string;
+  CDN_BASE_URL?: string;
+  CLOUDFRONT_KEY_PAIR_ID?: string;
+  CLOUDFRONT_PRIVATE_KEY?: string;
+  RAZORPAY_KEY_ID?: string;
+  RAZORPAY_KEY_SECRET?: string;
+  RAZORPAY_WEBHOOK_SECRET?: string;
+  RAZORPAY_PLAN_ID_MONTHLY?: string;
+  RAZORPAY_MODE: 'test' | 'live';
+  TRANSLATION_ENABLED: boolean;
+  TRANSLATION_PROVIDER: 'OPENAI' | 'GOOGLE' | 'AWS' | 'DISABLED' | 'MOCK';
+  TRANSCRIPTION_PROVIDER: 'OPENAI' | 'GOOGLE' | 'AWS' | 'DISABLED' | 'MOCK';
+  TTS_PROVIDER: 'OPENAI' | 'GOOGLE' | 'AWS' | 'DISABLED' | 'MOCK';
+  TRANSLATION_WORKER_CONCURRENCY: number;
+  ENABLE_IN_PROCESS_WORKERS: boolean;
+  WORKER_HEARTBEAT_INTERVAL_MS: number;
+  OPENAI_API_KEY?: string;
+  GOOGLE_CLOUD_PROJECT_ID?: string;
+  GOOGLE_APPLICATION_CREDENTIALS?: string;
+  FFMPEG_PATH?: string;
+  SENTRY_DSN?: string;
+  ALERT_WEBHOOK_URL?: string;
+  METRICS_AUTH_TOKEN?: string;
+  INSTANCE_ID: string;
+}
+
+const INSTANCE_ID = `${process.env.HOSTNAME || 'node'}-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
+let cachedEnv: AppEnv | null = null;
+
+function validateStrictEnvironment(env: AppEnv): void {
+  if (env.NODE_ENV !== 'production' && env.NODE_ENV !== 'staging') {
+    return;
+  }
+
+  const errors: string[] = [];
+
+  if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) {
+    errors.push('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct in staging/production');
+  }
+  if (containsPlaceholderSecret(env.JWT_ACCESS_SECRET) || containsPlaceholderSecret(env.JWT_REFRESH_SECRET)) {
+    errors.push('JWT secrets cannot contain placeholder/default substrings in staging/production');
+  }
+  if (env.CLIENT_ORIGINS_LIST.length === 0 || env.CLIENT_ORIGINS_LIST.includes('*')) {
+    errors.push('CLIENT_ORIGINS must list explicit allowed origins without wildcard (*) in staging/production');
+  }
+  if (env.MONGODB_URI.includes('vyonex_test')) {
+    errors.push('Staging/Production cannot connect to the vyonex_test database');
+  }
+
+  if (env.NODE_ENV === 'staging' && env.RAZORPAY_MODE === 'live') {
+    errors.push('RAZORPAY_MODE=live is forbidden in staging environment');
+  }
+
+  if (env.NODE_ENV === 'production') {
+    if (!env.PUBLIC_BASE_URL.startsWith('https://')) {
+      errors.push('PUBLIC_BASE_URL must use https:// in production');
+    }
+    if (env.STORAGE_PROVIDER !== 's3' || !env.S3_BUCKET || !env.S3_REGION) {
+      errors.push('STORAGE_PROVIDER=s3 with S3_BUCKET and S3_REGION is required in production');
+    }
+    if (env.MONGODB_URI.includes('127.0.0.1') || env.MONGODB_URI.includes('localhost')) {
+      errors.push('Production MONGODB_URI must point to MongoDB Atlas, not localhost');
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`Strict ${env.NODE_ENV} environment validation failed: ${errors.join('; ')}`);
+  }
+}
+
+export function getEnv(): AppEnv {
+  if (cachedEnv) return cachedEnv;
+
+  const parsed = envSchema.safeParse(process.env);
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Invalid environment configuration: ${details}`);
+  }
+
+  const data = parsed.data;
+  const isProdLike = data.NODE_ENV === 'production' || data.NODE_ENV === 'staging';
+
+  const resolved: AppEnv = {
+    NODE_ENV: data.NODE_ENV,
+    PORT: data.PORT,
+    API_PREFIX: data.API_PREFIX.startsWith('/') ? data.API_PREFIX : `/${data.API_PREFIX}`,
+    MONGODB_URI: data.MONGODB_URI,
+    MONGODB_MAX_POOL_SIZE: data.MONGODB_MAX_POOL_SIZE ?? (isProdLike ? 25 : 10),
+    MONGODB_MIN_POOL_SIZE: data.MONGODB_MIN_POOL_SIZE,
+    MONGODB_SOCKET_TIMEOUT_MS: data.MONGODB_SOCKET_TIMEOUT_MS,
+    MONGODB_SERVER_SELECTION_TIMEOUT_MS: data.MONGODB_SERVER_SELECTION_TIMEOUT_MS,
+    JWT_ACCESS_SECRET: data.JWT_ACCESS_SECRET,
+    JWT_REFRESH_SECRET: data.JWT_REFRESH_SECRET,
+    ACCESS_TOKEN_EXPIRY: data.ACCESS_TOKEN_EXPIRY,
+    REFRESH_TOKEN_EXPIRY: data.REFRESH_TOKEN_EXPIRY,
+    ADMIN_MFA_REQUIRED: data.ADMIN_MFA_REQUIRED ?? false,
+    CLIENT_ORIGINS_LIST: data.CLIENT_ORIGINS.split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+    RATE_LIMIT_WINDOW_MS: data.RATE_LIMIT_WINDOW_MS,
+    RATE_LIMIT_MAX_REQUESTS: data.RATE_LIMIT_MAX_REQUESTS,
+    AUTH_RATE_LIMIT_MAX_REQUESTS: data.AUTH_RATE_LIMIT_MAX_REQUESTS,
+    SEED_ADMIN_EMAIL: data.SEED_ADMIN_EMAIL,
+    SEED_ADMIN_PASSWORD: data.SEED_ADMIN_PASSWORD,
+    SEED_ADMIN_NAME: data.SEED_ADMIN_NAME,
+    STORAGE_PROVIDER: data.STORAGE_PROVIDER,
+    LOCAL_STORAGE_DIR: data.LOCAL_STORAGE_DIR,
+    MAX_VIDEO_SIZE_MB: data.MAX_VIDEO_SIZE_MB,
+    MAX_IMAGE_SIZE_MB: data.MAX_IMAGE_SIZE_MB,
+    PUBLIC_BASE_URL: data.PUBLIC_BASE_URL.replace(/\/+$/, ''),
+    S3_BUCKET: data.S3_BUCKET,
+    S3_REGION: data.S3_REGION,
+    S3_ACCESS_KEY_ID: data.S3_ACCESS_KEY_ID,
+    S3_SECRET_ACCESS_KEY: data.S3_SECRET_ACCESS_KEY,
+    S3_ENDPOINT: data.S3_ENDPOINT,
+    CDN_BASE_URL: data.CDN_BASE_URL?.replace(/\/+$/, ''),
+    CLOUDFRONT_KEY_PAIR_ID: data.CLOUDFRONT_KEY_PAIR_ID,
+    CLOUDFRONT_PRIVATE_KEY: data.CLOUDFRONT_PRIVATE_KEY,
+    RAZORPAY_KEY_ID: data.RAZORPAY_KEY_ID,
+    RAZORPAY_KEY_SECRET: data.RAZORPAY_KEY_SECRET,
+    RAZORPAY_WEBHOOK_SECRET: data.RAZORPAY_WEBHOOK_SECRET,
+    RAZORPAY_PLAN_ID_MONTHLY: data.RAZORPAY_PLAN_ID_MONTHLY,
+    RAZORPAY_MODE: data.RAZORPAY_MODE,
+    TRANSLATION_ENABLED: data.TRANSLATION_ENABLED,
+    TRANSLATION_PROVIDER: data.TRANSLATION_PROVIDER,
+    TRANSCRIPTION_PROVIDER: data.TRANSCRIPTION_PROVIDER,
+    TTS_PROVIDER: data.TTS_PROVIDER,
+    TRANSLATION_WORKER_CONCURRENCY: data.TRANSLATION_WORKER_CONCURRENCY,
+    ENABLE_IN_PROCESS_WORKERS: data.ENABLE_IN_PROCESS_WORKERS ?? !isProdLike,
+    WORKER_HEARTBEAT_INTERVAL_MS: data.WORKER_HEARTBEAT_INTERVAL_MS,
+    OPENAI_API_KEY: data.OPENAI_API_KEY,
+    GOOGLE_CLOUD_PROJECT_ID: data.GOOGLE_CLOUD_PROJECT_ID,
+    GOOGLE_APPLICATION_CREDENTIALS: data.GOOGLE_APPLICATION_CREDENTIALS,
+    FFMPEG_PATH: data.FFMPEG_PATH,
+    SENTRY_DSN: data.SENTRY_DSN,
+    ALERT_WEBHOOK_URL: data.ALERT_WEBHOOK_URL,
+    METRICS_AUTH_TOKEN: data.METRICS_AUTH_TOKEN,
+    INSTANCE_ID,
+  };
+
+  validateStrictEnvironment(resolved);
+  cachedEnv = resolved;
+  return cachedEnv;
+}
+
+export function resetEnvCache(): void {
+  cachedEnv = null;
+}

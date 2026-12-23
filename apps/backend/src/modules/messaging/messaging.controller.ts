@@ -1,0 +1,173 @@
+import { Request, Response } from 'express';
+import { sendSuccess } from '../../common/utils/apiResponse';
+import { asyncHandler } from '../../common/utils/asyncHandler';
+import { messagingService } from './messaging.service';
+
+export const messagingController = {
+  listConversations: asyncHandler(async (req: Request, res: Response) => {
+    const q = req.query as unknown as {
+      search?: string;
+      archived?: string;
+      page: number;
+      limit: number;
+    };
+    const result = await messagingService.listConversations(req.auth!.userId, q);
+    return sendSuccess(res, result, 'Conversations retrieved');
+  }),
+
+  createOrGetDirectConversation: asyncHandler(async (req: Request, res: Response) => {
+    const conv = await messagingService.createOrGetDirectConversation(
+      req.auth!.userId,
+      req.body.participantId,
+    );
+    return sendSuccess(res, conv, 'Direct conversation ready', 201);
+  }),
+
+  getConversation: asyncHandler(async (req: Request, res: Response) => {
+    const conv = await messagingService.getConversation(
+      String(req.params.id),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, conv, 'Conversation retrieved');
+  }),
+
+  updateConversation: asyncHandler(async (req: Request, res: Response) => {
+    const conv = await messagingService.updateConversationPreferences(
+      String(req.params.id),
+      req.auth!.userId,
+      req.body,
+    );
+    return sendSuccess(res, conv, 'Conversation updated');
+  }),
+
+  markRead: asyncHandler(async (req: Request, res: Response) => {
+    const result = await messagingService.markConversationRead(
+      String(req.params.id),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, result, 'Conversation marked as read');
+  }),
+
+  archive: asyncHandler(async (req: Request, res: Response) => {
+    const archived = req.body?.archived !== false;
+    const conv = await messagingService.updateConversationPreferences(
+      String(req.params.id),
+      req.auth!.userId,
+      { isArchived: archived },
+    );
+    return sendSuccess(res, conv, archived ? 'Conversation archived' : 'Conversation unarchived');
+  }),
+
+  mute: asyncHandler(async (req: Request, res: Response) => {
+    const muted = req.body?.muted !== false;
+    const conv = await messagingService.updateConversationPreferences(
+      String(req.params.id),
+      req.auth!.userId,
+      { isMuted: muted },
+    );
+    return sendSuccess(res, conv, muted ? 'Conversation muted' : 'Conversation unmuted');
+  }),
+
+  deletePersonalView: asyncHandler(async (req: Request, res: Response) => {
+    await messagingService.deleteConversationForMe(String(req.params.id), req.auth!.userId);
+    return sendSuccess(res, { deleted: true }, 'Conversation removed from personal inbox');
+  }),
+
+  listMessages: asyncHandler(async (req: Request, res: Response) => {
+    const q = req.query as unknown as { before?: string; q?: string; limit: number };
+    const result = await messagingService.listMessages(
+      String(req.params.id),
+      req.auth!.userId,
+      q,
+    );
+    return sendSuccess(res, result, 'Messages retrieved');
+  }),
+
+  sendMessage: asyncHandler(async (req: Request, res: Response) => {
+    const msg = await messagingService.sendMessage({
+      conversationId: String(req.params.id),
+      senderId: req.auth!.userId,
+      content: req.body.content,
+      type: req.body.type,
+      replyToMessageId: req.body.replyToMessageId,
+      clientMessageId: req.body.clientMessageId,
+    });
+    return sendSuccess(res, msg, 'Message sent', 201);
+  }),
+
+  editMessage: asyncHandler(async (req: Request, res: Response) => {
+    const msg = await messagingService.editMessage(
+      String(req.params.messageId),
+      req.auth!.userId,
+      req.body.content,
+    );
+    return sendSuccess(res, msg, 'Message edited');
+  }),
+
+  deleteMessage: asyncHandler(async (req: Request, res: Response) => {
+    const msg = await messagingService.deleteMessage(
+      String(req.params.messageId),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, msg, 'Message deleted');
+  }),
+
+  addReaction: asyncHandler(async (req: Request, res: Response) => {
+    const msg = await messagingService.addReaction(
+      String(req.params.messageId),
+      req.auth!.userId,
+      req.body.emoji,
+    );
+    return sendSuccess(res, msg, 'Reaction added');
+  }),
+
+  removeReaction: asyncHandler(async (req: Request, res: Response) => {
+    const msg = await messagingService.removeReaction(
+      String(req.params.messageId),
+      req.auth!.userId,
+      req.body?.emoji,
+    );
+    return sendSuccess(res, msg, 'Reaction removed');
+  }),
+
+  reportMessage: asyncHandler(async (req: Request, res: Response) => {
+    const report = await messagingService.reportMessage({
+      messageId: String(req.params.messageId),
+      reporterId: req.auth!.userId,
+      reason: req.body.reason,
+      details: req.body.details,
+    });
+    return sendSuccess(res, report, 'Message reported for moderation review', 201);
+  }),
+
+  getProjectChat: asyncHandler(async (req: Request, res: Response) => {
+    const conv = await messagingService.initializeOrGetProjectChat(
+      String(req.params.projectId),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, conv, 'Project chat retrieved');
+  }),
+
+  initializeProjectChat: asyncHandler(async (req: Request, res: Response) => {
+    const conv = await messagingService.initializeOrGetProjectChat(
+      String(req.params.projectId),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, conv, 'Project chat initialized', 201);
+  }),
+
+  getPresence: asyncHandler(async (req: Request, res: Response) => {
+    const raw = String(req.query.userIds ?? '');
+    const userIds = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const list = await messagingService.getPresenceForUsers(userIds);
+    return sendSuccess(res, list, 'Presence retrieved');
+  }),
+
+  updatePresencePrivacy: asyncHandler(async (req: Request, res: Response) => {
+    const updated = await messagingService.updatePresencePrivacy(req.auth!.userId, req.body);
+    return sendSuccess(res, updated, 'Presence preferences updated');
+  }),
+};

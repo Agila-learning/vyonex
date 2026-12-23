@@ -1,0 +1,2337 @@
+import {
+  AccountRole,
+  AccountStatus,
+  AdminAuditLogEntry,
+  AdminDashboardSummary,
+  AdminMessagingAnalyticsSummary,
+  AdminProjectAnalyticsSummary,
+  AdminRewardAnalyticsSummary,
+  AdminSponsorshipAnalyticsSummary,
+  AdminSubscriptionAnalyticsSummary,
+  AdminTranslationAnalyticsSummary,
+  AffiliateCommissionItem,
+  AffiliateLinkItem,
+  AffiliateProgramItem,
+  ApiErrorDetail,
+  ApiErrorResponse,
+  ApiResponse,
+  ApplicationStatus,
+  AuthSessionResponse,
+  AuthTokens,
+  BrandAnalyticsDashboard,
+  BrandProfileItem,
+  CampaignAgreementItem,
+  CampaignApplicationItem,
+  CampaignApplicationStatus,
+  CampaignAttachment,
+  CampaignCollaborationItem,
+  CampaignCompensationType,
+  CampaignDeliverableItem,
+  CampaignDiscoverySection,
+  CampaignInvitationItem,
+  CampaignNegotiationItem,
+  CampaignPaymentItem,
+  CampaignPaymentStatus,
+  CampaignReportItem,
+  CampaignStatus,
+  CampaignSubmissionItem,
+  CampaignWorkMode,
+  CommissionStatus,
+  CompensationType,
+  ContentReportItem,
+  ContentReportStatus,
+  ContentReportTargetType,
+  ConversationItem,
+  CreateSubscriptionCheckoutResult,
+  CreatorAnalyticsDashboard,
+  CreatorProfileItem,
+  CursorPaginatedResponse,
+  DeliverableStatus,
+  DiscoverResponse,
+  ExperienceLevel,
+  ExperienceAppStatus,
+  FeatureEntitlementRule,
+  FollowUserItem,
+  FraudCaseStatus,
+  HealthCheckResponse,
+  LanguagePreferenceItem,
+  MessageItem,
+  MessageReportItem,
+  MessageType,
+  MilestoneStatus,
+  ModerationHistoryEntry,
+  NotificationItem,
+  PaginatedResponse,
+  PaymentMethodCategory,
+  PermissionDefinition,
+  PermissionKey,
+  PlatformVideoAnalyticsSummary,
+  PredefinedReaction,
+  ProfessionalProfile,
+  ProjectApplicationItem,
+  ProjectAttachment,
+  ProjectCollaboratorItem,
+  ProjectDetailResponse,
+  ProjectDiscoverySection,
+  ProjectInvitationItem,
+  ProjectItem,
+  ProjectMilestoneItem,
+  ProjectParticipationRole,
+  ProjectPlatformConfig,
+  ProjectReportItem,
+  ProjectStatus,
+  ProjectTaskItem,
+  ProjectUpdateItem,
+  ProjectWorkspaceResponse,
+  RedemptionStatus,
+  ReferralCampaign,
+  ReferralRecord,
+  ReferralSummaryResponse,
+  RewardAchievement,
+  RewardCatalogCategory,
+  RewardCatalogItem,
+  RewardCoupon,
+  RewardDashboardResponse,
+  RewardExperienceApplication,
+  RewardFraudCase,
+  RewardLevelConfig,
+  RewardLevelKey,
+  RewardPlatformConfig,
+  RewardPointRule,
+  RewardRedemption,
+  RewardTransaction,
+  RewardWallet,
+  RoleDefinition,
+  SocialPlatform,
+  SponsorshipCampaignItem,
+  SponsorshipPlatformConfigItem,
+  SubscriptionHistoryEntry,
+  SubscriptionInvoiceItem,
+  SubscriptionMandateItem,
+  SubscriptionPaymentItem,
+  SubscriptionPlanItem,
+  SubscriptionPlanTier,
+  SubscriptionPlatformConfigItem,
+  SubscriptionRefundItem,
+  SubscriptionStatus,
+  SubscriptionTrialItem,
+  TaskPriority,
+  TaskStatus,
+  TranscriptVersionItem,
+  TranslationJobItem,
+  TranslationJobStatus,
+  TranslationLanguage,
+  TranslationLanguageCode,
+  TranslationProviderConfigItem,
+  TranslationReportItem,
+  TranslationStyle,
+  TranslationUsageHistoryItem,
+  TranslationUsageSummary,
+  TtsVoiceProfile,
+  UserEntitlementSnapshot,
+  UserPresenceInfo,
+  UserProfile,
+  UserRewardAchievement,
+  UserSubscriptionItem,
+  VideoAnalyticsEventType,
+  VideoAnalyticsSummary,
+  VideoCategory,
+  VideoCommentItem,
+  VideoFeedTab,
+  VideoItem,
+  VideoStatus,
+  VideoTranscriptItem,
+  VideoTranslationItem,
+  VideoTranslationOverviewResponse,
+  SubtitleCue,
+  WorkMode,
+} from '@vyonex/shared-types';
+
+export type { AuthTokens };
+
+export interface TokenStorage {
+  getTokens(): Promise<AuthTokens | null> | AuthTokens | null;
+  setTokens(tokens: AuthTokens): Promise<void> | void;
+  clearTokens(): Promise<void> | void;
+}
+
+export class MemoryTokenStorage implements TokenStorage {
+  private tokens: AuthTokens | null = null;
+
+  getTokens(): AuthTokens | null {
+    return this.tokens;
+  }
+
+  setTokens(tokens: AuthTokens): void {
+    this.tokens = tokens;
+  }
+
+  clearTokens(): void {
+    this.tokens = null;
+  }
+}
+
+export class VyonexApiError extends Error {
+  public readonly status: number;
+  public readonly code: string;
+  public readonly errors?: ApiErrorDetail[];
+  public readonly requestId?: string;
+
+  constructor(params: {
+    message: string;
+    status: number;
+    code: string;
+    errors?: ApiErrorDetail[];
+    requestId?: string;
+  }) {
+    super(params.message);
+    this.name = 'VyonexApiError';
+    this.status = params.status;
+    this.code = params.code;
+    this.errors = params.errors;
+    this.requestId = params.requestId;
+  }
+}
+
+export interface VyonexClientConfig {
+  baseUrl: string;
+  timeoutMs?: number;
+  tokenStorage?: TokenStorage;
+  onAuthFailure?: () => void;
+}
+
+export interface RegisterPayload {
+  fullName: string;
+  email: string;
+  password: string;
+  phoneNumber?: string;
+  preferredLanguage?: string;
+  referralCode?: string;
+  roles?: AccountRole[];
+}
+
+export interface LoginPayload {
+  email: string;
+  password: string;
+}
+
+export interface UpdateProfilePayload {
+  fullName?: string;
+  phoneNumber?: string;
+  businessName?: string;
+  industry?: string;
+  bio?: string;
+  website?: string;
+  preferredLanguage?: string;
+  location?: {
+    country?: string;
+    state?: string;
+    city?: string;
+  };
+  interests?: string[];
+  skills?: string[];
+  onboardingCompleted?: boolean;
+}
+
+export interface AdminUserQuery {
+  page?: number;
+  limit?: number;
+  search?: string;
+  role?: AccountRole;
+  status?: AccountStatus;
+}
+
+export interface AdminUpdateUserPayload {
+  fullName?: string;
+  status?: AccountStatus;
+  isVerified?: boolean;
+  roles?: AccountRole[];
+  reason?: string;
+}
+
+export interface CreateVideoPayload {
+  title: string;
+  description: string;
+  category: VideoCategory;
+  hashtags?: string[];
+  originalLanguage?: string;
+  durationSeconds?: number;
+}
+
+export interface UpdateVideoPayload {
+  title?: string;
+  description?: string;
+  category?: VideoCategory;
+  hashtags?: string[];
+  originalLanguage?: string;
+  status?: 'ARCHIVED';
+}
+
+export interface VideoFeedQuery {
+  tab?: VideoFeedTab;
+  cursor?: string;
+  limit?: number;
+  category?: VideoCategory;
+  language?: string;
+}
+
+export interface DiscoverQueryParams {
+  q?: string;
+  type?: 'all' | 'videos' | 'users' | 'companies' | 'hashtags';
+  category?: VideoCategory;
+  industry?: string;
+  location?: string;
+  language?: string;
+  role?: AccountRole;
+  limit?: number;
+}
+
+export interface ProjectDiscoveryQuery {
+  section?: ProjectDiscoverySection;
+  q?: string;
+  category?: string;
+  industry?: string;
+  location?: string;
+  workMode?: WorkMode;
+  compensationType?: CompensationType;
+  experienceLevel?: ExperienceLevel;
+  skill?: string;
+  duration?: string;
+  minBudget?: number;
+  maxBudget?: number;
+  status?: 'PUBLISHED' | 'IN_PROGRESS' | 'COMPLETED';
+  sort?: 'recent' | 'budget_high' | 'applicants' | 'deadline';
+  page?: number;
+  limit?: number;
+}
+
+export interface CreateProjectPayload {
+  title: string;
+  shortDescription: string;
+  detailedDescription: string;
+  category: string;
+  industry?: string;
+  requiredSkills?: string[];
+  location?: { country?: string; state?: string; city?: string };
+  workMode?: WorkMode;
+  budgetRange?: { min?: number; max?: number; currency?: string };
+  compensationType?: CompensationType;
+  expectedDuration: string;
+  collaboratorsNeeded?: number;
+  requiredRoles: ProjectParticipationRole[];
+  experienceLevel?: ExperienceLevel;
+  startDate?: string;
+  applicationDeadline?: string;
+  attachments?: Array<Omit<ProjectAttachment, 'id'> & { id?: string }>;
+  visibility?: 'PUBLIC' | 'INVITE_ONLY' | 'PRIVATE';
+  status?: 'DRAFT' | 'PUBLISHED';
+  allowMultipleApplicationsPerUser?: boolean;
+}
+
+export interface SubmitProjectApplicationPayload {
+  appliedRole: ProjectParticipationRole;
+  introduction: string;
+  relevantExperience: string;
+  portfolioLinks?: string[];
+  attachments?: Array<Omit<ProjectAttachment, 'id'> & { id?: string }>;
+  expectedCompensation?: string;
+  availability: string;
+}
+
+export class VyonexApiClient {
+  private baseUrl: string;
+  private timeoutMs: number;
+  private tokenStorage: TokenStorage;
+  private onAuthFailure?: () => void;
+  private refreshInFlight: Promise<AuthTokens | null> | null = null;
+
+  constructor(config: VyonexClientConfig) {
+    this.baseUrl = config.baseUrl.replace(/\/+$/, '');
+    this.timeoutMs = config.timeoutMs ?? 15000;
+    this.tokenStorage = config.tokenStorage ?? new MemoryTokenStorage();
+    this.onAuthFailure = config.onAuthFailure;
+  }
+
+  public setBaseUrl(baseUrl: string): void {
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+  }
+
+  public getBaseUrl(): string {
+    return this.baseUrl;
+  }
+
+  public async setTokens(tokens: AuthTokens): Promise<void> {
+    await this.tokenStorage.setTokens(tokens);
+  }
+
+  public async getTokens(): Promise<AuthTokens | null> {
+    return this.tokenStorage.getTokens();
+  }
+
+  public async clearTokens(): Promise<void> {
+    await this.tokenStorage.clearTokens();
+  }
+
+  private async request<T>(
+    path: string,
+    options: {
+      method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+      body?: unknown;
+      auth?: boolean;
+      retryOnUnauthorized?: boolean;
+      headers?: Record<string, string>;
+    } = {},
+  ): Promise<ApiResponse<T>> {
+    const method = options.method ?? 'GET';
+    const requiresAuth = options.auth ?? true;
+    const retryOnUnauthorized = options.retryOnUnauthorized ?? true;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+        ...options.headers,
+      };
+
+      const isFormData =
+        typeof FormData !== 'undefined' && options.body instanceof FormData;
+
+      if (options.body !== undefined && !isFormData) {
+        headers['Content-Type'] = 'application/json';
+      }
+
+      if (requiresAuth) {
+        const tokens = await this.tokenStorage.getTokens();
+        if (tokens?.accessToken) {
+          headers.Authorization = `Bearer ${tokens.accessToken}`;
+        }
+      }
+
+      const response = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body:
+          options.body === undefined
+            ? undefined
+            : isFormData
+              ? (options.body as FormData)
+              : JSON.stringify(options.body),
+        signal: controller.signal,
+      });
+
+      const rawText = await response.text();
+      let parsed: ApiResponse<T> | ApiErrorResponse | null = null;
+      if (rawText) {
+        try {
+          parsed = JSON.parse(rawText) as ApiResponse<T> | ApiErrorResponse;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (response.status === 401 && requiresAuth && retryOnUnauthorized) {
+        const refreshed = await this.tryRefreshTokens();
+        if (refreshed) {
+          return this.request<T>(path, { ...options, retryOnUnauthorized: false });
+        }
+      }
+
+      if (!response.ok) {
+        const errPayload = parsed as ApiErrorResponse | null;
+        throw new VyonexApiError({
+          status: response.status,
+          code: errPayload?.code ?? 'API_ERROR',
+          message: errPayload?.message ?? `Request failed with status ${response.status}`,
+          errors: errPayload?.errors,
+          requestId: errPayload?.requestId,
+        });
+      }
+
+      if (!parsed) {
+        throw new VyonexApiError({
+          status: response.status,
+          code: 'INVALID_RESPONSE',
+          message: 'Server returned an empty or invalid JSON response.',
+        });
+      }
+
+      return parsed as ApiResponse<T>;
+    } catch (error) {
+      if (error instanceof VyonexApiError) {
+        throw error;
+      }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new VyonexApiError({
+          status: 408,
+          code: 'REQUEST_TIMEOUT',
+          message: `Request timed out after ${this.timeoutMs}ms`,
+        });
+      }
+      throw new VyonexApiError({
+        status: 0,
+        code: 'NETWORK_ERROR',
+        message: error instanceof Error ? error.message : 'Unable to reach VYONEX backend',
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  public async uploadFormData<T>(
+    path: string,
+    formData: FormData,
+    onProgress?: (percent: number) => void,
+  ): Promise<ApiResponse<T>> {
+    if (typeof XMLHttpRequest !== 'undefined' && onProgress) {
+      const tokens = await this.tokenStorage.getTokens();
+      return new Promise<ApiResponse<T>>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${this.baseUrl}${path}`);
+        if (tokens?.accessToken) {
+          xhr.setRequestHeader('Authorization', `Bearer ${tokens.accessToken}`);
+        }
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable && event.total > 0) {
+            onProgress(Math.round((event.loaded / event.total) * 100));
+          }
+        };
+        xhr.onload = () => {
+          try {
+            const parsed = JSON.parse(xhr.responseText) as ApiResponse<T> | ApiErrorResponse;
+            if (xhr.status >= 200 && xhr.status < 300) {
+              resolve(parsed as ApiResponse<T>);
+            } else {
+              const err = parsed as ApiErrorResponse;
+              reject(
+                new VyonexApiError({
+                  status: xhr.status,
+                  code: err.code ?? 'UPLOAD_FAILED',
+                  message: err.message ?? 'Upload failed',
+                  errors: err.errors,
+                }),
+              );
+            }
+          } catch {
+            reject(
+              new VyonexApiError({
+                status: xhr.status,
+                code: 'INVALID_RESPONSE',
+                message: 'Invalid upload response from server',
+              }),
+            );
+          }
+        };
+        xhr.onerror = () =>
+          reject(
+            new VyonexApiError({
+              status: 0,
+              code: 'NETWORK_ERROR',
+              message: 'Network error during file upload',
+            }),
+          );
+        xhr.send(formData);
+      });
+    }
+
+    return this.request<T>(path, { method: 'POST', body: formData });
+  }
+
+  private async tryRefreshTokens(): Promise<AuthTokens | null> {
+    if (this.refreshInFlight) {
+      return this.refreshInFlight;
+    }
+
+    this.refreshInFlight = (async () => {
+      try {
+        const existing = await this.tokenStorage.getTokens();
+        if (!existing?.refreshToken) {
+          await this.tokenStorage.clearTokens();
+          this.onAuthFailure?.();
+          return null;
+        }
+
+        const res = await this.request<AuthTokens>('/auth/refresh', {
+          method: 'POST',
+          body: { refreshToken: existing.refreshToken },
+          auth: false,
+          retryOnUnauthorized: false,
+        });
+
+        await this.tokenStorage.setTokens(res.data);
+        return res.data;
+      } catch {
+        await this.tokenStorage.clearTokens();
+        this.onAuthFailure?.();
+        return null;
+      } finally {
+        this.refreshInFlight = null;
+      }
+    })();
+
+    return this.refreshInFlight;
+  }
+
+  public readonly health = {
+    check: () => this.request<HealthCheckResponse>('/health', { auth: false }),
+  };
+
+  public readonly auth = {
+    register: async (payload: RegisterPayload) => {
+      const res = await this.request<AuthSessionResponse>('/auth/register', {
+        method: 'POST',
+        body: payload,
+        auth: false,
+      });
+      await this.tokenStorage.setTokens(res.data.tokens);
+      return res;
+    },
+    login: async (payload: LoginPayload) => {
+      const res = await this.request<AuthSessionResponse>('/auth/login', {
+        method: 'POST',
+        body: payload,
+        auth: false,
+      });
+      await this.tokenStorage.setTokens(res.data.tokens);
+      return res;
+    },
+    refresh: async (refreshToken: string) => {
+      const res = await this.request<AuthTokens>('/auth/refresh', {
+        method: 'POST',
+        body: { refreshToken },
+        auth: false,
+        retryOnUnauthorized: false,
+      });
+      await this.tokenStorage.setTokens(res.data);
+      return res;
+    },
+    logout: async () => {
+      const existing = await this.tokenStorage.getTokens();
+      try {
+        return await this.request<{ loggedOut: boolean }>('/auth/logout', {
+          method: 'POST',
+          body: existing?.refreshToken ? { refreshToken: existing.refreshToken } : {},
+        });
+      } finally {
+        await this.tokenStorage.clearTokens();
+      }
+    },
+    logoutAll: async () => {
+      try {
+        return await this.request<{ revokedSessions: number }>('/auth/logout-all', {
+          method: 'POST',
+        });
+      } finally {
+        await this.tokenStorage.clearTokens();
+      }
+    },
+    me: () => this.request<{ user: UserProfile; permissions: PermissionKey[] }>('/auth/me'),
+    forgotPassword: (email: string) =>
+      this.request<{ accepted: boolean; resetTokenPreview?: string }>('/auth/forgot-password', {
+        method: 'POST',
+        body: { email },
+        auth: false,
+      }),
+    resetPassword: (token: string, newPassword: string) =>
+      this.request<{ reset: boolean }>('/auth/reset-password', {
+        method: 'POST',
+        body: { token, newPassword },
+        auth: false,
+      }),
+    verifyEmail: (token: string) =>
+      this.request<{ verified: boolean }>('/auth/verify-email', {
+        method: 'POST',
+        body: { token },
+        auth: false,
+      }),
+  };
+
+  public readonly users = {
+    getMyProfile: () => this.request<UserProfile>('/users/me'),
+    updateMyProfile: (payload: UpdateProfilePayload) =>
+      this.request<UserProfile>('/users/me', { method: 'PATCH', body: payload }),
+  };
+
+  public readonly profiles = {
+    getMine: () => this.request<ProfessionalProfile>('/profiles/me'),
+    updateMine: (payload: Record<string, unknown>) =>
+      this.request<ProfessionalProfile>('/profiles/me', { method: 'PATCH', body: payload }),
+    uploadMedia: (formData: FormData) =>
+      this.uploadFormData<ProfessionalProfile>('/profiles/me/media', formData),
+    getByIdOrUsername: (identifier: string) =>
+      this.request<ProfessionalProfile>(`/users/${encodeURIComponent(identifier)}/profile`),
+    checkUsername: (username: string) =>
+      this.request<{ username: string; available: boolean }>(
+        `/profiles/check-username?username=${encodeURIComponent(username)}`,
+      ),
+  };
+
+  public readonly roles = {
+    listRoles: () => this.request<RoleDefinition[]>('/roles'),
+    listPermissions: () => this.request<PermissionDefinition[]>('/roles/permissions'),
+    switchActiveRole: (activeRole: AccountRole) =>
+      this.request<UserProfile>('/roles/switch', {
+        method: 'POST',
+        body: { activeRole },
+      }),
+    selfAssignRoles: (roles: AccountRole[]) =>
+      this.request<UserProfile>('/roles/self-assign', {
+        method: 'POST',
+        body: { roles },
+      }),
+  };
+
+  public readonly videos = {
+    createDraft: (payload: CreateVideoPayload) =>
+      this.request<VideoItem>('/videos', { method: 'POST', body: payload }),
+    uploadMedia: (
+      videoId: string,
+      formData: FormData,
+      onProgress?: (percent: number) => void,
+    ) => this.uploadFormData<VideoItem>(`/videos/${videoId}/upload`, formData, onProgress),
+    submitForReview: (videoId: string) =>
+      this.request<VideoItem>(`/videos/${videoId}/submit`, { method: 'POST' }),
+    appeal: (videoId: string, appealMessage: string) =>
+      this.request<VideoItem>(`/videos/${videoId}/appeal`, {
+        method: 'POST',
+        body: { appealMessage },
+      }),
+    getFeed: (query: VideoFeedQuery = {}) => {
+      const params = new URLSearchParams();
+      if (query.tab) params.set('tab', query.tab);
+      if (query.cursor) params.set('cursor', query.cursor);
+      if (query.limit) params.set('limit', String(query.limit));
+      if (query.category) params.set('category', query.category);
+      if (query.language) params.set('language', query.language);
+      const qs = params.toString();
+      return this.request<CursorPaginatedResponse<VideoItem>>(`/videos/feed${qs ? `?${qs}` : ''}`);
+    },
+    getTrending: (limit = 10) =>
+      this.request<VideoItem[]>(`/videos/trending?limit=${limit}`),
+    getMine: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<VideoItem>>(`/videos/mine?page=${page}&limit=${limit}`),
+    getSaved: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<VideoItem>>(`/videos/saved?page=${page}&limit=${limit}`),
+    getById: (videoId: string) => this.request<VideoItem>(`/videos/${videoId}`),
+    update: (videoId: string, payload: UpdateVideoPayload) =>
+      this.request<VideoItem>(`/videos/${videoId}`, { method: 'PATCH', body: payload }),
+    remove: (videoId: string) =>
+      this.request<{ deleted: boolean }>(`/videos/${videoId}`, { method: 'DELETE' }),
+    like: (videoId: string) =>
+      this.request<{ liked: boolean; likesCount: number }>(`/videos/${videoId}/like`, {
+        method: 'POST',
+      }),
+    unlike: (videoId: string) =>
+      this.request<{ liked: boolean; likesCount: number }>(`/videos/${videoId}/like`, {
+        method: 'DELETE',
+      }),
+    save: (videoId: string) =>
+      this.request<{ saved: boolean; savesCount: number }>(`/videos/${videoId}/save`, {
+        method: 'POST',
+      }),
+    unsave: (videoId: string) =>
+      this.request<{ saved: boolean; savesCount: number }>(`/videos/${videoId}/save`, {
+        method: 'DELETE',
+      }),
+    trackShare: (videoId: string) =>
+      this.request<{ videoId: string; shareUrl: string; sharesCount: number }>(
+        `/videos/${videoId}/share`,
+        { method: 'POST' },
+      ),
+    recordAnalytics: (
+      videoId: string,
+      payload: { eventType: VideoAnalyticsEventType; watchDurationSeconds?: number; sessionKey: string },
+    ) =>
+      this.request<{ recorded: boolean; qualifiedViewCounted: boolean }>(
+        `/videos/${videoId}/analytics`,
+        { method: 'POST', body: payload },
+      ),
+    getAnalytics: (videoId: string) =>
+      this.request<VideoAnalyticsSummary>(`/videos/${videoId}/analytics`),
+  };
+
+  public readonly comments = {
+    list: (videoId: string, page = 1, limit = 20, parentCommentId?: string) => {
+      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (parentCommentId) params.set('parentCommentId', parentCommentId);
+      return this.request<PaginatedResponse<VideoCommentItem>>(
+        `/videos/${videoId}/comments?${params.toString()}`,
+      );
+    },
+    create: (videoId: string, content: string, parentCommentId?: string) =>
+      this.request<VideoCommentItem>(`/videos/${videoId}/comments`, {
+        method: 'POST',
+        body: { content, ...(parentCommentId ? { parentCommentId } : {}) },
+      }),
+    update: (commentId: string, content: string) =>
+      this.request<VideoCommentItem>(`/comments/${commentId}`, {
+        method: 'PATCH',
+        body: { content },
+      }),
+    remove: (commentId: string) =>
+      this.request<{ deleted: boolean }>(`/comments/${commentId}`, { method: 'DELETE' }),
+    like: (commentId: string) =>
+      this.request<{ liked: boolean; likesCount: number }>(`/comments/${commentId}/like`, {
+        method: 'POST',
+      }),
+    unlike: (commentId: string) =>
+      this.request<{ liked: boolean; likesCount: number }>(`/comments/${commentId}/like`, {
+        method: 'DELETE',
+      }),
+  };
+
+  public readonly social = {
+    follow: (userId: string) =>
+      this.request<{ following: boolean; followersCount: number }>(`/users/${userId}/follow`, {
+        method: 'POST',
+      }),
+    unfollow: (userId: string) =>
+      this.request<{ following: boolean; followersCount: number }>(`/users/${userId}/follow`, {
+        method: 'DELETE',
+      }),
+    getFollowers: (userId: string, page = 1, limit = 20) =>
+      this.request<PaginatedResponse<FollowUserItem>>(
+        `/users/${userId}/followers?page=${page}&limit=${limit}`,
+      ),
+    getFollowing: (userId: string, page = 1, limit = 20) =>
+      this.request<PaginatedResponse<FollowUserItem>>(
+        `/users/${userId}/following?page=${page}&limit=${limit}`,
+      ),
+  };
+
+  public readonly discover = {
+    search: (query: DiscoverQueryParams = {}) => {
+      const params = new URLSearchParams();
+      if (query.q) params.set('q', query.q);
+      if (query.type) params.set('type', query.type);
+      if (query.category) params.set('category', query.category);
+      if (query.industry) params.set('industry', query.industry);
+      if (query.location) params.set('location', query.location);
+      if (query.language) params.set('language', query.language);
+      if (query.role) params.set('role', query.role);
+      if (query.limit) params.set('limit', String(query.limit));
+      const qs = params.toString();
+      return this.request<DiscoverResponse>(`/discover${qs ? `?${qs}` : ''}`);
+    },
+  };
+
+  public readonly reports = {
+    create: (payload: {
+      targetType: ContentReportTargetType;
+      targetId: string;
+      reason: string;
+      details?: string;
+    }) => this.request<ContentReportItem>('/reports', { method: 'POST', body: payload }),
+  };
+
+  public readonly notifications = {
+    list: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<NotificationItem>>(
+        `/notifications?page=${page}&limit=${limit}`,
+      ),
+    unreadCount: () => this.request<{ unreadCount: number }>('/notifications/unread-count'),
+    markRead: (notificationId: string) =>
+      this.request<NotificationItem>(`/notifications/${notificationId}/read`, { method: 'PATCH' }),
+    markAllRead: () =>
+      this.request<{ updatedCount: number }>('/notifications/read-all', { method: 'PATCH' }),
+  };
+
+  public readonly admin = {
+    login: async (payload: LoginPayload) => {
+      const res = await this.request<AuthSessionResponse>('/admin/auth/login', {
+        method: 'POST',
+        body: payload,
+        auth: false,
+      });
+      await this.tokenStorage.setTokens(res.data.tokens);
+      return res;
+    },
+    getDashboard: () => this.request<AdminDashboardSummary>('/admin/dashboard'),
+    listUsers: (query: AdminUserQuery = {}) => {
+      const params = new URLSearchParams();
+      if (query.page) params.set('page', String(query.page));
+      if (query.limit) params.set('limit', String(query.limit));
+      if (query.search) params.set('search', query.search);
+      if (query.role) params.set('role', query.role);
+      if (query.status) params.set('status', query.status);
+      const qs = params.toString();
+      return this.request<PaginatedResponse<UserProfile>>(`/admin/users${qs ? `?${qs}` : ''}`);
+    },
+    getUserById: (userId: string) => this.request<UserProfile>(`/admin/users/${userId}`),
+    updateUser: (userId: string, payload: AdminUpdateUserPayload) =>
+      this.request<UserProfile>(`/admin/users/${userId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listRoles: () => this.request<RoleDefinition[]>('/admin/roles'),
+    updateRolePermissions: (roleKey: AccountRole, permissions: PermissionKey[]) =>
+      this.request<RoleDefinition>(`/admin/roles/${roleKey}/permissions`, {
+        method: 'PATCH',
+        body: { permissions },
+      }),
+    listAuditLogs: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<AdminAuditLogEntry>>(
+        `/admin/audit-logs?page=${page}&limit=${limit}`,
+      ),
+    listPendingVideos: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<VideoItem>>(
+        `/admin/videos/pending?page=${page}&limit=${limit}`,
+      ),
+    listVideos: (status?: VideoStatus, page = 1, limit = 20) => {
+      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (status) params.set('status', status);
+      return this.request<PaginatedResponse<VideoItem>>(`/admin/videos?${params.toString()}`);
+    },
+    getModerationHistory: (videoId: string) =>
+      this.request<ModerationHistoryEntry[]>(`/admin/videos/${videoId}/history`),
+    approveVideo: (videoId: string, notes?: string, publishImmediately = true) =>
+      this.request<VideoItem>(`/admin/videos/${videoId}/approve`, {
+        method: 'POST',
+        body: { notes, publishImmediately },
+      }),
+    rejectVideo: (videoId: string, reason: string, notes?: string) =>
+      this.request<VideoItem>(`/admin/videos/${videoId}/reject`, {
+        method: 'POST',
+        body: { reason, notes },
+      }),
+    removeVideo: (videoId: string, reason: string) =>
+      this.request<VideoItem>(`/admin/videos/${videoId}/remove`, {
+        method: 'POST',
+        body: { reason },
+      }),
+    getVideoAnalyticsOverview: () =>
+      this.request<PlatformVideoAnalyticsSummary>('/admin/videos/analytics'),
+    listReports: (status?: ContentReportStatus, page = 1, limit = 20) => {
+      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (status) params.set('status', status);
+      return this.request<PaginatedResponse<ContentReportItem>>(
+        `/admin/reports?${params.toString()}`,
+      );
+    },
+    resolveReport: (reportId: string, status: ContentReportStatus, resolutionNotes?: string) =>
+      this.request<ContentReportItem>(`/admin/reports/${reportId}/resolve`, {
+        method: 'PATCH',
+        body: { status, resolutionNotes },
+      }),
+    listProjects: (
+      query: { page?: number; limit?: number; search?: string; category?: string; status?: ProjectStatus } = {},
+    ) => {
+      const params = new URLSearchParams();
+      if (query.page) params.set('page', String(query.page));
+      if (query.limit) params.set('limit', String(query.limit));
+      if (query.search) params.set('search', query.search);
+      if (query.category) params.set('category', query.category);
+      if (query.status) params.set('status', query.status);
+      const qs = params.toString();
+      return this.request<PaginatedResponse<ProjectItem>>(`/admin/projects${qs ? `?${qs}` : ''}`);
+    },
+    getProjectAnalytics: () =>
+      this.request<AdminProjectAnalyticsSummary>('/admin/projects/analytics'),
+    removeProject: (projectId: string, reason: string) =>
+      this.request<ProjectItem>(`/admin/projects/${projectId}/remove`, {
+        method: 'POST',
+        body: { reason },
+      }),
+    listProjectReports: (status?: ContentReportStatus, page = 1, limit = 20) => {
+      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (status) params.set('status', status);
+      return this.request<PaginatedResponse<ProjectReportItem>>(
+        `/admin/projects/reports?${params.toString()}`,
+      );
+    },
+    resolveProjectReport: (
+      reportId: string,
+      status: ContentReportStatus,
+      resolutionNotes?: string,
+    ) =>
+      this.request<ProjectReportItem>(`/admin/projects/reports/${reportId}/resolve`, {
+        method: 'PATCH',
+        body: { status, resolutionNotes },
+      }),
+    getProjectConfig: () => this.request<ProjectPlatformConfig>('/admin/projects/config'),
+    updateProjectConfig: (payload: Partial<ProjectPlatformConfig>) =>
+      this.request<ProjectPlatformConfig>('/admin/projects/config', {
+        method: 'PATCH',
+        body: payload,
+      }),
+    setProjectPublishingPrivilege: (userId: string, suspended: boolean, reason?: string) =>
+      this.request<UserProfile>(`/admin/users/${userId}/project-privileges`, {
+        method: 'PATCH',
+        body: { suspended, reason },
+      }),
+    getMessagingAnalytics: () =>
+      this.request<AdminMessagingAnalyticsSummary>('/admin/messages/analytics'),
+    listMessageReports: (status?: ContentReportStatus, page = 1, limit = 20) => {
+      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (status) params.set('status', status);
+      return this.request<PaginatedResponse<MessageReportItem>>(
+        `/admin/messages/reports?${params.toString()}`,
+      );
+    },
+    inspectReportedConversation: (reportId: string) =>
+      this.request<{ report: MessageReportItem; contextMessages: MessageItem[] }>(
+        `/admin/messages/reports/${reportId}/context`,
+      ),
+    resolveMessageReport: (
+      reportId: string,
+      status: ContentReportStatus,
+      resolutionNotes?: string,
+    ) =>
+      this.request<MessageReportItem>(`/admin/messages/reports/${reportId}`, {
+        method: 'PATCH',
+        body: { status, resolutionNotes },
+      }),
+    setMessagingPrivilege: (userId: string, suspended: boolean, reason?: string) =>
+      this.request<UserProfile>(`/admin/users/${userId}/messaging-privileges`, {
+        method: 'PATCH',
+        body: { suspended, reason },
+      }),
+    getSponsorshipAnalytics: () =>
+      this.request<AdminSponsorshipAnalyticsSummary>('/admin/sponsorships/analytics'),
+    listAdminCampaigns: (query: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      status?: CampaignStatus;
+      category?: string;
+    } = {}) => {
+      const params = new URLSearchParams();
+      Object.entries(query).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') params.set(k, String(v));
+      });
+      const qs = params.toString();
+      return this.request<PaginatedResponse<SponsorshipCampaignItem>>(
+        `/admin/sponsorships/campaigns${qs ? `?${qs}` : ''}`,
+      );
+    },
+    moderateCampaign: (
+      campaignId: string,
+      action: 'APPROVE' | 'REJECT' | 'REMOVE' | 'FEATURE' | 'UNFEATURE',
+      reason?: string,
+    ) =>
+      this.request<SponsorshipCampaignItem>(
+        `/admin/sponsorships/campaigns/${campaignId}/moderate`,
+        { method: 'POST', body: { action, reason } },
+      ),
+    listAdminCreators: (page = 1, limit = 25) =>
+      this.request<PaginatedResponse<CreatorProfileItem>>(
+        `/admin/sponsorships/creators?page=${page}&limit=${limit}`,
+      ),
+    verifyCreator: (
+      userId: string,
+      payload: {
+        verified: boolean;
+        verifiedFollowers?: number;
+        verifiedAvgViews?: number;
+        verifiedEngagementRate?: number;
+        notes?: string;
+      },
+    ) =>
+      this.request<CreatorProfileItem>(`/admin/sponsorships/creators/${userId}/verify`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listAdminBrands: (page = 1, limit = 25) =>
+      this.request<PaginatedResponse<BrandProfileItem>>(
+        `/admin/sponsorships/brands?page=${page}&limit=${limit}`,
+      ),
+    verifyBrand: (userId: string, payload: { verified: boolean; notes?: string }) =>
+      this.request<BrandProfileItem>(`/admin/sponsorships/brands/${userId}/verify`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listAdminCampaignPayments: (page = 1, limit = 25) =>
+      this.request<PaginatedResponse<CampaignPaymentItem>>(
+        `/admin/sponsorships/payments?page=${page}&limit=${limit}`,
+      ),
+    reconcileCampaignPayment: (
+      paymentId: string,
+      payload: {
+        status: CampaignPaymentStatus;
+        paymentProvider?: 'NONE' | 'MANUAL_EXTERNAL' | 'RAZORPAY';
+        verificationSource?:
+          | 'UNVERIFIED'
+          | 'MANUAL_EXTERNAL_RECORD'
+          | 'RAZORPAY_WEBHOOK'
+          | 'ADMIN_RECONCILED';
+        externalReference?: string;
+        note: string;
+      },
+    ) =>
+      this.request<CampaignPaymentItem>(`/admin/sponsorships/payments/${paymentId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listAdminAffiliateCommissions: (page = 1, limit = 25) =>
+      this.request<PaginatedResponse<AffiliateCommissionItem>>(
+        `/admin/sponsorships/commissions?page=${page}&limit=${limit}`,
+      ),
+    resolveAffiliateCommission: (
+      commissionId: string,
+      status: CommissionStatus,
+      resolutionNotes?: string,
+    ) =>
+      this.request<AffiliateCommissionItem>(`/admin/sponsorships/commissions/${commissionId}`, {
+        method: 'PATCH',
+        body: { status, resolutionNotes },
+      }),
+    listAdminCampaignReports: (status?: ContentReportStatus, page = 1, limit = 25) => {
+      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (status) params.set('status', status);
+      return this.request<PaginatedResponse<CampaignReportItem>>(
+        `/admin/sponsorships/reports?${params.toString()}`,
+      );
+    },
+    resolveAdminCampaignReport: (
+      reportId: string,
+      status: ContentReportStatus,
+      resolutionNotes?: string,
+    ) =>
+      this.request<CampaignReportItem>(`/admin/sponsorships/reports/${reportId}`, {
+        method: 'PATCH',
+        body: { status, resolutionNotes },
+      }),
+    setCampaignPublishingPrivilege: (userId: string, suspended: boolean, reason?: string) =>
+      this.request<UserProfile>(`/admin/users/${userId}/campaign-privileges`, {
+        method: 'PATCH',
+        body: { suspended, reason },
+      }),
+    getSponsorshipConfig: () =>
+      this.request<SponsorshipPlatformConfigItem>('/admin/sponsorships/config'),
+    updateSponsorshipConfig: (payload: Partial<SponsorshipPlatformConfigItem>) =>
+      this.request<SponsorshipPlatformConfigItem>('/admin/sponsorships/config', {
+        method: 'PATCH',
+        body: payload,
+      }),
+    getSubscriptionAnalytics: () =>
+      this.request<AdminSubscriptionAnalyticsSummary>('/admin/subscriptions/analytics'),
+    listAdminSubscriptions: (query: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      status?: SubscriptionStatus;
+    } = {}) => {
+      const params = new URLSearchParams();
+      Object.entries(query).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') params.set(k, String(v));
+      });
+      const qs = params.toString();
+      return this.request<PaginatedResponse<UserSubscriptionItem & { userEmail?: string; userName?: string }>>(
+        `/admin/subscriptions${qs ? `?${qs}` : ''}`,
+      );
+    },
+    getAdminSubscriptionDetail: (subscriptionId: string) =>
+      this.request<{
+        subscription: UserSubscriptionItem;
+        user: { fullName: string; email: string; roles: AccountRole[]; status: AccountStatus } | null;
+        trial: SubscriptionTrialItem | null;
+        mandates: SubscriptionMandateItem[];
+        payments: SubscriptionPaymentItem[];
+        history: SubscriptionHistoryEntry[];
+      }>(`/admin/subscriptions/${subscriptionId}`),
+    updateAdminSubscriptionStatus: (
+      subscriptionId: string,
+      status: SubscriptionStatus,
+      reason: string,
+    ) =>
+      this.request<UserSubscriptionItem>(`/admin/subscriptions/${subscriptionId}/status`, {
+        method: 'PATCH',
+        body: { status, reason },
+      }),
+    listAdminSubscriptionPayments: (page = 1, limit = 25) =>
+      this.request<PaginatedResponse<SubscriptionPaymentItem>>(
+        `/admin/subscriptions/payments?page=${page}&limit=${limit}`,
+      ),
+    listAdminSubscriptionMandates: (page = 1, limit = 25) =>
+      this.request<PaginatedResponse<SubscriptionMandateItem>>(
+        `/admin/subscriptions/mandates?page=${page}&limit=${limit}`,
+      ),
+    listAdminSubscriptionRefunds: (page = 1, limit = 25) =>
+      this.request<PaginatedResponse<SubscriptionRefundItem>>(
+        `/admin/subscriptions/refunds?page=${page}&limit=${limit}`,
+      ),
+    processAdminSubscriptionRefund: (
+      refundId: string,
+      action: 'APPROVE' | 'REJECT',
+      adminNotes: string,
+    ) =>
+      this.request<SubscriptionRefundItem>(`/admin/subscriptions/refunds/${refundId}/process`, {
+        method: 'POST',
+        body: { action, adminNotes },
+      }),
+    getSubscriptionConfig: () =>
+      this.request<SubscriptionPlatformConfigItem>('/admin/subscriptions/config'),
+    updateSubscriptionConfig: (payload: Partial<SubscriptionPlatformConfigItem>) =>
+      this.request<SubscriptionPlatformConfigItem>('/admin/subscriptions/config', {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listAdminSubscriptionPlans: () =>
+      this.request<SubscriptionPlanItem[]>('/admin/subscriptions/plans'),
+    updateAdminSubscriptionPlan: (
+      planId: string,
+      payload: Partial<Pick<SubscriptionPlanItem, 'name' | 'description' | 'amountPaise' | 'trialDays' | 'razorpayPlanId' | 'benefits' | 'isActive'>>,
+    ) =>
+      this.request<SubscriptionPlanItem>(`/admin/subscriptions/plans/${planId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listAdminEntitlements: () =>
+      this.request<FeatureEntitlementRule[]>('/admin/subscriptions/entitlements'),
+    updateAdminEntitlement: (
+      featureKey: string,
+      payload: { requiredTier: SubscriptionPlanTier; isEnforced: boolean },
+    ) =>
+      this.request<FeatureEntitlementRule>(`/admin/subscriptions/entitlements/${featureKey}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    exportSubscriptionReport: () =>
+      this.request<{ csv: string }>('/admin/subscriptions/reports'),
+    getTranslationAnalytics: () =>
+      this.request<AdminTranslationAnalyticsSummary>('/admin/video-translations/analytics'),
+    listTranslationJobs: (
+      query: { page?: number; limit?: number; status?: TranslationJobStatus; videoId?: string; userId?: string } = {},
+    ) => {
+      const params = new URLSearchParams();
+      Object.entries(query).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') params.set(k, String(v));
+      });
+      const qs = params.toString();
+      return this.request<PaginatedResponse<TranslationJobItem>>(
+        `/admin/video-translations/jobs${qs ? `?${qs}` : ''}`,
+      );
+    },
+    getTranslationJobDetail: (jobId: string) =>
+      this.request<TranslationJobItem>(`/admin/video-translations/jobs/${jobId}`),
+    retryTranslationJob: (jobId: string) =>
+      this.request<TranslationJobItem>(`/admin/video-translations/jobs/${jobId}/retry`, {
+        method: 'POST',
+      }),
+    cancelTranslationJob: (jobId: string) =>
+      this.request<TranslationJobItem>(`/admin/video-translations/jobs/${jobId}/cancel`, {
+        method: 'POST',
+      }),
+    getTranslationProviders: () =>
+      this.request<TranslationProviderConfigItem>('/admin/video-translations/providers'),
+    updateTranslationProviders: (payload: Partial<TranslationProviderConfigItem>) =>
+      this.request<TranslationProviderConfigItem>('/admin/video-translations/providers', {
+        method: 'PATCH',
+        body: payload,
+      }),
+    getTranslationLanguages: () =>
+      this.request<TranslationLanguage[]>('/admin/video-translations/languages'),
+    updateTranslationLanguages: (
+      languages: Array<{
+        code: TranslationLanguageCode;
+        isEnabled?: boolean;
+        isDefaultTarget?: boolean;
+        sttSupported?: boolean;
+        translationSupported?: boolean;
+        ttsSupported?: boolean;
+        voiceLabel?: string;
+      }>,
+    ) =>
+      this.request<TranslationLanguage[]>('/admin/video-translations/languages', {
+        method: 'PATCH',
+        body: { languages },
+      }),
+    getTranslationUsageSummary: (page = 1, limit = 25) =>
+      this.request<PaginatedResponse<TranslationUsageHistoryItem>>(
+        `/admin/video-translations/usage?page=${page}&limit=${limit}`,
+      ),
+    listTranslationReports: (status?: string, page = 1, limit = 25) =>
+      this.request<PaginatedResponse<TranslationReportItem>>(
+        `/admin/video-translations/reports?page=${page}&limit=${limit}${status ? `&status=${encodeURIComponent(status)}` : ''}`,
+      ),
+    resolveTranslationReport: (
+      reportId: string,
+      payload: { status: 'REVIEWED' | 'DISMISSED' | 'ACTION_TAKEN'; resolutionNotes: string; disableTrack?: boolean },
+    ) =>
+      this.request<TranslationReportItem>(`/admin/video-translations/reports/${reportId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    toggleTranslationTrack: (translationId: string, disabled: boolean, reason: string) =>
+      this.request<VideoTranslationItem>(`/admin/video-translations/tracks/${translationId}`, {
+        method: 'PATCH',
+        body: { disabled, reason },
+      }),
+    setUserTranslationPrivilege: (userId: string, suspended: boolean, reason?: string) =>
+      this.request<UserProfile>(`/admin/users/${userId}/translation-privileges`, {
+        method: 'PATCH',
+        body: { suspended, reason },
+      }),
+    getRewardsAnalytics: () =>
+      this.request<AdminRewardAnalyticsSummary>('/admin/rewards/analytics'),
+    listRewardLevels: () =>
+      this.request<RewardLevelConfig[]>('/admin/rewards/levels'),
+    updateRewardLevel: (
+      levelId: string,
+      payload: Partial<Pick<RewardLevelConfig, 'name' | 'minLifetimePoints' | 'maxLifetimePoints' | 'benefits' | 'eligibilityNotes' | 'isActive'>>,
+    ) =>
+      this.request<RewardLevelConfig>(`/admin/rewards/levels/${levelId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listRewardRules: () =>
+      this.request<RewardPointRule[]>('/admin/rewards/rules'),
+    createRewardRule: (payload: Omit<RewardPointRule, 'id' | 'updatedAt'>) =>
+      this.request<RewardPointRule>('/admin/rewards/rules', { method: 'POST', body: payload }),
+    updateRewardRule: (ruleId: string, payload: Partial<RewardPointRule>) =>
+      this.request<RewardPointRule>(`/admin/rewards/rules/${ruleId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listRewardUsers: (page = 1, limit = 25, level?: RewardLevelKey) =>
+      this.request<PaginatedResponse<RewardWallet & { userName?: string; userEmail?: string }>>(
+        `/admin/rewards/users?page=${page}&limit=${limit}${level ? `&level=${level}` : ''}`,
+      ),
+    getRewardUserDetail: (userId: string) =>
+      this.request<{
+        wallet: RewardWallet;
+        transactions: RewardTransaction[];
+        achievements: UserRewardAchievement[];
+        redemptions: RewardRedemption[];
+      }>(`/admin/rewards/users/${userId}`),
+    adjustUserRewardPoints: (
+      userId: string,
+      payload: {
+        pointsDelta: number;
+        transactionType: 'ADMIN_ADJUSTMENT' | 'BONUS' | 'REVERSED' | 'REFUND';
+        reason: string;
+      },
+    ) =>
+      this.request<{ wallet: RewardWallet; transaction: RewardTransaction }>(
+        `/admin/rewards/users/${userId}/adjust-points`,
+        { method: 'POST', body: payload },
+      ),
+    listAdminRewardTransactions: (page = 1, limit = 30) =>
+      this.request<PaginatedResponse<RewardTransaction>>(
+        `/admin/rewards/transactions?page=${page}&limit=${limit}`,
+      ),
+    listAdminRewardCatalog: () =>
+      this.request<RewardCatalogItem[]>('/admin/rewards/catalog'),
+    createRewardCatalogItem: (payload: Record<string, unknown>) =>
+      this.request<RewardCatalogItem>('/admin/rewards/catalog', {
+        method: 'POST',
+        body: payload,
+      }),
+    updateRewardCatalogItem: (rewardId: string, payload: Record<string, unknown>) =>
+      this.request<RewardCatalogItem>(`/admin/rewards/catalog/${rewardId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listAdminRewardRedemptions: (status?: RedemptionStatus, page = 1, limit = 25) =>
+      this.request<PaginatedResponse<RewardRedemption>>(
+        `/admin/rewards/redemptions?page=${page}&limit=${limit}${status ? `&status=${status}` : ''}`,
+      ),
+    approveRedemption: (redemptionId: string, payload: { notes: string; voucherReference?: string }) =>
+      this.request<RewardRedemption>(`/admin/rewards/redemptions/${redemptionId}/approve`, {
+        method: 'POST',
+        body: payload,
+      }),
+    rejectRedemption: (redemptionId: string, payload: { notes: string }) =>
+      this.request<RewardRedemption>(`/admin/rewards/redemptions/${redemptionId}/reject`, {
+        method: 'POST',
+        body: payload,
+      }),
+    listAdminCoupons: () =>
+      this.request<RewardCoupon[]>('/admin/rewards/coupons'),
+    createAdminCoupon: (payload: Record<string, unknown>) =>
+      this.request<RewardCoupon>('/admin/rewards/coupons', { method: 'POST', body: payload }),
+    listAdminReferrals: (page = 1, limit = 25) =>
+      this.request<PaginatedResponse<ReferralRecord>>(
+        `/admin/rewards/referrals?page=${page}&limit=${limit}`,
+      ),
+    listAdminReferralCampaigns: () =>
+      this.request<ReferralCampaign[]>('/admin/rewards/referral-campaigns'),
+    createAdminReferralCampaign: (payload: Record<string, unknown>) =>
+      this.request<ReferralCampaign>('/admin/rewards/referral-campaigns', {
+        method: 'POST',
+        body: payload,
+      }),
+    listAdminExperienceApplications: (status?: ExperienceAppStatus, page = 1, limit = 25) =>
+      this.request<PaginatedResponse<RewardExperienceApplication>>(
+        `/admin/rewards/experience-applications?page=${page}&limit=${limit}${status ? `&status=${status}` : ''}`,
+      ),
+    reviewExperienceApplication: (
+      appId: string,
+      payload: { status: ExperienceAppStatus; adminNotes: string },
+    ) =>
+      this.request<RewardExperienceApplication>(
+        `/admin/rewards/experience-applications/${appId}`,
+        { method: 'PATCH', body: payload },
+      ),
+    listRewardFraudCases: (status?: FraudCaseStatus, page = 1, limit = 25) =>
+      this.request<PaginatedResponse<RewardFraudCase>>(
+        `/admin/rewards/fraud-cases?page=${page}&limit=${limit}${status ? `&status=${status}` : ''}`,
+      ),
+    resolveRewardFraudCase: (
+      caseId: string,
+      payload: {
+        status: FraudCaseStatus;
+        resolutionNotes: string;
+        reverseTransaction?: boolean;
+        suspendUserRewards?: boolean;
+      },
+    ) =>
+      this.request<RewardFraudCase>(`/admin/rewards/fraud-cases/${caseId}/resolve`, {
+        method: 'POST',
+        body: payload,
+      }),
+    setUserRewardPrivilege: (userId: string, suspended: boolean, reason?: string) =>
+      this.request<RewardWallet>(`/admin/rewards/users/${userId}/suspend`, {
+        method: 'PATCH',
+        body: { suspended, reason },
+      }),
+    getRewardPlatformConfig: () =>
+      this.request<RewardPlatformConfig>('/admin/rewards/config'),
+    updateRewardPlatformConfig: (payload: Partial<RewardPlatformConfig>) =>
+      this.request<RewardPlatformConfig>('/admin/rewards/config', {
+        method: 'PATCH',
+        body: payload,
+      }),
+    exportRewardReport: () =>
+      this.request<{ csv: string }>('/admin/rewards/reports'),
+  };
+
+  public readonly projects = {
+    getConfig: () => this.request<ProjectPlatformConfig>('/projects/config', { auth: false }),
+    discover: (query: ProjectDiscoveryQuery = {}) => {
+      const params = new URLSearchParams();
+      Object.entries(query).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') params.set(k, String(v));
+      });
+      const qs = params.toString();
+      return this.request<PaginatedResponse<ProjectItem>>(`/projects${qs ? `?${qs}` : ''}`);
+    },
+    create: (payload: CreateProjectPayload) =>
+      this.request<ProjectItem>('/projects', { method: 'POST', body: payload }),
+    uploadAttachment: (projectId: string, formData: FormData) =>
+      this.uploadFormData<ProjectAttachment>(`/projects/${projectId}/attachments`, formData),
+    getMine: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<ProjectItem>>(`/projects/mine?page=${page}&limit=${limit}`),
+    getSaved: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<ProjectItem>>(`/projects/saved?page=${page}&limit=${limit}`),
+    getMyApplications: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<ProjectApplicationItem>>(
+        `/projects/my-applications?page=${page}&limit=${limit}`,
+      ),
+    getMyInvitations: () =>
+      this.request<ProjectInvitationItem[]>('/projects/my-invitations'),
+    getById: (projectId: string) =>
+      this.request<ProjectDetailResponse>(`/projects/${projectId}`),
+    update: (projectId: string, payload: Record<string, unknown>) =>
+      this.request<ProjectItem>(`/projects/${projectId}`, { method: 'PATCH', body: payload }),
+    remove: (projectId: string) =>
+      this.request<{ deleted: boolean }>(`/projects/${projectId}`, { method: 'DELETE' }),
+    save: (projectId: string) =>
+      this.request<{ saved: boolean }>(`/projects/${projectId}/save`, { method: 'POST' }),
+    unsave: (projectId: string) =>
+      this.request<{ saved: boolean }>(`/projects/${projectId}/save`, { method: 'DELETE' }),
+    report: (projectId: string, reason: string, details?: string) =>
+      this.request<ProjectReportItem>(`/projects/${projectId}/reports`, {
+        method: 'POST',
+        body: { reason, details },
+      }),
+    submitApplication: (projectId: string, payload: SubmitProjectApplicationPayload) =>
+      this.request<ProjectApplicationItem>(`/projects/${projectId}/applications`, {
+        method: 'POST',
+        body: payload,
+      }),
+    listApplications: (projectId: string, page = 1, limit = 20) =>
+      this.request<PaginatedResponse<ProjectApplicationItem>>(
+        `/projects/${projectId}/applications?page=${page}&limit=${limit}`,
+      ),
+    updateMyApplication: (applicationId: string, payload: Partial<SubmitProjectApplicationPayload>) =>
+      this.request<ProjectApplicationItem>(`/projects/applications/${applicationId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    withdrawApplication: (applicationId: string) =>
+      this.request<ProjectApplicationItem>(`/projects/applications/${applicationId}/withdraw`, {
+        method: 'POST',
+      }),
+    updateApplicationStatus: (
+      applicationId: string,
+      status: ApplicationStatus,
+      ownerNotes?: string,
+      requestedInfoMessage?: string,
+    ) =>
+      this.request<ProjectApplicationItem>(`/projects/applications/${applicationId}/status`, {
+        method: 'PATCH',
+        body: { status, ownerNotes, requestedInfoMessage },
+      }),
+    sendInvitation: (
+      projectId: string,
+      payload: { inviteeId: string; role: ProjectParticipationRole; message?: string },
+    ) =>
+      this.request<ProjectInvitationItem>(`/projects/${projectId}/invitations`, {
+        method: 'POST',
+        body: payload,
+      }),
+    respondInvitation: (invitationId: string, accept: boolean) =>
+      this.request<ProjectInvitationItem>(`/projects/invitations/${invitationId}/respond`, {
+        method: 'POST',
+        body: { accept },
+      }),
+    getWorkspace: (projectId: string) =>
+      this.request<ProjectWorkspaceResponse>(`/projects/${projectId}/workspace`),
+    listMembers: (projectId: string) =>
+      this.request<ProjectCollaboratorItem[]>(`/projects/${projectId}/members`),
+    updateMemberPermissions: (
+      projectId: string,
+      memberUserId: string,
+      payload: Partial<Pick<ProjectCollaboratorItem, 'role' | 'canManageTasks' | 'canManageMilestones' | 'canInviteMembers'>>,
+    ) =>
+      this.request<ProjectCollaboratorItem>(`/projects/${projectId}/members/${memberUserId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    createTask: (
+      projectId: string,
+      payload: {
+        title: string;
+        description?: string;
+        priority?: TaskPriority;
+        assignedToId?: string;
+        dueDate?: string;
+      },
+    ) =>
+      this.request<ProjectTaskItem>(`/projects/${projectId}/tasks`, {
+        method: 'POST',
+        body: payload,
+      }),
+    updateTask: (
+      projectId: string,
+      taskId: string,
+      payload: Partial<{
+        title: string;
+        description: string;
+        status: TaskStatus;
+        priority: TaskPriority;
+        assignedToId: string | null;
+        dueDate: string | null;
+      }>,
+    ) =>
+      this.request<ProjectTaskItem>(`/projects/${projectId}/tasks/${taskId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    createMilestone: (
+      projectId: string,
+      payload: {
+        title: string;
+        description?: string;
+        amount?: number;
+        currency?: string;
+        dueDate?: string;
+        assignedMemberId?: string;
+        deliverables?: string;
+      },
+    ) =>
+      this.request<ProjectMilestoneItem>(`/projects/${projectId}/milestones`, {
+        method: 'POST',
+        body: payload,
+      }),
+    updateMilestone: (
+      projectId: string,
+      milestoneId: string,
+      payload: Partial<{
+        title: string;
+        description: string;
+        amount: number;
+        dueDate: string | null;
+        assignedMemberId: string | null;
+        deliverables: string;
+        submissionNotes: string;
+        status: MilestoneStatus;
+        approvalNotes: string;
+        paymentProvider: 'NONE' | 'MANUAL_RECORD' | 'RAZORPAY';
+        paymentTrackingStatus: 'NOT_APPLICABLE' | 'PENDING_CONFIRMATION' | 'CONFIRMED_EXTERNALLY';
+        externalPaymentRef: string;
+      }>,
+    ) =>
+      this.request<ProjectMilestoneItem>(`/projects/${projectId}/milestones/${milestoneId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    postUpdate: (
+      projectId: string,
+      payload: { title: string; content: string; attachments?: ProjectAttachment[] },
+    ) =>
+      this.request<ProjectUpdateItem>(`/projects/${projectId}/updates`, {
+        method: 'POST',
+        body: payload,
+      }),
+  };
+
+  public readonly messages = {
+    listConversations: (query: { search?: string; archived?: boolean; page?: number; limit?: number } = {}) => {
+      const params = new URLSearchParams();
+      if (query.search) params.set('search', query.search);
+      if (query.archived !== undefined) params.set('archived', String(query.archived));
+      if (query.page) params.set('page', String(query.page));
+      if (query.limit) params.set('limit', String(query.limit));
+      const qs = params.toString();
+      return this.request<PaginatedResponse<ConversationItem>>(
+        `/messages/conversations${qs ? `?${qs}` : ''}`,
+      );
+    },
+    createOrGetDirectConversation: (participantId: string) =>
+      this.request<ConversationItem>('/messages/conversations', {
+        method: 'POST',
+        body: { participantId },
+      }),
+    getConversation: (conversationId: string) =>
+      this.request<ConversationItem>(`/messages/conversations/${conversationId}`),
+    updateConversation: (
+      conversationId: string,
+      payload: { title?: string; isArchived?: boolean; isMuted?: boolean },
+    ) =>
+      this.request<ConversationItem>(`/messages/conversations/${conversationId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    markConversationRead: (conversationId: string) =>
+      this.request<{ readCount: number }>(`/messages/conversations/${conversationId}/read`, {
+        method: 'POST',
+      }),
+    archiveConversation: (conversationId: string, archived = true) =>
+      this.request<ConversationItem>(`/messages/conversations/${conversationId}/archive`, {
+        method: 'POST',
+        body: { archived },
+      }),
+    muteConversation: (conversationId: string, muted = true) =>
+      this.request<ConversationItem>(`/messages/conversations/${conversationId}/mute`, {
+        method: 'POST',
+        body: { muted },
+      }),
+    deleteConversationForMe: (conversationId: string) =>
+      this.request<{ deleted: boolean }>(`/messages/conversations/${conversationId}`, {
+        method: 'DELETE',
+      }),
+    listMessages: (
+      conversationId: string,
+      query: { before?: string; q?: string; limit?: number } = {},
+    ) => {
+      const params = new URLSearchParams();
+      if (query.before) params.set('before', query.before);
+      if (query.q) params.set('q', query.q);
+      if (query.limit) params.set('limit', String(query.limit));
+      const qs = params.toString();
+      return this.request<{ items: MessageItem[]; hasMore: boolean; nextBefore: string | null }>(
+        `/messages/conversations/${conversationId}/messages${qs ? `?${qs}` : ''}`,
+      );
+    },
+    sendMessage: (
+      conversationId: string,
+      payload: {
+        content: string;
+        type?: MessageType;
+        replyToMessageId?: string;
+        clientMessageId?: string;
+      },
+    ) =>
+      this.request<MessageItem>(`/messages/conversations/${conversationId}/messages`, {
+        method: 'POST',
+        body: payload,
+      }),
+    editMessage: (messageId: string, content: string) =>
+      this.request<MessageItem>(`/messages/${messageId}`, {
+        method: 'PATCH',
+        body: { content },
+      }),
+    deleteMessage: (messageId: string) =>
+      this.request<MessageItem>(`/messages/${messageId}`, { method: 'DELETE' }),
+    addReaction: (messageId: string, emoji: PredefinedReaction) =>
+      this.request<MessageItem>(`/messages/${messageId}/reactions`, {
+        method: 'POST',
+        body: { emoji },
+      }),
+    removeReaction: (messageId: string, emoji?: PredefinedReaction) =>
+      this.request<MessageItem>(`/messages/${messageId}/reactions`, {
+        method: 'DELETE',
+        body: emoji ? { emoji } : undefined,
+      }),
+    reportMessage: (messageId: string, reason: string, details?: string) =>
+      this.request<MessageReportItem>(`/messages/${messageId}/reports`, {
+        method: 'POST',
+        body: { reason, details },
+      }),
+    getProjectChat: (projectId: string) =>
+      this.request<ConversationItem>(`/messages/projects/${projectId}`),
+    initializeProjectChat: (projectId: string) =>
+      this.request<ConversationItem>(`/messages/projects/${projectId}/initialize`, {
+        method: 'POST',
+      }),
+    getPresence: (userIds: string[]) =>
+      this.request<UserPresenceInfo[]>(
+        `/messages/presence?userIds=${encodeURIComponent(userIds.join(','))}`,
+      ),
+    updatePresencePrivacy: (payload: {
+      availability?: 'AVAILABLE' | 'BUSY' | 'AWAY';
+      showOnlineStatus?: boolean;
+      showLastSeen?: boolean;
+    }) =>
+      this.request<UserPresenceInfo>('/messages/presence', {
+        method: 'PATCH',
+        body: payload,
+      }),
+  };
+
+  public readonly sponsorships = {
+    getConfig: () =>
+      this.request<SponsorshipPlatformConfigItem>('/sponsorships/config', { auth: false }),
+
+    getMyCreatorProfile: () =>
+      this.request<CreatorProfileItem>('/sponsorships/creators/me'),
+    upsertMyCreatorProfile: (payload: Record<string, unknown>) =>
+      this.request<CreatorProfileItem>('/sponsorships/creators/me', {
+        method: 'PUT',
+        body: payload,
+      }),
+    discoverCreators: (query: {
+      q?: string;
+      category?: string;
+      language?: string;
+      location?: string;
+      platform?: SocialPlatform;
+      minFollowers?: number;
+      verifiedOnly?: boolean;
+      availability?: 'AVAILABLE' | 'LIMITED' | 'BOOKED';
+      page?: number;
+      limit?: number;
+    } = {}) => {
+      const params = new URLSearchParams();
+      Object.entries(query).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') params.set(k, String(v));
+      });
+      const qs = params.toString();
+      return this.request<PaginatedResponse<CreatorProfileItem>>(
+        `/sponsorships/creators${qs ? `?${qs}` : ''}`,
+        { auth: false },
+      );
+    },
+    getCreatorProfile: (userIdOrUsername: string) =>
+      this.request<CreatorProfileItem>(`/sponsorships/creators/${userIdOrUsername}`, {
+        auth: false,
+      }),
+
+    getMyBrandProfile: () =>
+      this.request<BrandProfileItem>('/sponsorships/brands/me'),
+    upsertMyBrandProfile: (payload: Record<string, unknown>) =>
+      this.request<BrandProfileItem>('/sponsorships/brands/me', {
+        method: 'PUT',
+        body: payload,
+      }),
+    getBrandProfile: (userId: string) =>
+      this.request<BrandProfileItem>(`/sponsorships/brands/${userId}`, { auth: false }),
+
+    getCreatorAnalytics: () =>
+      this.request<CreatorAnalyticsDashboard>('/sponsorships/analytics/creator'),
+    getBrandAnalytics: () =>
+      this.request<BrandAnalyticsDashboard>('/sponsorships/analytics/brand'),
+
+    discoverCampaigns: (query: {
+      section?: CampaignDiscoverySection;
+      q?: string;
+      category?: string;
+      industry?: string;
+      location?: string;
+      workMode?: CampaignWorkMode;
+      platform?: SocialPlatform;
+      creatorCategory?: string;
+      language?: string;
+      compensationType?: CampaignCompensationType;
+      minBudget?: number;
+      maxBudget?: number;
+      status?: 'APPROVED' | 'ACTIVE' | 'COMPLETED';
+      sort?: 'recent' | 'budget_high' | 'deadline' | 'applicants';
+      page?: number;
+      limit?: number;
+    } = {}) => {
+      const params = new URLSearchParams();
+      Object.entries(query).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') params.set(k, String(v));
+      });
+      const qs = params.toString();
+      return this.request<PaginatedResponse<SponsorshipCampaignItem>>(
+        `/sponsorships/campaigns${qs ? `?${qs}` : ''}`,
+      );
+    },
+    getMyCampaigns: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<SponsorshipCampaignItem>>(
+        `/sponsorships/campaigns/mine?page=${page}&limit=${limit}`,
+      ),
+    createCampaign: (payload: Record<string, unknown>) =>
+      this.request<SponsorshipCampaignItem>('/sponsorships/campaigns', {
+        method: 'POST',
+        body: payload,
+      }),
+    uploadCampaignAttachment: (campaignId: string, formData: FormData) =>
+      this.uploadFormData<CampaignAttachment>(
+        `/sponsorships/campaigns/${campaignId}/attachments`,
+        formData,
+      ),
+    getCampaignById: (campaignId: string) =>
+      this.request<SponsorshipCampaignItem>(`/sponsorships/campaigns/${campaignId}`),
+    updateCampaign: (campaignId: string, payload: Record<string, unknown>) =>
+      this.request<SponsorshipCampaignItem>(`/sponsorships/campaigns/${campaignId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+
+    submitApplication: (
+      campaignId: string,
+      payload: {
+        introduction: string;
+        suitabilityReason: string;
+        proposedPrice: number;
+        currency?: string;
+        expectedDeliverables: string[];
+        portfolioLinks?: string[];
+        previousWorkNotes?: string;
+        availability: string;
+      },
+    ) =>
+      this.request<CampaignApplicationItem>(
+        `/sponsorships/campaigns/${campaignId}/applications`,
+        { method: 'POST', body: payload },
+      ),
+    listCampaignApplications: (campaignId: string, page = 1, limit = 20) =>
+      this.request<PaginatedResponse<CampaignApplicationItem>>(
+        `/sponsorships/campaigns/${campaignId}/applications?page=${page}&limit=${limit}`,
+      ),
+    getMyApplications: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<CampaignApplicationItem>>(
+        `/sponsorships/applications/mine?page=${page}&limit=${limit}`,
+      ),
+    withdrawApplication: (applicationId: string) =>
+      this.request<CampaignApplicationItem>(
+        `/sponsorships/applications/${applicationId}/withdraw`,
+        { method: 'POST' },
+      ),
+    updateApplicationStatus: (
+      applicationId: string,
+      payload: {
+        status: CampaignApplicationStatus;
+        brandNotes?: string;
+        rejectionReason?: string;
+        requestedInfoMessage?: string;
+      },
+    ) =>
+      this.request<CampaignApplicationItem>(
+        `/sponsorships/applications/${applicationId}/status`,
+        { method: 'PATCH', body: payload },
+      ),
+    sendInvitation: (
+      campaignId: string,
+      payload: {
+        creatorUserId: string;
+        message?: string;
+        proposedCompensation?: number;
+        currency?: string;
+      },
+    ) =>
+      this.request<CampaignInvitationItem>(
+        `/sponsorships/campaigns/${campaignId}/invitations`,
+        { method: 'POST', body: payload },
+      ),
+    getMyInvitations: () =>
+      this.request<CampaignInvitationItem[]>('/sponsorships/invitations/mine'),
+    respondInvitation: (invitationId: string, accept: boolean) =>
+      this.request<{
+        invitation: CampaignInvitationItem;
+        negotiation?: CampaignNegotiationItem;
+      }>(`/sponsorships/invitations/${invitationId}/respond`, {
+        method: 'POST',
+        body: { accept },
+      }),
+
+    getOrStartNegotiation: (applicationId: string) =>
+      this.request<{
+        negotiation: CampaignNegotiationItem;
+        agreement?: CampaignAgreementItem;
+      }>(`/sponsorships/applications/${applicationId}/negotiation`),
+    postNegotiationMessage: (
+      negotiationId: string,
+      payload: {
+        message: string;
+        proposedPrice?: number;
+        proposedDeliverables?: string[];
+        proposedDeadline?: string;
+        isCounteroffer?: boolean;
+      },
+    ) =>
+      this.request<CampaignNegotiationItem>(
+        `/sponsorships/negotiations/${negotiationId}/messages`,
+        { method: 'POST', body: payload },
+      ),
+    acceptNegotiationTerms: (
+      negotiationId: string,
+      payload: {
+        accept: boolean;
+        contentRequirements?: string;
+        approvalRequirements?: string;
+        cancellationTerms?: string;
+      },
+    ) =>
+      this.request<{
+        negotiation: CampaignNegotiationItem;
+        agreement?: CampaignAgreementItem;
+        collaborationId?: string;
+      }>(`/sponsorships/negotiations/${negotiationId}/decision`, {
+        method: 'POST',
+        body: payload,
+      }),
+
+    listMyCollaborations: () =>
+      this.request<CampaignCollaborationItem[]>('/sponsorships/collaborations/mine'),
+    getWorkspace: (collaborationId: string) =>
+      this.request<{
+        collaboration: CampaignCollaborationItem;
+        agreement: CampaignAgreementItem | null;
+        deliverables: CampaignDeliverableItem[];
+        submissions: CampaignSubmissionItem[];
+        payment: CampaignPaymentItem | null;
+        myRole: 'BRAND' | 'CREATOR';
+      }>(`/sponsorships/collaborations/${collaborationId}`),
+    createDeliverable: (
+      collaborationId: string,
+      payload: {
+        title: string;
+        description?: string;
+        format: string;
+        platform: SocialPlatform;
+        dueDate?: string;
+      },
+    ) =>
+      this.request<CampaignDeliverableItem>(
+        `/sponsorships/collaborations/${collaborationId}/deliverables`,
+        { method: 'POST', body: payload },
+      ),
+    updateDeliverable: (
+      deliverableId: string,
+      payload: {
+        title?: string;
+        description?: string;
+        status?: DeliverableStatus;
+        dueDate?: string | null;
+      },
+    ) =>
+      this.request<CampaignDeliverableItem>(`/sponsorships/deliverables/${deliverableId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    uploadCollaborationMedia: (collaborationId: string, formData: FormData) =>
+      this.uploadFormData<{ url: string; key: string }>(
+        `/sponsorships/collaborations/${collaborationId}/media`,
+        formData,
+      ),
+    submitContent: (
+      collaborationId: string,
+      payload: {
+        deliverableId: string;
+        submissionType: 'VIDEO' | 'IMAGE' | 'DOCUMENT' | 'EXTERNAL_LINK';
+        mediaUrl: string;
+        caption?: string;
+        notes?: string;
+      },
+    ) =>
+      this.request<CampaignSubmissionItem>(
+        `/sponsorships/collaborations/${collaborationId}/submissions`,
+        { method: 'POST', body: payload },
+      ),
+    reviewSubmission: (
+      submissionId: string,
+      payload: {
+        reviewStatus: 'APPROVED' | 'REVISION_REQUESTED' | 'REJECTED';
+        reviewFeedback?: string;
+      },
+    ) =>
+      this.request<CampaignSubmissionItem>(`/sponsorships/submissions/${submissionId}/review`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    addOrToggleTask: (
+      collaborationId: string,
+      payload: { title?: string; completed?: boolean; dueDate?: string },
+      taskId?: string,
+    ) =>
+      this.request<CampaignCollaborationItem>(
+        taskId
+          ? `/sponsorships/collaborations/${collaborationId}/tasks/${taskId}`
+          : `/sponsorships/collaborations/${collaborationId}/tasks`,
+        { method: taskId ? 'PATCH' : 'POST', body: payload },
+      ),
+    postCollaborationUpdate: (collaborationId: string, content: string) =>
+      this.request<CampaignCollaborationItem>(
+        `/sponsorships/collaborations/${collaborationId}/updates`,
+        { method: 'POST', body: { content } },
+      ),
+    completeCollaboration: (collaborationId: string) =>
+      this.request<CampaignCollaborationItem>(
+        `/sponsorships/collaborations/${collaborationId}/complete`,
+        { method: 'POST' },
+      ),
+
+    listMyPayments: () =>
+      this.request<CampaignPaymentItem[]>('/sponsorships/payments/mine'),
+    updatePaymentRecord: (
+      paymentId: string,
+      payload: {
+        status: CampaignPaymentStatus;
+        paymentProvider?: 'NONE' | 'MANUAL_EXTERNAL' | 'RAZORPAY';
+        verificationSource?:
+          | 'UNVERIFIED'
+          | 'MANUAL_EXTERNAL_RECORD'
+          | 'RAZORPAY_WEBHOOK'
+          | 'ADMIN_RECONCILED';
+        externalReference?: string;
+        note: string;
+        disputeReason?: string;
+        refundReason?: string;
+      },
+    ) =>
+      this.request<CampaignPaymentItem>(`/sponsorships/payments/${paymentId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+
+    upsertAffiliateProgram: (
+      campaignId: string,
+      payload: {
+        commissionModel: 'PERCENTAGE' | 'FIXED_PER_CONVERSION';
+        commissionValue: number;
+        currency?: string;
+        eligibleProducts: string[];
+        attributionWindowDays?: number;
+        conversionConditions: string;
+        startDate?: string;
+        endDate?: string;
+        isActive?: boolean;
+      },
+    ) =>
+      this.request<AffiliateProgramItem>(
+        `/sponsorships/campaigns/${campaignId}/affiliate-program`,
+        { method: 'PUT', body: payload },
+      ),
+    getAffiliateProgram: (campaignId: string) =>
+      this.request<AffiliateProgramItem | null>(
+        `/sponsorships/campaigns/${campaignId}/affiliate-program`,
+      ),
+    createAffiliateLink: (campaignId: string, destinationUrl: string) =>
+      this.request<AffiliateLinkItem>(
+        `/sponsorships/campaigns/${campaignId}/affiliate-links`,
+        { method: 'POST', body: { destinationUrl } },
+      ),
+    trackReferralClick: (code: string) =>
+      this.request<{ destinationUrl: string; suspiciousFlag: boolean }>(
+        `/sponsorships/affiliate/r/${code}`,
+        { auth: false },
+      ),
+    recordAffiliateConversion: (payload: {
+      referralCode: string;
+      orderReference: string;
+      saleAmount: number;
+    }) =>
+      this.request<AffiliateCommissionItem>('/sponsorships/affiliate/conversions', {
+        method: 'POST',
+        body: payload,
+      }),
+    getMyAffiliateDashboard: () =>
+      this.request<{ links: AffiliateLinkItem[]; commissions: AffiliateCommissionItem[] }>(
+        '/sponsorships/affiliate/mine',
+      ),
+    disputeCommission: (commissionId: string, reason: string) =>
+      this.request<AffiliateCommissionItem>(
+        `/sponsorships/affiliate/commissions/${commissionId}/dispute`,
+        { method: 'POST', body: { reason } },
+      ),
+
+    createReport: (payload: {
+      targetType: 'CAMPAIGN' | 'CREATOR_PROFILE' | 'BRAND_PROFILE' | 'SUBMISSION';
+      targetId: string;
+      reason: string;
+      details?: string;
+    }) =>
+      this.request<CampaignReportItem>('/sponsorships/reports', {
+        method: 'POST',
+        body: payload,
+      }),
+  };
+
+  public readonly subscriptions = {
+    listPlans: () =>
+      this.request<SubscriptionPlanItem[]>('/subscriptions/plans', { auth: false }),
+    getPlanById: (planId: string) =>
+      this.request<SubscriptionPlanItem>(`/subscriptions/plans/${planId}`, { auth: false }),
+    getMySubscription: () =>
+      this.request<{
+        trial: SubscriptionTrialItem;
+        subscription: UserSubscriptionItem | null;
+        mandates: SubscriptionMandateItem[];
+        config: SubscriptionPlatformConfigItem;
+      }>('/subscriptions/me'),
+    getMyHistory: () =>
+      this.request<SubscriptionHistoryEntry[]>('/subscriptions/me/history'),
+    getMyEntitlements: () =>
+      this.request<UserEntitlementSnapshot>('/subscriptions/me/entitlements'),
+    listMyPayments: () =>
+      this.request<SubscriptionPaymentItem[]>('/subscriptions/me/payments'),
+    listMyInvoices: () =>
+      this.request<SubscriptionInvoiceItem[]>('/subscriptions/me/invoices'),
+    listMyMandates: () =>
+      this.request<SubscriptionMandateItem[]>('/subscriptions/me/mandates'),
+    createSubscription: (payload: {
+      planId?: string;
+      planCode?: string;
+      preferredPaymentMethod?: PaymentMethodCategory;
+      upiApp?: string;
+      consentAccepted: boolean;
+    }) =>
+      this.request<CreateSubscriptionCheckoutResult>('/subscriptions/create', {
+        method: 'POST',
+        body: payload,
+      }),
+    verifyCheckout: (
+      subscriptionId: string,
+      payload: {
+        razorpayPaymentId: string;
+        razorpaySignature: string;
+        razorpaySubscriptionId?: string;
+        paymentMethodCategory?: PaymentMethodCategory;
+        upiHandleMasked?: string;
+        upiApp?: string;
+      },
+    ) =>
+      this.request<UserSubscriptionItem>(
+        `/subscriptions/${subscriptionId}/checkout/verify`,
+        { method: 'POST', body: payload },
+      ),
+    cancelSubscription: (
+      subscriptionId: string,
+      payload: {
+        cancelAtCycleEnd?: boolean;
+        reason: string;
+        confirmCancellation: boolean;
+      },
+    ) =>
+      this.request<UserSubscriptionItem>(`/subscriptions/${subscriptionId}/cancel`, {
+        method: 'POST',
+        body: payload,
+      }),
+    reactivateSubscription: (subscriptionId: string) =>
+      this.request<UserSubscriptionItem>(`/subscriptions/${subscriptionId}/reactivate`, {
+        method: 'POST',
+      }),
+    getPaymentById: (paymentId: string) =>
+      this.request<SubscriptionPaymentItem>(`/subscriptions/payments/${paymentId}`),
+    retryPayment: (paymentId: string) =>
+      this.request<{ subscription: UserSubscriptionItem; retryGuidance: string }>(
+        `/subscriptions/payments/${paymentId}/retry`,
+        { method: 'POST' },
+      ),
+    requestRefund: (paymentId: string, reason: string) =>
+      this.request<SubscriptionRefundItem>(
+        `/subscriptions/payments/${paymentId}/refund-request`,
+        { method: 'POST', body: { reason } },
+      ),
+    getInvoicePdfUrl: (invoiceId: string) =>
+      `${this.baseUrl}/subscriptions/invoices/${invoiceId}/pdf`,
+  };
+
+  public readonly videoTranslations = {
+    getConfig: () =>
+      this.request<{
+        translationEnabled: boolean;
+        languages: TranslationLanguage[];
+        maxVideoDurationSeconds: number;
+        maxTargetLanguagesPerVideo: number;
+        dataProcessingDisclosure: string;
+      }>('/video-translations/config', { auth: false }),
+    listLanguages: () =>
+      this.request<TranslationLanguage[]>('/video-translations/languages', { auth: false }),
+    requestTranslation: (
+      videoId: string,
+      payload: {
+        autoDetectLanguage?: boolean;
+        sourceLanguageCode?: TranslationLanguageCode;
+        targetSubtitleLanguages: TranslationLanguageCode[];
+        generateDubbedAudio?: boolean;
+        targetAudioLanguages?: TranslationLanguageCode[];
+        style?: TranslationStyle;
+        voiceProfile?: TtsVoiceProfile;
+        confirmQuotaEstimate?: boolean;
+      },
+    ) =>
+      this.request<TranslationJobItem>(`/videos/${videoId}/translations`, {
+        method: 'POST',
+        body: payload,
+      }),
+    getVideoTranslations: (videoId: string) =>
+      this.request<VideoTranslationOverviewResponse>(`/videos/${videoId}/translations`),
+    listVideoJobs: (videoId: string) =>
+      this.request<TranslationJobItem[]>(`/videos/${videoId}/translations/jobs`),
+    getJobById: (jobId: string) =>
+      this.request<TranslationJobItem>(`/video-translations/jobs/${jobId}`),
+    retryJob: (jobId: string) =>
+      this.request<TranslationJobItem>(`/video-translations/jobs/${jobId}/retry`, {
+        method: 'POST',
+      }),
+    cancelJob: (jobId: string) =>
+      this.request<TranslationJobItem>(`/video-translations/jobs/${jobId}/cancel`, {
+        method: 'POST',
+      }),
+    deleteTranslation: (videoId: string, translationId: string) =>
+      this.request<{ deleted: boolean }>(`/videos/${videoId}/translations/${translationId}`, {
+        method: 'DELETE',
+      }),
+    getTranscript: (videoId: string) =>
+      this.request<VideoTranscriptItem>(`/videos/${videoId}/transcript`),
+    updateTranscript: (
+      videoId: string,
+      payload: {
+        sourceLanguageCode?: TranslationLanguageCode;
+        confirmDetectedLanguage?: boolean;
+        changeNote?: string;
+        segments: Array<{
+          segmentId: string;
+          startMs: number;
+          endMs: number;
+          text: string;
+          speakerId?: string;
+        }>;
+      },
+    ) =>
+      this.request<VideoTranscriptItem>(`/videos/${videoId}/transcript`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    getTranscriptVersions: (videoId: string) =>
+      this.request<TranscriptVersionItem[]>(`/videos/${videoId}/transcript/versions`),
+    getTranslatedTranscript: (videoId: string, languageCode: TranslationLanguageCode) =>
+      this.request<VideoTranslationItem>(
+        `/videos/${videoId}/translations/${languageCode}/transcript`,
+      ),
+    updateTranslatedTranscript: (
+      videoId: string,
+      languageCode: TranslationLanguageCode,
+      payload: {
+        changeNote?: string;
+        regenerateAssets?: boolean;
+        segments: Array<{ segmentId: string; translatedText: string }>;
+      },
+    ) =>
+      this.request<VideoTranslationItem>(
+        `/videos/${videoId}/translations/${languageCode}/transcript`,
+        { method: 'PATCH', body: payload },
+      ),
+    getSubtitles: (videoId: string, languageCode: TranslationLanguageCode, format: 'VTT' | 'SRT' = 'VTT') =>
+      this.request<{
+        languageCode: TranslationLanguageCode;
+        rtl: boolean;
+        aiGeneratedLabel: string;
+        provenance: string;
+        format: 'VTT' | 'SRT';
+        content: string;
+        cues: SubtitleCue[];
+        url?: string;
+      }>(`/videos/${videoId}/translations/${languageCode}/subtitles?format=${format}`),
+    getDubbedAudio: (videoId: string, languageCode: TranslationLanguageCode) =>
+      this.request<{
+        languageCode: TranslationLanguageCode;
+        audioUrl: string;
+        durationSeconds: number;
+        voiceProfile: TtsVoiceProfile;
+        voiceLabel: string;
+        aiGeneratedLabel: string;
+      }>(`/videos/${videoId}/translations/${languageCode}/audio`),
+    getMyLanguagePreferences: () =>
+      this.request<LanguagePreferenceItem>('/users/me/language-preferences'),
+    updateMyLanguagePreferences: (payload: Partial<LanguagePreferenceItem>) =>
+      this.request<LanguagePreferenceItem>('/users/me/language-preferences', {
+        method: 'PATCH',
+        body: payload,
+      }),
+    getMyUsage: () =>
+      this.request<TranslationUsageSummary>('/video-translations/usage/me'),
+    listMyUsageHistory: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<TranslationUsageHistoryItem>>(
+        `/video-translations/usage/me/history?page=${page}&limit=${limit}`,
+      ),
+    reportTranslation: (
+      videoId: string,
+      payload: {
+        translationId?: string;
+        languageCode?: TranslationLanguageCode;
+        reason: string;
+        details?: string;
+      },
+    ) =>
+      this.request<TranslationReportItem>(`/videos/${videoId}/translations/reports`, {
+        method: 'POST',
+        body: payload,
+      }),
+  };
+
+  public readonly rewards = {
+    getDashboard: () => this.request<RewardDashboardResponse>('/rewards/dashboard'),
+    getWallet: () => this.request<RewardWallet>('/rewards/wallet'),
+    listTransactions: (page = 1, limit = 25) =>
+      this.request<PaginatedResponse<RewardTransaction>>(
+        `/rewards/transactions?page=${page}&limit=${limit}`,
+      ),
+    listLevels: () => this.request<RewardLevelConfig[]>('/rewards/levels', { auth: false }),
+    listAchievements: () =>
+      this.request<RewardAchievement[]>('/rewards/achievements', { auth: false }),
+    getMyAchievements: () =>
+      this.request<UserRewardAchievement[]>('/rewards/achievements/me'),
+    listCatalog: (category?: RewardCatalogCategory, page = 1, limit = 20) =>
+      this.request<PaginatedResponse<RewardCatalogItem>>(
+        `/rewards/catalog?page=${page}&limit=${limit}${category ? `&category=${category}` : ''}`,
+      ),
+    getCatalogItem: (rewardId: string) =>
+      this.request<RewardCatalogItem>(`/rewards/catalog/${rewardId}`),
+    redeemReward: (payload: { rewardId: string; couponCode?: string; confirmTerms: boolean }) =>
+      this.request<RewardRedemption>('/rewards/redemptions', {
+        method: 'POST',
+        body: payload,
+      }),
+    listMyRedemptions: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<RewardRedemption>>(
+        `/rewards/redemptions?page=${page}&limit=${limit}`,
+      ),
+    getRedemptionById: (redemptionId: string) =>
+      this.request<RewardRedemption>(`/rewards/redemptions/${redemptionId}`),
+    cancelRedemption: (redemptionId: string) =>
+      this.request<RewardRedemption>(`/rewards/redemptions/${redemptionId}/cancel`, {
+        method: 'POST',
+      }),
+    getMyReferrals: () => this.request<ReferralSummaryResponse>('/rewards/referrals/me'),
+    generateReferralCode: () =>
+      this.request<{ referralCode: string; shareUrl: string }>('/rewards/referrals/generate', {
+        method: 'POST',
+      }),
+    listReferralHistory: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<ReferralRecord>>(
+        `/rewards/referrals/history?page=${page}&limit=${limit}`,
+      ),
+    listMyCoupons: () => this.request<RewardCoupon[]>('/rewards/coupons/me'),
+    applyExperience: (payload: { rewardId: string; statement: string }) =>
+      this.request<RewardExperienceApplication>('/rewards/experience-applications', {
+        method: 'POST',
+        body: payload,
+      }),
+    listMyExperienceApplications: () =>
+      this.request<RewardExperienceApplication[]>('/rewards/experience-applications/me'),
+    updateVisibilityPreferences: (achievementsVisibleOnProfile: boolean) =>
+      this.request<RewardWallet>('/rewards/preferences', {
+        method: 'PATCH',
+        body: { achievementsVisibleOnProfile },
+      }),
+  };
+}

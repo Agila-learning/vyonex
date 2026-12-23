@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "VYONEX Admin",
+    "slug": "vyonex-admin",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "vyonex-admin",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.vyonex.admin",
+      "buildNumber": "1",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.vyonex.admin",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#14213D"
+      },
+      "permissions": ["android.permission.INTERNET"]
+    },
+    "plugins": ["expo-secure-store"],
+    "extra": {
+      "environment": "production"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "name": "vyonex-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VYONEX – Where Ideas Meet Opportunities. Monorepo for User Mobile, Super Admin Web, Super Admin Mobile, and Central Backend.",
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "build:packages": "pnpm --filter \"./packages/*\" build",
+    "dev": "turbo run dev",
+    "dev:backend": "pnpm --filter @vyonex/backend dev",
+    "dev:admin-web": "pnpm --filter @vyonex/admin-web dev",
+    "dev:user-mobile": "pnpm --filter @vyonex/user-mobile start",
+    "dev:admin-mobile": "pnpm --filter @vyonex/admin-mobile start",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md}\"",
+    "seed:backend": "pnpm --filter @vyonex/backend seed"
+  },
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "^8.19.0",
+    "@typescript-eslint/parser": "^8.19.0",
+    "eslint": "^9.17.0",
+    "prettier": "^3.4.2",
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.3"
+  }
+}
