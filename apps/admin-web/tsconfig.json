@@ -13,5 +13,12 @@
     "jsx": "react-jsx",
     "strict": true
   },
+  "references": [
+    { "path": "../../packages/design-tokens" },
+    { "path": "../../packages/shared-types" },
+    { "path": "../../packages/shared-utils" },
+    { "path": "../../packages/api-client" },
+    { "path": "../../packages/validation" }
+  ],
   "include": ["src"]
 }
