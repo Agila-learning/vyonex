@@ -5,6 +5,7 @@ import {
   AffiliateLinkItem,
   AffiliateProgramItem,
   BrandAnalyticsDashboard,
+  CampaignAnalyticsDetail,
   CampaignPaymentItem,
   CampaignPaymentStatus,
   CreatorAnalyticsDashboard,
@@ -15,8 +16,10 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../../common/errors/AppError';
+import { BusinessLeadModel } from '../../leads/models/businessLead.model';
 import { notificationService } from '../../notifications/notification.service';
 import { rewardPointsService } from '../../rewards/services/rewardPoints.service';
+import { VideoModel } from '../../videos/video.model';
 import {
   AffiliateClickModel,
   AffiliateCommissionDocument,
@@ -48,6 +51,13 @@ export function toPaymentDTO(doc: CampaignPaymentDocument): CampaignPaymentItem 
     agreedAmount: doc.agreedAmount,
     platformCommissionAmount: doc.platformCommissionAmount,
     netCreatorAmount: doc.netCreatorAmount,
+    agreedAmountPaise: doc.agreedAmountPaise ?? Math.round(doc.agreedAmount * 100),
+    platformCommissionPaise: doc.platformCommissionPaise ?? Math.round(doc.platformCommissionAmount * 100),
+    netCreatorAmountPaise: doc.netCreatorAmountPaise ?? Math.round(doc.netCreatorAmount * 100),
+    refundedAmount: doc.refundedAmount ?? 0,
+    refundedAmountPaise: doc.refundedAmountPaise ?? Math.round((doc.refundedAmount ?? 0) * 100),
+    refundRequestedBy: doc.refundRequestedBy?.toString(),
+    refundRequestedAt: doc.refundRequestedAt?.toISOString(),
     currency: doc.currency,
     status: doc.status,
     paymentProvider: doc.paymentProvider,
@@ -144,6 +154,7 @@ export const campaignPaymentAffiliateService = {
         | 'RAZORPAY_WEBHOOK'
         | 'ADMIN_RECONCILED';
       externalReference?: string;
+      refundedAmount?: number;
       note: string;
       disputeReason?: string;
       refundReason?: string;
@@ -157,6 +168,13 @@ export const campaignPaymentAffiliateService = {
     const isCreator = payment.creatorUserId.toString() === actorUserId;
     if (!isAdminActor && !isBrand && !isCreator) {
       throw new ForbiddenError('Unauthorized to access this payment record', 'FORBIDDEN');
+    }
+
+    if (!isAdminActor && input.status === 'REFUNDED') {
+      throw new ForbiddenError(
+        'Refund settlement requires verified gateway confirmation or Super Admin reconciliation',
+        'ADMIN_OR_GATEWAY_REQUIRED',
+      );
     }
 
     if (!isAdminActor && isCreator && input.status !== 'DISPUTED') {
@@ -194,6 +212,22 @@ export const campaignPaymentAffiliateService = {
       payment.paidAt = new Date();
     }
 
+    if (input.status === 'REFUNDED') {
+      const agreedPaise = payment.agreedAmountPaise ?? Math.round(payment.agreedAmount * 100);
+      const refundInr = input.refundedAmount ?? payment.agreedAmount;
+      const refundPaise = Math.min(agreedPaise, Math.max(0, Math.round(refundInr * 100)));
+      payment.refundedAmountPaise = refundPaise;
+      payment.refundedAmount = refundPaise / 100;
+      if (agreedPaise > 0) {
+        const commPaise =
+          payment.platformCommissionPaise ?? Math.round(payment.platformCommissionAmount * 100);
+        const remainingPaise = Math.max(0, agreedPaise - refundPaise);
+        const newCommPaise = Math.round((commPaise * remainingPaise) / agreedPaise);
+        payment.platformCommissionPaise = newCommPaise;
+        payment.platformCommissionAmount = newCommPaise / 100;
+      }
+    }
+
     payment.status = input.status;
     if (input.paymentProvider) payment.paymentProvider = input.paymentProvider;
     if (input.verificationSource) payment.verificationSource = input.verificationSource;
@@ -221,6 +255,61 @@ export const campaignPaymentAffiliateService = {
       type: 'CAMPAIGN_PAYMENT_UPDATED',
       title: `Payment Status: ${input.status}`,
       message: `${input.note} (${payment.verificationSource})`,
+      entityType: 'CAMPAIGN_PAYMENT',
+      entityId: payment._id.toString(),
+    });
+
+    return toPaymentDTO(payment);
+  },
+
+  async requestPaymentRefund(
+    paymentId: string,
+    actorUserId: string,
+    input: { refundAmountInr?: number; reason: string },
+  ): Promise<CampaignPaymentItem> {
+    const payment = await CampaignPaymentModel.findById(paymentId);
+    if (!payment) throw new NotFoundError('Payment record not found', 'PAYMENT_NOT_FOUND');
+
+    const isBrand = payment.brandUserId.toString() === actorUserId;
+    const isCreator = payment.creatorUserId.toString() === actorUserId;
+    if (!isBrand && !isCreator) {
+      throw new ForbiddenError('Only participants can request a refund or reversal review', 'FORBIDDEN');
+    }
+    if (!['PAID', 'PROCESSING', 'PENDING'].includes(payment.status)) {
+      throw new BadRequestError(
+        `Cannot request refund when payment is in ${payment.status} state`,
+        'INVALID_REFUND_STATE',
+      );
+    }
+
+    const agreedPaise = payment.agreedAmountPaise ?? Math.round(payment.agreedAmount * 100);
+    const reqPaise = input.refundAmountInr !== undefined ? Math.round(input.refundAmountInr * 100) : agreedPaise;
+    if (reqPaise <= 0 || reqPaise > agreedPaise) {
+      throw new BadRequestError('Refund amount exceeds agreed payment amount', 'INVALID_REFUND_AMOUNT');
+    }
+
+    payment.refundRequestedBy = new mongoose.Types.ObjectId(actorUserId);
+    payment.refundRequestedAt = new Date();
+    payment.refundReason = input.reason;
+    payment.refundedAmountPaise = reqPaise;
+    payment.refundedAmount = reqPaise / 100;
+    payment.status = 'DISPUTED';
+    payment.history.push({
+      status: 'DISPUTED',
+      note: `Refund requested (${(reqPaise / 100).toFixed(2)} ${payment.currency}): ${input.reason}`,
+      actorUserId: new mongoose.Types.ObjectId(actorUserId),
+      verificationSource: payment.verificationSource,
+      recordedAt: new Date(),
+    });
+    await payment.save();
+
+    const recipientId = isBrand ? payment.creatorUserId.toString() : payment.brandUserId.toString();
+    await notificationService.notify({
+      recipientId,
+      actorId: actorUserId,
+      type: 'CAMPAIGN_PAYMENT_UPDATED',
+      title: 'Campaign Refund Requested',
+      message: `A refund review of ${reqPaise / 100} ${payment.currency} was logged: ${input.reason}`,
       entityType: 'CAMPAIGN_PAYMENT',
       entityId: payment._id.toString(),
     });
@@ -572,14 +661,24 @@ export const campaignPaymentAffiliateService = {
   async getBrandAnalytics(brandUserId: string): Promise<BrandAnalyticsDashboard> {
     const campaigns = await SponsorshipCampaignModel.find({ brandUserId }).lean();
     const campaignIds = campaigns.map((c) => c._id);
+    const campaignIdStrings = campaignIds.map((id) => id.toString());
 
-    const [apps, deliverables, payments, links] = await Promise.all([
+    const [apps, deliverables, payments, links, campaignLeads] = await Promise.all([
       CampaignApplicationModel.find({ campaignId: { $in: campaignIds } })
         .select('status creatorUserId')
         .lean(),
       CampaignDeliverableModel.find({ campaignId: { $in: campaignIds } }).select('status').lean(),
       CampaignPaymentModel.find({ brandUserId }).lean(),
       AffiliateLinkModel.find({ campaignId: { $in: campaignIds } }).select('conversionsCount').lean(),
+      campaignIdStrings.length
+        ? BusinessLeadModel.find({
+            businessUserId: brandUserId,
+            source: 'CAMPAIGN',
+            sourceEntityId: { $in: campaignIdStrings },
+          })
+            .select('status')
+            .lean()
+        : Promise.resolve([]),
     ]);
 
     const acceptedCreatorIds = Array.from(
@@ -598,6 +697,27 @@ export const campaignPaymentAffiliateService = {
       0,
     );
 
+    // DEF-S5-04: Strictly separate provider/admin verified payments from manual external claims
+    const verifiedPaidExpenditure = payments
+      .filter(
+        (p) =>
+          p.status === 'PAID' &&
+          (p.verificationSource === 'RAZORPAY_WEBHOOK' || p.verificationSource === 'ADMIN_RECONCILED'),
+      )
+      .reduce((s, p) => s + p.agreedAmount, 0);
+
+    const manualRecordedExpenditure = payments
+      .filter((p) => p.status === 'PAID' && p.verificationSource === 'MANUAL_EXTERNAL_RECORD')
+      .reduce((s, p) => s + p.agreedAmount, 0);
+
+    const pendingPaymentsExpenditure = payments
+      .filter((p) => ['NOT_INITIATED', 'PENDING', 'PROCESSING'].includes(p.status))
+      .reduce((s, p) => s + p.agreedAmount, 0);
+
+    const refundedExpenditure = payments
+      .filter((p) => p.status === 'REFUNDED')
+      .reduce((s, p) => s + (p.refundedAmount ?? p.agreedAmount), 0);
+
     return {
       totalCampaigns: campaigns.length,
       activeCampaigns: campaigns.filter((c) => c.status === 'ACTIVE' || c.status === 'APPROVED').length,
@@ -610,12 +730,163 @@ export const campaignPaymentAffiliateService = {
         (d) => d.status === 'APPROVED' || d.status === 'COMPLETED',
       ).length,
       totalCommittedExpenditure: payments.reduce((s, p) => s + p.agreedAmount, 0),
-      verifiedPaidExpenditure: payments
-        .filter((p) => p.status === 'PAID')
-        .reduce((s, p) => s + p.agreedAmount, 0),
+      verifiedPaidExpenditure,
+      manualRecordedExpenditure,
+      pendingPaymentsExpenditure,
+      refundedExpenditure,
       recordedSelfReportedCreatorReach,
       verifiedCreatorReach,
       referralConversions: links.reduce((s, l) => s + (l.conversionsCount || 0), 0),
+      campaignEnquiriesCount: campaignLeads.length,
+      campaignLeadConversionsCount: campaignLeads.filter((l) => l.status === 'CONVERTED').length,
+    };
+  },
+
+  async getCampaignAnalytics(
+    campaignId: string,
+    requesterId: string,
+  ): Promise<CampaignAnalyticsDetail> {
+    const campaign = await SponsorshipCampaignModel.findById(campaignId).lean();
+    if (!campaign) throw new NotFoundError('Campaign not found', 'CAMPAIGN_NOT_FOUND');
+    if (campaign.brandUserId.toString() !== requesterId) {
+      throw new ForbiddenError(
+        'Only the campaign brand sponsor can view detailed campaign analytics',
+        'FORBIDDEN',
+      );
+    }
+
+    const [submissions, payments, clicks, commissions, crmLeads] = await Promise.all([
+      CampaignSubmissionModel.find({
+        campaignId: campaign._id,
+        linkedVideoId: { $exists: true },
+        adminModerationStatus: { $nin: ['FLAGGED', 'REMOVED'] },
+      })
+        .select('linkedVideoId')
+        .lean(),
+      CampaignPaymentModel.find({ campaignId: campaign._id }).lean(),
+      AffiliateClickModel.find({ campaignId: campaign._id })
+        .select('isUniqueVisitor suspiciousFlag')
+        .lean(),
+      AffiliateCommissionModel.find({ campaignId: campaign._id })
+        .select('fraudFlagged status')
+        .lean(),
+      BusinessLeadModel.find({
+        businessUserId: campaign.brandUserId,
+        source: 'CAMPAIGN',
+        sourceEntityId: campaignId,
+      })
+        .select('status actualConvertedValuePaise estimatedDealValuePaise')
+        .lean(),
+    ]);
+
+    const videoIds = Array.from(
+      new Set(
+        [
+          campaign.promotedVideoId?.toString(),
+          ...submissions.map((s) => s.linkedVideoId?.toString()),
+        ].filter((id): id is string => Boolean(id)),
+      ),
+    );
+
+    const approvedVideos = videoIds.length
+      ? await VideoModel.find({ _id: { $in: videoIds }, status: 'APPROVED' })
+          .select('impressionsCount viewsCount likesCount commentsCount sharesCount savesCount')
+          .lean()
+      : [];
+
+    const impressionsCount = approvedVideos.reduce((s, v) => s + (v.impressionsCount || 0), 0);
+    const qualifiedViewsCount = approvedVideos.reduce((s, v) => s + (v.viewsCount || 0), 0);
+    const engagementCount = approvedVideos.reduce(
+      (s, v) =>
+        s +
+        (v.likesCount || 0) +
+        (v.commentsCount || 0) +
+        (v.sharesCount || 0) +
+        (v.savesCount || 0),
+      0,
+    );
+
+    // Exclude flagged suspicious clicks from valid unique & CTR counts
+    const validClicks = clicks.filter((c) => !c.suspiciousFlag);
+    const affiliateClicksTotal = validClicks.length;
+    const affiliateUniqueClicks = validClicks.filter((c) => c.isUniqueVisitor).length;
+    const affiliateSuspiciousClicksExcluded = clicks.length - validClicks.length;
+    const affiliateConversions = commissions.filter(
+      (c) => !c.fraudFlagged && c.status !== 'REJECTED',
+    ).length;
+
+    const enquiriesGenerated = crmLeads.length;
+    const convertedLeads = crmLeads.filter((l) => l.status === 'CONVERTED');
+    const leadConversions = convertedLeads.length;
+    const convertedRevenuePaise = convertedLeads.reduce(
+      (s, l) => s + (l.actualConvertedValuePaise ?? 0),
+      0,
+    );
+    const estimatedPipelinePaise = crmLeads.reduce(
+      (s, l) => s + (l.actualConvertedValuePaise ?? l.estimatedDealValuePaise ?? 0),
+      0,
+    );
+    const convertedRevenueInr = convertedRevenuePaise / 100;
+
+    const verifiedSpendInr = payments
+      .filter(
+        (p) =>
+          p.status === 'PAID' &&
+          (p.verificationSource === 'RAZORPAY_WEBHOOK' || p.verificationSource === 'ADMIN_RECONCILED'),
+      )
+      .reduce((s, p) => s + p.agreedAmount, 0);
+    const manualRecordedSpendInr = payments
+      .filter((p) => p.status === 'PAID' && p.verificationSource === 'MANUAL_EXTERNAL_RECORD')
+      .reduce((s, p) => s + p.agreedAmount, 0);
+    const pendingSpendInr = payments
+      .filter((p) => ['NOT_INITIATED', 'PENDING', 'PROCESSING'].includes(p.status))
+      .reduce((s, p) => s + p.agreedAmount, 0);
+    const refundedSpendInr = payments
+      .filter((p) => p.status === 'REFUNDED')
+      .reduce((s, p) => s + (p.refundedAmount ?? p.agreedAmount), 0);
+
+    const totalActualSpendInr = verifiedSpendInr + manualRecordedSpendInr;
+    const ctrPercent =
+      impressionsCount > 0
+        ? Math.round((affiliateUniqueClicks / impressionsCount) * 10000) / 100
+        : 0;
+    const costPerEnquiryInr =
+      enquiriesGenerated > 0 && totalActualSpendInr > 0
+        ? Math.round((totalActualSpendInr / enquiriesGenerated) * 100) / 100
+        : null;
+    const verifiedRoiPercent =
+      verifiedSpendInr > 0
+        ? Math.round(((convertedRevenueInr - verifiedSpendInr) / verifiedSpendInr) * 10000) / 100
+        : null;
+    const estimatedAttributedRoiPercent =
+      totalActualSpendInr > 0
+        ? Math.round(
+            ((estimatedPipelinePaise / 100 - totalActualSpendInr) / totalActualSpendInr) * 10000,
+          ) / 100
+        : null;
+
+    return {
+      campaignId,
+      campaignTitle: campaign.title,
+      status: campaign.status,
+      impressionsCount,
+      qualifiedViewsCount,
+      engagementCount,
+      ctrPercent,
+      affiliateClicksTotal,
+      affiliateUniqueClicks,
+      affiliateSuspiciousClicksExcluded,
+      affiliateConversions,
+      enquiriesGenerated,
+      leadConversions,
+      convertedRevenueInr,
+      verifiedSpendInr,
+      manualRecordedSpendInr,
+      pendingSpendInr,
+      refundedSpendInr,
+      costPerEnquiryInr,
+      verifiedRoiPercent,
+      estimatedAttributedRoiPercent,
     };
   },
 };

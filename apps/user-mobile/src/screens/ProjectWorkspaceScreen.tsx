@@ -11,21 +11,50 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
+  InitiateMilestonePaymentResult,
   MILESTONE_STATUSES,
   PARTICIPATION_ROLE_LABELS,
   ProjectCollaboratorItem,
+  ProjectFinancialSummaryResponse,
   ProjectMilestoneItem,
+  ProjectPaymentTransactionItem,
   ProjectWorkspaceResponse,
   TASK_PRIORITIES,
   TASK_STATUSES,
   TaskPriority,
   TaskStatus,
 } from '@vyonex/shared-types';
-import { VBadge, VButton, VCard, VHeader, VInput } from '../components/ui';
+import { formatPaiseInr } from '@vyonex/shared-utils';
+import {
+  VBadge,
+  VButton,
+  VCard,
+  VCardSkeleton,
+  VHeader,
+  VHeroBanner,
+  VInput,
+  VProgressBar,
+  VSegmentedControl,
+  VTintedBand,
+  VTimeline,
+} from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
 
-type WorkspaceTab = 'tasks' | 'milestones' | 'team' | 'updates';
+type WorkspaceTab = 'tasks' | 'milestones' | 'financials' | 'team' | 'updates';
+
+const PAYMENT_STATUS_LABEL: Record<string, string> = {
+  NOT_APPLICABLE: 'Awaiting payment',
+  INITIATED: 'Payment processing',
+  PROCESSING: 'Payment processing',
+  VERIFIED: 'Payment verified · Commission recorded',
+  CONFIRMED_EXTERNALLY: 'Manual external reference (unverified)',
+  FAILED: 'Payment failed',
+  REFUND_PENDING: 'Refund pending',
+  PARTIALLY_REFUNDED: 'Partially refunded',
+  REFUNDED: 'Refund completed',
+  REVERSED: 'Reversed',
+};
 
 export const ProjectWorkspaceScreen: React.FC<{
   projectId: string;
@@ -52,9 +81,17 @@ export const ProjectWorkspaceScreen: React.FC<{
   const [msDeliverables, setMsDeliverables] = useState('');
   const [msAssignee, setMsAssignee] = useState<string | undefined>(undefined);
 
-  // Payment Tracking Modal
+  // Payment Tracking Modal (Manual External vs Verified Razorpay)
+  const [financials, setFinancials] = useState<ProjectFinancialSummaryResponse | null>(null);
   const [payTarget, setPayTarget] = useState<ProjectMilestoneItem | null>(null);
   const [payRef, setPayRef] = useState('');
+  const [gatewaySession, setGatewaySession] = useState<InitiateMilestonePaymentResult | null>(null);
+  const [gatewayPaymentId, setGatewayPaymentId] = useState('');
+  const [gatewaySignature, setGatewaySignature] = useState('');
+  const [refundTx, setRefundTx] = useState<ProjectPaymentTransactionItem | null>(null);
+  const [refundAmountInr, setRefundAmountInr] = useState('');
+  const [refundReason, setRefundReason] = useState('');
+  const [busyAction, setBusyAction] = useState(false);
 
   // Update Modal
   const [updateTitle, setUpdateTitle] = useState('');
@@ -64,8 +101,12 @@ export const ProjectWorkspaceScreen: React.FC<{
     setLoading(true);
     setError(null);
     try {
-      const res = await userApi.projects.getWorkspace(projectId);
+      const [res, finRes] = await Promise.all([
+        userApi.projects.getWorkspace(projectId),
+        userApi.projects.getFinancials(projectId).catch(() => null),
+      ]);
       setWs(res.data);
+      if (finRes) setFinancials(finRes.data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load workspace');
     } finally {
@@ -134,6 +175,93 @@ export const ProjectWorkspaceScreen: React.FC<{
     await loadWorkspace();
   };
 
+  const handleAcceptDisclosure = async () => {
+    setError(null);
+    setBusyAction(true);
+    try {
+      await userApi.projects.acceptCommissionAgreement(projectId, { accepted: true });
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to accept agreement');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleInitiateGatewayPayment = async (m: ProjectMilestoneItem) => {
+    setError(null);
+    setBusyAction(true);
+    try {
+      const res = await userApi.projects.initiateMilestonePayment(
+        projectId,
+        m.id,
+        `ms-pay-${m.id}-${Date.now()}`,
+      );
+      setGatewaySession(res.data);
+      setGatewayPaymentId('');
+      setGatewaySignature('');
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to initiate verified payment');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleVerifyGatewayPayment = async () => {
+    if (!gatewaySession || !gatewayPaymentId.trim() || !gatewaySignature.trim()) {
+      setError('Provide verified Razorpay Payment ID and checkout signature');
+      return;
+    }
+    setBusyAction(true);
+    setError(null);
+    try {
+      await userApi.projects.verifyMilestonePayment(
+        projectId,
+        gatewaySession.transaction.milestoneId,
+        {
+          paymentTransactionId: gatewaySession.transaction.id,
+          razorpayOrderId:
+            gatewaySession.providerOrderId ?? gatewaySession.transaction.providerOrderId ?? '',
+          razorpayPaymentId: gatewayPaymentId.trim(),
+          razorpaySignature: gatewaySignature.trim(),
+        },
+      );
+      setGatewaySession(null);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Payment signature verification failed');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleSubmitRefundRequest = async () => {
+    if (!refundTx || !refundReason.trim()) return;
+    const paise = Math.round((Number(refundAmountInr) || 0) * 100);
+    if (paise < 100) {
+      setError('Enter refund amount >= ₹1');
+      return;
+    }
+    setBusyAction(true);
+    setError(null);
+    try {
+      await userApi.projects.requestMilestoneRefund(projectId, refundTx.milestoneId, {
+        paymentTransactionId: refundTx.id,
+        refundAmountPaise: paise,
+        reason: refundReason.trim(),
+      });
+      setRefundTx(null);
+      setRefundAmountInr('');
+      setRefundReason('');
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to submit refund request');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
   const toggleMemberPerm = async (
     member: ProjectCollaboratorItem,
     field: 'canManageTasks' | 'canManageMilestones' | 'canInviteMembers',
@@ -172,21 +300,23 @@ export const ProjectWorkspaceScreen: React.FC<{
 
         {error && <Text style={{ color: theme.danger, fontSize: 12 }}>{error}</Text>}
 
+        {loading && !ws && (
+          <View style={{ gap: 10 }}>
+            <VCardSkeleton />
+            <VCardSkeleton />
+          </View>
+        )}
+
         {ws && (
           <>
-            {/* Progress & Future Chat Banner */}
-            <VCard style={{ gap: 8 }}>
-              <View style={styles.rowBetween}>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
-                  Workspace Progress
-                </Text>
-                <VBadge label={`${ws.project.progressPercent}%`} tone="cyan" />
-              </View>
-              <View style={styles.progressTrack}>
-                <View
-                  style={[styles.progressFill, { width: `${ws.project.progressPercent}%` }]}
-                />
-              </View>
+            <VHeroBanner
+              tone="brand"
+              eyebrow="COLLABORATION WORKSPACE"
+              title={`${ws.project.progressPercent}% Complete`}
+              subtitle={`${ws.members.length} collaborators · ${ws.tasks.length} tasks · ${ws.milestones.length} milestones`}
+              icon="layers-outline"
+            >
+              <VProgressBar percent={ws.project.progressPercent} height={8} color="#35C9D0" />
               {onOpenTeamChat && (
                 <VButton
                   title="Open Project Team Chat"
@@ -195,44 +325,22 @@ export const ProjectWorkspaceScreen: React.FC<{
                     const res = await userApi.messages.initializeProjectChat(projectId);
                     onOpenTeamChat(res.data.id);
                   }}
-                  style={{ height: 38, marginTop: 4 }}
+                  style={{ minHeight: 38, marginTop: 4 }}
                 />
               )}
-            </VCard>
+            </VHeroBanner>
 
-            {/* Sub-Tabs */}
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              {(
-                [
-                  { key: 'tasks', label: `Tasks (${ws.tasks.length})` },
-                  { key: 'milestones', label: `Milestones (${ws.milestones.length})` },
-                  { key: 'team', label: `Team (${ws.members.length})` },
-                  { key: 'updates', label: `Updates (${ws.updates.length})` },
-                ] as const
-              ).map((t) => (
-                <TouchableOpacity
-                  key={t.key}
-                  onPress={() => setTab(t.key)}
-                  style={[
-                    styles.tabBtn,
-                    {
-                      backgroundColor: tab === t.key ? theme.secondary : theme.surface,
-                      borderColor: tab === t.key ? theme.secondary : theme.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      fontWeight: '700',
-                      color: tab === t.key ? '#FFF' : theme.textSecondary,
-                    }}
-                  >
-                    {t.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+            <VSegmentedControl
+              options={[
+                { key: 'tasks', label: `Tasks (${ws.tasks.length})` },
+                { key: 'milestones', label: `Milestones (${ws.milestones.length})` },
+                { key: 'financials', label: 'Financials' },
+                { key: 'team', label: `Team (${ws.members.length})` },
+                { key: 'updates', label: `Updates (${ws.updates.length})` },
+              ]}
+              selectedKey={tab}
+              onSelect={(k) => setTab(k as typeof tab)}
+            />
 
             {/* TASKS */}
             {tab === 'tasks' && (
@@ -268,6 +376,25 @@ export const ProjectWorkspaceScreen: React.FC<{
             {/* MILESTONES */}
             {tab === 'milestones' && (
               <View style={{ gap: 10 }}>
+                {ws.milestones.length > 0 && (
+                  <VCard style={{ gap: 10 }}>
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: theme.textPrimary }}>
+                      Milestone Timeline
+                    </Text>
+                    <VTimeline
+                      steps={ws.milestones.map((m) => ({
+                        title: m.title,
+                        subtitle: `${m.currency} ${m.amount} · ${m.status}`,
+                        status:
+                          m.status === 'APPROVED' || m.status === 'PAID'
+                            ? 'done'
+                            : m.status === 'SUBMITTED' || m.status === 'IN_PROGRESS'
+                              ? 'active'
+                              : 'pending',
+                      }))}
+                    />
+                  </VCard>
+                )}
                 {(ws.myMembership.isOwner || ws.myMembership.canManageMilestones) && (
                   <VButton title="+ Add Milestone" onPress={() => setMsModal(true)} />
                 )}
@@ -293,9 +420,16 @@ export const ProjectWorkspaceScreen: React.FC<{
                         </Text>
                       )}
                       <Text style={{ color: theme.textMuted, fontSize: 11 }}>
-                        Payment Tracking: {m.paymentTrackingStatus} ({m.paymentProvider})
+                        Status: {PAYMENT_STATUS_LABEL[m.paymentTrackingStatus] ?? m.paymentTrackingStatus} ({m.paymentProvider})
                         {m.externalPaymentRef ? ` · Ref: ${m.externalPaymentRef}` : ''}
                       </Text>
+                      {m.commissionAmountPaise !== undefined && m.netOwnerAmountPaise !== undefined && (
+                        <Text style={{ color: theme.secondary, fontSize: 11, fontWeight: '600' }}>
+                          Verified Gross: {formatPaiseInr(m.paidAmountPaise ?? 0)} · Commission:{' '}
+                          {formatPaiseInr(m.commissionAmountPaise)} · Net Share:{' '}
+                          {formatPaiseInr(m.netOwnerAmountPaise)}
+                        </Text>
+                      )}
 
                       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                         {(m.status === 'PENDING' || m.status === 'IN_PROGRESS' || m.status === 'REJECTED') && (
@@ -322,20 +456,123 @@ export const ProjectWorkspaceScreen: React.FC<{
                           </>
                         )}
                         {m.status === 'APPROVED' && canManage && (
-                          <VButton
-                            title="Record External Payment"
-                            variant="secondary"
-                            onPress={() => {
-                              setPayTarget(m);
-                              setPayRef('');
-                            }}
-                            style={{ height: 36, flex: 1 }}
-                          />
+                          <>
+                            <VButton
+                              title="Pay via Razorpay (5% Comm.)"
+                              loading={busyAction}
+                              onPress={() => void handleInitiateGatewayPayment(m)}
+                              style={{ height: 36, flex: 1 }}
+                            />
+                            <VButton
+                              title="Record Manual Ref"
+                              variant="outline"
+                              onPress={() => {
+                                setPayTarget(m);
+                                setPayRef('');
+                              }}
+                              style={{ height: 36, flex: 1 }}
+                            />
+                          </>
                         )}
                       </View>
                     </VCard>
                   );
                 })}
+              </View>
+            )}
+
+            {/* FINANCIALS & COMMISSION LEDGER */}
+            {tab === 'financials' && financials && (
+              <View style={{ gap: 10 }}>
+                <VTintedBand tone="navy" style={{ gap: 8 }}>
+                  <View style={styles.rowBetween}>
+                    <Text style={{ fontSize: 14, fontWeight: '800', color: theme.textPrimary }}>
+                      Commission Disclosure ({financials.commissionDisclosure.commissionRatePercent}%)
+                    </Text>
+                    <VBadge
+                      label={
+                        financials.commissionDisclosure.hasActiveAcceptedAgreement
+                          ? `Accepted v${financials.commissionDisclosure.activeAgreement?.agreementVersion ?? 1}`
+                          : 'Not Accepted'
+                      }
+                      tone={financials.commissionDisclosure.hasActiveAcceptedAgreement ? 'success' : 'warning'}
+                    />
+                  </View>
+                  <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                    {financials.commissionDisclosure.termsSnapshot}
+                  </Text>
+                  {ws.myMembership.isOwner &&
+                    (!financials.commissionDisclosure.hasActiveAcceptedAgreement ||
+                      financials.commissionDisclosure.requiresNewAcceptanceForPolicyUpdate) && (
+                      <VButton
+                        title={`Accept ${financials.commissionDisclosure.commissionRatePercent}% Commission Agreement`}
+                        loading={busyAction}
+                        onPress={() => void handleAcceptDisclosure()}
+                      />
+                    )}
+                </VTintedBand>
+
+                <VCard style={{ gap: 6 }}>
+                  <Text style={{ fontSize: 14, fontWeight: '800', color: theme.textPrimary }}>
+                    Verified Payment &amp; Commission Summary
+                  </Text>
+                  <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                    Verified Gross Received: {formatPaiseInr(financials.totals.verifiedGrossPaise)}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                    VYONEX Commission Recorded: {formatPaiseInr(financials.totals.totalCommissionPaise)}
+                  </Text>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: theme.secondary }}>
+                    Net Owner Share (Before Applicable Taxes): {formatPaiseInr(financials.totals.totalNetOwnerPaise)}
+                  </Text>
+                  {financials.totals.totalRefundedPaise > 0 && (
+                    <Text style={{ fontSize: 12, color: theme.danger }}>
+                      Refunded: {formatPaiseInr(financials.totals.totalRefundedPaise)} (Commission Reversed:{' '}
+                      {formatPaiseInr(financials.totals.reversedCommissionPaise)})
+                    </Text>
+                  )}
+                  {financials.totals.manualExternalRecordedPaise > 0 && (
+                    <Text style={{ fontSize: 11, color: theme.textMuted }}>
+                      Manual External Logs (Unverified Bookkeeping):{' '}
+                      {formatPaiseInr(financials.totals.manualExternalRecordedPaise)}
+                    </Text>
+                  )}
+                </VCard>
+
+                {financials.transactions.map((tx) => (
+                  <VCard key={tx.id} style={{ gap: 6 }}>
+                    <View style={styles.rowBetween}>
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+                        {tx.milestoneTitle || tx.internalTransactionRef}
+                      </Text>
+                      <VBadge
+                        label={tx.status}
+                        tone={tx.status === 'VERIFIED' ? 'success' : tx.status === 'FAILED' ? 'danger' : 'warning'}
+                      />
+                    </View>
+                    <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                      {PAYMENT_STATUS_LABEL[tx.status] ?? tx.status} · {formatPaiseInr(tx.grossAmountPaise)}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: theme.textMuted }}>
+                      Commission: {formatPaiseInr(tx.commissionAmountPaise)} ({tx.commissionBpsApplied / 100}%) · Net:{' '}
+                      {formatPaiseInr(tx.netOwnerAmountPaise)} · {tx.settlementStatus}
+                    </Text>
+                    {['VERIFIED', 'PARTIALLY_REFUNDED'].includes(tx.status) && (
+                      <VButton
+                        title="Request Refund"
+                        variant="outline"
+                        onPress={() => {
+                          setRefundTx(tx);
+                          setRefundAmountInr(
+                            String(Math.floor((tx.grossAmountPaise - tx.refundedAmountPaise) / 100)),
+                          );
+                          setRefundReason('');
+                        }}
+                        style={{ height: 34 }}
+                      />
+                    )}
+                  </VCard>
+                ))}
               </View>
             )}
 
@@ -508,6 +745,65 @@ export const ProjectWorkspaceScreen: React.FC<{
           </VCard>
         </View>
       </Modal>
+
+      {/* Verify Razorpay Milestone Order Modal */}
+      <Modal visible={Boolean(gatewaySession)} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <VCard style={{ width: '100%', gap: 10 }}>
+            <Text style={{ fontSize: 16, fontWeight: '700', color: theme.textPrimary }}>
+              Verify Razorpay Payment ({formatPaiseInr(gatewaySession?.amountPaise ?? 0)})
+            </Text>
+            <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+              Order ID: {gatewaySession?.providerOrderId ?? '—'} · Commission ({gatewaySession?.commissionBreakdown.commissionRatePercent ?? 5}%):{' '}
+              {formatPaiseInr(gatewaySession?.commissionBreakdown.commissionPaise ?? 0)}
+            </Text>
+            <VInput
+              label="Razorpay Payment ID"
+              placeholder="pay_..."
+              value={gatewayPaymentId}
+              onChangeText={setGatewayPaymentId}
+            />
+            <VInput
+              label="Razorpay Signature"
+              placeholder="Server-verified checkout signature"
+              value={gatewaySignature}
+              onChangeText={setGatewaySignature}
+            />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <VButton title="Close" variant="outline" onPress={() => setGatewaySession(null)} style={{ flex: 1 }} />
+              <VButton title="Verify Payment" loading={busyAction} onPress={() => void handleVerifyGatewayPayment()} style={{ flex: 1 }} />
+            </View>
+          </VCard>
+        </View>
+      </Modal>
+
+      {/* Request Refund Modal */}
+      <Modal visible={Boolean(refundTx)} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <VCard style={{ width: '100%', gap: 10 }}>
+            <Text style={{ fontSize: 16, fontWeight: '700', color: theme.textPrimary }}>
+              Request Milestone Refund
+            </Text>
+            <VInput
+              label="Refund Amount (INR)"
+              keyboardType="numeric"
+              value={refundAmountInr}
+              onChangeText={setRefundAmountInr}
+            />
+            <VInput
+              label="Refund Reason"
+              value={refundReason}
+              onChangeText={setRefundReason}
+              placeholder="Explain milestone cancellation or adjustment reason"
+              multiline
+            />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <VButton title="Cancel" variant="outline" onPress={() => setRefundTx(null)} style={{ flex: 1 }} />
+              <VButton title="Submit Refund" loading={busyAction} onPress={() => void handleSubmitRefundRequest()} style={{ flex: 1 }} />
+            </View>
+          </VCard>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -524,6 +820,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(11,18,32,0.7)',
     justifyContent: 'center',
+    alignItems: 'center',
     padding: 20,
   },
 });

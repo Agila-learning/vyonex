@@ -5,7 +5,8 @@ import mongoose, { Document, Schema } from 'mongoose';
 import { getEnv } from '../../config/env';
 import { logger } from '../../config/logger';
 import { VideoModel } from '../../modules/videos/video.model';
-import { getStorageAdapter } from '../storage/storage.factory';
+import { chunkUploadService } from '../../modules/videos/chunkUpload.service';
+import { getStorageAdapterForProvider } from '../storage/storage.factory';
 
 export interface WorkerHeartbeatDocument extends Document {
   workerKey: string;
@@ -137,10 +138,11 @@ export async function runMediaCleanupSweep(): Promise<{
     $or: [{ storageKey: { $exists: false } }, { storageKey: '' }],
   }).limit(50);
 
-  const storage = getStorageAdapter();
   for (const draft of abandonedDrafts) {
     if (draft.thumbnailStorageKey) {
-      await storage.deleteObject(draft.thumbnailStorageKey).catch(() => {});
+      await getStorageAdapterForProvider(draft.storageProvider)
+        .deleteObject(draft.thumbnailStorageKey)
+        .catch(() => {});
     }
     await VideoModel.updateOne(
       { _id: draft._id, status: 'DRAFT' },
@@ -149,13 +151,25 @@ export async function runMediaCleanupSweep(): Promise<{
     staleDraftsArchived += 1;
   }
 
+  try {
+    const expiredChunksCleaned = await chunkUploadService.cleanupExpiredSessions();
+    tempDirsCleaned += expiredChunksCleaned;
+  } catch (err) {
+    logger.warn('Chunk upload session cleanup encountered warning', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
   // Clean orphaned vyonex translation temp directories older than 6 hours
   try {
     const tmpBase = os.tmpdir();
     const entries = await fs.promises.readdir(tmpBase, { withFileTypes: true });
     const tempCutoff = Date.now() - 6 * 60 * 60 * 1000;
     for (const entry of entries) {
-      if (entry.isDirectory() && entry.name.startsWith('vyonex-tr-')) {
+      if (
+        entry.isDirectory() &&
+        (entry.name.startsWith('vyonex-tr-') || entry.name.startsWith('vyonex-clip-'))
+      ) {
         const full = path.join(tmpBase, entry.name);
         const stat = await fs.promises.stat(full).catch(() => null);
         if (stat && stat.mtimeMs < tempCutoff) {

@@ -1,10 +1,11 @@
 import { z } from 'zod';
-import { MESSAGE_TYPES, PREDEFINED_REACTIONS } from '@vyonex/shared-types';
+import { MESSAGE_ATTACHMENT_KINDS, MESSAGE_TYPES, PREDEFINED_REACTIONS } from '@vyonex/shared-types';
 
 const objectIdRegex = /^[a-f\d]{24}$/i;
 
 export const createDirectConversationSchema = z.object({
   participantId: z.string().regex(objectIdRegex, 'Valid participant user ID is required'),
+  leadId: z.string().regex(objectIdRegex, 'Invalid lead ID').optional(),
 });
 
 export const updateConversationSchema = z.object({
@@ -13,18 +14,34 @@ export const updateConversationSchema = z.object({
   isMuted: z.boolean().optional(),
 });
 
-export const sendMessageSchema = z.object({
-  content: z
-    .string()
-    .trim()
-    .min(1, 'Message cannot be empty')
-    .max(4000, 'Message cannot exceed 4000 characters'),
-  type: z.enum(MESSAGE_TYPES).default('TEXT'),
-  replyToMessageId: z
-    .string()
-    .regex(objectIdRegex, 'Invalid reply message ID')
-    .optional(),
-  clientMessageId: z.string().trim().min(4).max(80).optional(),
+export const messageAttachmentSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  kind: z.enum(MESSAGE_ATTACHMENT_KINDS),
+  fileName: z.string().trim().min(1).max(200),
+  mimeType: z.string().trim().min(3).max(120),
+  sizeBytes: z.coerce.number().int().min(1).max(15 * 1024 * 1024),
+  storageKey: z.string().trim().min(5).max(300),
+  url: z.string().trim().min(1).max(1200),
+});
+
+export const sendMessageSchema = z
+  .object({
+    content: z.string().trim().max(4000, 'Message cannot exceed 4000 characters').default(''),
+    type: z.enum(MESSAGE_TYPES).default('TEXT'),
+    replyToMessageId: z
+      .string()
+      .regex(objectIdRegex, 'Invalid reply message ID')
+      .optional(),
+    clientMessageId: z.string().trim().min(4).max(80).optional(),
+    attachments: z.array(messageAttachmentSchema).max(5).optional().default([]),
+  })
+  .refine(
+    (data) => data.content.trim().length > 0 || (data.attachments?.length ?? 0) > 0,
+    { message: 'Message cannot be empty', path: ['content'] },
+  );
+
+export const inspectMessageReportQuerySchema = z.object({
+  reason: z.string().trim().max(400).optional(),
 });
 
 export const editMessageSchema = z.object({

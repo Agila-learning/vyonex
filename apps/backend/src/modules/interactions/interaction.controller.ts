@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { sendSuccess } from '../../common/utils/apiResponse';
 import { asyncHandler } from '../../common/utils/asyncHandler';
+import { blockService } from './block.service';
 import { interactionService } from './interaction.service';
 
 export const interactionController = {
@@ -120,5 +121,30 @@ export const interactionController = {
       req.auth?.userId,
     );
     return sendSuccess(res, result, 'Following list retrieved');
+  }),
+
+  blockUser: asyncHandler(async (req: Request, res: Response) => {
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+    const result = await blockService.blockUser(
+      req.auth!.userId,
+      String(req.params.id),
+      reason,
+    );
+    return sendSuccess(res, result, 'User blocked');
+  }),
+
+  unblockUser: asyncHandler(async (req: Request, res: Response) => {
+    const result = await blockService.unblockUser(
+      req.auth!.userId,
+      String(req.params.id),
+    );
+    return sendSuccess(res, result, 'User unblocked');
+  }),
+
+  listBlockedUsers: asyncHandler(async (req: Request, res: Response) => {
+    const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 20) || 20));
+    const result = await blockService.listBlockedUsers(req.auth!.userId, page, limit);
+    return sendSuccess(res, result, 'Blocked users retrieved');
   }),
 };

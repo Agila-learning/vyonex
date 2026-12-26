@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
 import { VyonexApiError } from '@vyonex/api-client';
+import { RADII, SHADOWS } from '@vyonex/design-tokens';
 import { forgotPasswordSchema } from '@vyonex/validation';
-import { VButton, VCard, VHeader, VInput } from '../components/ui';
+import { VButton, VCard, VHeader, VInput, VSuccessBanner } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
 
@@ -39,38 +42,60 @@ export const ForgotPasswordScreen: React.FC<{ onBack: () => void }> = ({ onBack 
   };
 
   return (
-    <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <VHeader
-          title="Reset Password"
-          subtitle="Request a secure password reset token"
-          onBack={onBack}
-        />
-
-        <VCard style={styles.card}>
-          <VInput
-            label="Registered Email"
-            value={email}
-            onChangeText={setEmail}
-            placeholder="you@company.com"
-            keyboardType="email-address"
-            autoCapitalize="none"
+    <SafeAreaView
+      edges={['top', 'bottom', 'left', 'right']}
+      style={[styles.safe, { backgroundColor: theme.background }]}
+    >
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1 }}
+      >
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+          <VHeader
+            title="Account Recovery"
+            subtitle="Reset access to your VYONEX account"
+            onBack={onBack}
           />
 
-          {error && (
-            <View style={[styles.box, { backgroundColor: theme.dangerSoft }]}>
-              <Text style={{ color: theme.danger, fontSize: 13 }}>{error}</Text>
+          <LinearGradient colors={['#14213D', '#356DF3']} style={[styles.banner, SHADOWS.md]}>
+            <View style={styles.iconBadge}>
+              <Ionicons name="key-outline" size={22} color="#35C9D0" />
             </View>
-          )}
-          {message && (
-            <View style={[styles.box, { backgroundColor: theme.successSoft }]}>
-              <Text style={{ color: theme.success, fontSize: 13 }}>{message}</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.bannerTitle}>Password Reset Request</Text>
+              <Text style={styles.bannerSub}>
+                We will verify your email and generate a secure time-limited reset request.
+              </Text>
             </View>
-          )}
+          </LinearGradient>
 
-          <VButton title="Send Reset Request" onPress={handleSubmit} loading={loading} />
-        </VCard>
-      </ScrollView>
+          <VCard style={styles.card}>
+            <VInput
+              label="Registered Email Address"
+              placeholder="you@vyonex.com"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoComplete="email"
+              leftIcon="mail-outline"
+              value={email}
+              error={error ?? undefined}
+              onChangeText={(v) => {
+                setEmail(v);
+                if (error) setError(null);
+              }}
+            />
+
+            {message && <VSuccessBanner title="Reset Request Sent" subtitle={message} />}
+
+            <VButton
+              title={loading ? 'Sending Request...' : 'Send Reset Request'}
+              onPress={handleSubmit}
+              loading={loading}
+              leftIcon={<Ionicons name="send-outline" size={17} color="#FFFFFF" />}
+            />
+          </VCard>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 };
@@ -78,6 +103,22 @@ export const ForgotPasswordScreen: React.FC<{ onBack: () => void }> = ({ onBack 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: { padding: 20, gap: 16 },
-  card: { gap: 14 },
-  box: { padding: 12, borderRadius: 10 },
+  banner: {
+    borderRadius: RADII.xl,
+    padding: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  iconBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: RADII.md,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bannerTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
+  bannerSub: { color: '#E2E8F0', fontSize: 12, marginTop: 2, lineHeight: 17 },
+  card: { gap: 14, padding: 20 },
 });

@@ -2,10 +2,14 @@ import mongoose, { Document, Schema } from 'mongoose';
 import {
   CAMPAIGN_CATEGORIES,
   CAMPAIGN_COMPENSATION_TYPES,
+  CAMPAIGN_OBJECTIVES,
   CAMPAIGN_STATUSES,
   CAMPAIGN_WORK_MODES,
   CampaignAttachment,
   CampaignCompensationType,
+  CampaignIndiaTarget,
+  CampaignObjective,
+  CampaignOwnershipRights,
   CampaignStatus,
   CampaignWorkMode,
   SOCIAL_PLATFORMS,
@@ -40,13 +44,26 @@ export interface SponsorshipCampaignDocument extends Document {
   contentFormats: string[];
   platformRequirements: SocialPlatform[];
   guidelines?: string;
+  objectives?: CampaignObjective[];
+  promotedProductOrService?: string;
+  promotedVideoId?: mongoose.Types.ObjectId;
+  indiaTargets?: CampaignIndiaTarget;
+  ownershipAndUsageRights?: CampaignOwnershipRights;
   attachments: CampaignAttachment[];
   isFeatured: boolean;
   status: CampaignStatus;
+  statusHistory?: Array<{
+    status: CampaignStatus;
+    note?: string;
+    changedBy: mongoose.Types.ObjectId;
+    changedAt: Date;
+  }>;
   moderationReason?: string;
   moderatedBy?: mongoose.Types.ObjectId;
   approvedAt?: Date;
   publishedAt?: Date;
+  pausedAt?: Date;
+  closedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -85,6 +102,27 @@ const sponsorshipCampaignSchema = new Schema<SponsorshipCampaignDocument>(
     contentFormats: { type: [String], default: [] },
     platformRequirements: { type: [String], enum: SOCIAL_PLATFORMS, default: [] },
     guidelines: { type: String, trim: true, maxlength: 3000 },
+    objectives: { type: [String], enum: CAMPAIGN_OBJECTIVES, default: [] },
+    promotedProductOrService: { type: String, trim: true, maxlength: 180 },
+    promotedVideoId: { type: Schema.Types.ObjectId, ref: 'Video' },
+    indiaTargets: {
+      panIndia: { type: Boolean, default: false },
+      state: { type: String, trim: true, index: true },
+      district: { type: String, trim: true },
+      city: { type: String, trim: true },
+      pinCode: { type: String, trim: true },
+    },
+    ownershipAndUsageRights: {
+      usageLicense: {
+        type: String,
+        enum: ['NON_EXCLUSIVE_SOCIAL', 'EXCLUSIVE_CAMPAIGN_WINDOW', 'PERPETUAL_BRAND_REPOST'],
+        default: 'NON_EXCLUSIVE_SOCIAL',
+      },
+      exclusivityDays: { type: Number, min: 0 },
+      allowPaidBoosting: { type: Boolean, default: false },
+      creatorRetainsIp: { type: Boolean, default: true },
+      termsNote: { type: String, trim: true, maxlength: 800 },
+    },
     attachments: [
       {
         id: { type: String, required: true },
@@ -96,10 +134,20 @@ const sponsorshipCampaignSchema = new Schema<SponsorshipCampaignDocument>(
     ],
     isFeatured: { type: Boolean, default: false, index: true },
     status: { type: String, enum: CAMPAIGN_STATUSES, default: 'DRAFT', index: true },
+    statusHistory: [
+      {
+        status: { type: String, enum: CAMPAIGN_STATUSES, required: true },
+        note: { type: String, trim: true },
+        changedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+        changedAt: { type: Date, default: Date.now },
+      },
+    ],
     moderationReason: { type: String, trim: true },
     moderatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     approvedAt: { type: Date },
     publishedAt: { type: Date, index: true },
+    pausedAt: { type: Date },
+    closedAt: { type: Date },
   },
   { collection: 'sponsorshipCampaigns', timestamps: true },
 );

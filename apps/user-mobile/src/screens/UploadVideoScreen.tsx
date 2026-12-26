@@ -25,14 +25,16 @@ import {
 } from '@vyonex/shared-types';
 import { formatCompactCount, formatDurationSeconds } from '@vyonex/shared-utils';
 import { createVideoSchema } from '@vyonex/validation';
-import { VBadge, VButton, VCard, VInput } from '../components/ui';
+import { VBadge, VButton, VCard, VInput, VSuccessBanner, useVToast } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
 
 export const UploadVideoScreen: React.FC<{
   onOpenTranslationManager?: (videoId: string) => void;
-}> = ({ onOpenTranslationManager }) => {
+  onUploadSuccess?: () => void;
+}> = ({ onOpenTranslationManager, onUploadSuccess }) => {
   const { theme } = useTheme();
+  const { showToast } = useVToast();
   const [videoAsset, setVideoAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [thumbAsset, setThumbAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [title, setTitle] = useState('');
@@ -43,6 +45,7 @@ export const UploadVideoScreen: React.FC<{
 
   // Optional Phase 6B Multilingual Configuration
   const [enableTranslation, setEnableTranslation] = useState(false);
+  const [enquiriesEnabled, setEnquiriesEnabled] = useState(true);
   const [autoDetectSpeech, setAutoDetectSpeech] = useState(true);
   const [targetSubLangs, setTargetSubLangs] = useState<TranslationLanguageCode[]>(['EN', 'HI']);
   const [generateDubbedAudio, setGenerateDubbedAudio] = useState(false);
@@ -51,6 +54,8 @@ export const UploadVideoScreen: React.FC<{
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [draftVideoId, setDraftVideoId] = useState<string | null>(null);
+  const [trimStartText, setTrimStartText] = useState('');
+  const [trimEndText, setTrimEndText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -133,6 +138,17 @@ export const UploadVideoScreen: React.FC<{
       .filter(Boolean);
 
     const durationSeconds = videoAsset.duration ? Math.round(videoAsset.duration / 1000) : 0;
+    const trimStartSeconds = trimStartText.trim() ? Number(trimStartText.trim()) : undefined;
+    const trimEndSeconds = trimEndText.trim() ? Number(trimEndText.trim()) : undefined;
+
+    if (
+      (trimStartSeconds !== undefined && (!Number.isFinite(trimStartSeconds) || trimStartSeconds < 0)) ||
+      (trimEndSeconds !== undefined && (!Number.isFinite(trimEndSeconds) || trimEndSeconds <= (trimStartSeconds ?? 0)))
+    ) {
+      setError('Invalid trim range: End time must be greater than Start time.');
+      return;
+    }
+
     const parsed = createVideoSchema.safeParse({
       title,
       description,
@@ -140,6 +156,9 @@ export const UploadVideoScreen: React.FC<{
       hashtags,
       originalLanguage: language,
       durationSeconds,
+      ...(trimStartSeconds !== undefined ? { trimStartSeconds } : {}),
+      ...(trimEndSeconds !== undefined ? { trimEndSeconds } : {}),
+      enquiriesEnabled,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? 'Please check video details');
@@ -156,32 +175,74 @@ export const UploadVideoScreen: React.FC<{
         setDraftVideoId(videoId);
       }
 
-      const formData = new FormData();
-      if (Platform.OS === 'web' && (videoAsset as unknown as { file?: File }).file) {
-        formData.append('video', (videoAsset as unknown as { file: File }).file);
-      } else {
-        formData.append('video', {
-          uri: videoAsset.uri,
-          name: videoAsset.fileName || `vyonex-${Date.now()}.mp4`,
-          type: videoAsset.mimeType || 'video/mp4',
-        } as unknown as Blob);
-      }
+      const webFile = Platform.OS === 'web' ? (videoAsset as unknown as { file?: File }).file : undefined;
+      const CHUNK_THRESHOLD_BYTES = 5 * 1024 * 1024;
 
-      if (thumbAsset) {
-        if (Platform.OS === 'web' && (thumbAsset as unknown as { file?: File }).file) {
-          formData.append('thumbnail', (thumbAsset as unknown as { file: File }).file);
+      if (webFile && webFile.size > CHUNK_THRESHOLD_BYTES) {
+        const chunkSize = 4 * 1024 * 1024;
+        const initRes = await userApi.videos.initChunkUpload(videoId, {
+          originalName: webFile.name || `vyonex-${Date.now()}.mp4`,
+          mimeType: webFile.type || 'video/mp4',
+          totalSizeBytes: webFile.size,
+          chunkSizeBytes: chunkSize,
+        });
+        const { sessionId, totalChunks } = initRes.data;
+        try {
+          for (let i = 0; i < totalChunks; i++) {
+            const slice = webFile.slice(i * chunkSize, (i + 1) * chunkSize);
+            const partForm = new FormData();
+            (partForm as unknown as { append: (k: string, v: Blob, n: string) => void }).append(
+              'chunk',
+              slice,
+              `part-${i}.bin`,
+            );
+            await userApi.videos.uploadChunkPart(sessionId, i, partForm);
+            setUploadProgress(Math.min(92, Math.round(((i + 1) / totalChunks) * 85) + 8));
+          }
+          await userApi.videos.completeChunkUpload(sessionId, {
+            submitForReview: !thumbAsset,
+            ...(trimStartSeconds !== undefined ? { trimStartSeconds } : {}),
+            ...(trimEndSeconds !== undefined ? { trimEndSeconds } : {}),
+          });
+          if (thumbAsset) {
+            const thumbForm = new FormData();
+            if ((thumbAsset as unknown as { file?: File }).file) {
+              thumbForm.append('thumbnail', (thumbAsset as unknown as { file: File }).file);
+            }
+            await userApi.videos.uploadMedia(videoId, thumbForm, () => setUploadProgress(96));
+          }
+        } catch (chunkErr) {
+          await userApi.videos.abortChunkUpload(sessionId).catch(() => {});
+          throw chunkErr;
+        }
+      } else {
+        const formData = new FormData();
+        if (webFile) {
+          formData.append('video', webFile);
         } else {
-          formData.append('thumbnail', {
-            uri: thumbAsset.uri,
-            name: thumbAsset.fileName || `thumb-${Date.now()}.jpg`,
-            type: thumbAsset.mimeType || 'image/jpeg',
+          formData.append('video', {
+            uri: videoAsset.uri,
+            name: videoAsset.fileName || `vyonex-${Date.now()}.mp4`,
+            type: videoAsset.mimeType || 'video/mp4',
           } as unknown as Blob);
         }
-      }
 
-      await userApi.videos.uploadMedia(videoId, formData, (pct) => {
-        setUploadProgress(Math.max(10, pct));
-      });
+        if (thumbAsset) {
+          if (Platform.OS === 'web' && (thumbAsset as unknown as { file?: File }).file) {
+            formData.append('thumbnail', (thumbAsset as unknown as { file: File }).file);
+          } else {
+            formData.append('thumbnail', {
+              uri: thumbAsset.uri,
+              name: thumbAsset.fileName || `thumb-${Date.now()}.jpg`,
+              type: thumbAsset.mimeType || 'image/jpeg',
+            } as unknown as Blob);
+          }
+        }
+
+        await userApi.videos.uploadMedia(videoId, formData, (pct) => {
+          setUploadProgress(Math.max(10, pct));
+        });
+      }
 
       let translationNote = '';
       if (enableTranslation && targetSubLangs.length > 0 && videoId) {
@@ -209,8 +270,11 @@ export const UploadVideoScreen: React.FC<{
       setTitle('');
       setDescription('');
       setHashtagsText('');
+      setTrimStartText('');
+      setTrimEndText('');
       setDraftVideoId(null);
       await loadMyVideos();
+      showToast('Video Submitted', 'Entered Super Admin moderation queue.', 'success');
     } catch (err) {
       setError(
         err instanceof Error
@@ -270,6 +334,26 @@ export const UploadVideoScreen: React.FC<{
               <Text style={{ color: '#CBD5E1', fontSize: 11, padding: 8 }}>
                 Selected: {videoAsset.fileName ?? 'video.mp4'}
               </Text>
+              <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 8, paddingBottom: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <VInput
+                    label="Trim Start (sec)"
+                    value={trimStartText}
+                    onChangeText={setTrimStartText}
+                    placeholder="0"
+                    keyboardType="numeric"
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <VInput
+                    label="Trim End (sec)"
+                    value={trimEndText}
+                    onChangeText={setTrimEndText}
+                    placeholder="Optional"
+                    keyboardType="numeric"
+                  />
+                </View>
+              </View>
             </View>
           )}
 
@@ -441,6 +525,13 @@ export const UploadVideoScreen: React.FC<{
                 )}
               </>
             )}
+
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+              <Text style={[styles.label, { color: theme.textPrimary, flex: 1 }]}>
+                Allow Business Enquiries from this Video
+              </Text>
+              <Switch value={enquiriesEnabled} onValueChange={setEnquiriesEnabled} />
+            </View>
           </View>
 
           {uploading && (
@@ -461,8 +552,16 @@ export const UploadVideoScreen: React.FC<{
           )}
 
           {successMsg && (
-            <View style={[styles.msgBox, { backgroundColor: theme.successSoft }]}>
-              <Text style={{ color: theme.success, fontSize: 12 }}>{successMsg}</Text>
+            <View style={{ gap: 10 }}>
+              <VSuccessBanner title="Upload Submitted" subtitle={successMsg} />
+              {onUploadSuccess && (
+                <VButton
+                  title="Return to Business Feed"
+                  variant="secondary"
+                  onPress={onUploadSuccess}
+                  leftIcon={<Ionicons name="home-outline" size={16} color="#FFFFFF" />}
+                />
+              )}
             </View>
           )}
 
@@ -504,7 +603,33 @@ export const UploadVideoScreen: React.FC<{
                 Rejection reason: {v.rejectionReason}
               </Text>
             )}
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            {v.processingError && (
+              <Text style={{ color: theme.danger, fontSize: 12 }}>
+                Processing error: {v.processingError}
+              </Text>
+            )}
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+              {(v.status === 'FAILED' || v.status === 'PROCESSING') && (
+                <VButton
+                  title="Retry Processing"
+                  variant="secondary"
+                  onPress={async () => {
+                    try {
+                      await userApi.videos.retryProcessing(v.id);
+                      await loadMyVideos();
+                      showToast('Processing Complete', 'Video processed and queued for moderation.', 'success');
+                    } catch (err) {
+                      showToast(
+                        'Processing Failed',
+                        err instanceof Error ? err.message : 'Unable to retry video processing',
+                        'error',
+                      );
+                      await loadMyVideos();
+                    }
+                  }}
+                  style={{ flex: 1, height: 38 }}
+                />
+              )}
               <VButton
                 title="Analytics"
                 variant="outline"

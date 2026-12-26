@@ -19,6 +19,7 @@ import {
   CampaignPaymentItem,
   CampaignReportItem,
   CampaignStatus,
+  CampaignSubmissionItem,
   CommissionStatus,
   CreatorProfileItem,
   SponsorshipCampaignItem,
@@ -30,15 +31,17 @@ import {
   Button,
   Card,
   EmptyState,
+  FilterBar,
   Input,
   Modal,
   Select,
+  Skeleton,
   Table,
   TableColumn,
 } from '../components/ui';
 import { adminApi } from '../lib/api';
 
-type AdminTab = 'campaigns' | 'verification' | 'payments' | 'reports' | 'config';
+type AdminTab = 'campaigns' | 'submissions' | 'verification' | 'payments' | 'reports' | 'config';
 
 const STATUS_TONE: Record<CampaignStatus, 'neutral' | 'warning' | 'success' | 'blue' | 'danger'> = {
   DRAFT: 'neutral',
@@ -60,6 +63,7 @@ export const SponsorshipsManagementPage: React.FC = () => {
   const [payments, setPayments] = useState<CampaignPaymentItem[]>([]);
   const [commissions, setCommissions] = useState<AffiliateCommissionItem[]>([]);
   const [reports, setReports] = useState<CampaignReportItem[]>([]);
+  const [submissions, setSubmissions] = useState<CampaignSubmissionItem[]>([]);
   const [config, setConfig] = useState<SponsorshipPlatformConfigItem | null>(null);
 
   const [search, setSearch] = useState('');
@@ -77,6 +81,11 @@ export const SponsorshipsManagementPage: React.FC = () => {
   const [reconcileTarget, setReconcileTarget] = useState<CampaignPaymentItem | null>(null);
   const [reconcileRef, setReconcileRef] = useState('');
   const [reconcileNote, setReconcileNote] = useState('');
+  const [subModTarget, setSubModTarget] = useState<CampaignSubmissionItem | null>(null);
+  const [subModNotes, setSubModNotes] = useState('');
+  const [refundTarget, setRefundTarget] = useState<CampaignPaymentItem | null>(null);
+  const [refundAmount, setRefundAmount] = useState('');
+  const [refundReason, setRefundReason] = useState('');
 
   // Config form
   const [catsText, setCatsText] = useState('');
@@ -89,7 +98,7 @@ export const SponsorshipsManagementPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [aRes, cRes, crRes, brRes, pRes, cmRes, rRes, cfgRes] = await Promise.all([
+      const [aRes, cRes, crRes, brRes, pRes, cmRes, rRes, sRes, cfgRes] = await Promise.all([
         adminApi.admin.getSponsorshipAnalytics(),
         adminApi.admin.listAdminCampaigns({
           page: 1,
@@ -102,6 +111,7 @@ export const SponsorshipsManagementPage: React.FC = () => {
         adminApi.admin.listAdminCampaignPayments(1, 25),
         adminApi.admin.listAdminAffiliateCommissions(1, 25),
         adminApi.admin.listAdminCampaignReports(undefined, 1, 25),
+        adminApi.admin.listAdminSubmissions(1, 25),
         adminApi.admin.getSponsorshipConfig(),
       ]);
       setAnalytics(aRes.data);
@@ -111,6 +121,7 @@ export const SponsorshipsManagementPage: React.FC = () => {
       setPayments(pRes.data.items);
       setCommissions(cmRes.data.items);
       setReports(rRes.data.items);
+      setSubmissions(sRes.data.items);
       setConfig(cfgRes.data);
       setCatsText(cfgRes.data.categories.join(', '));
       setCommPct(String(cfgRes.data.platformCommissionPercent));
@@ -194,6 +205,41 @@ export const SponsorshipsManagementPage: React.FC = () => {
       setReconcileTarget(null);
       setReconcileRef('');
       setReconcileNote('');
+      await loadData();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleModerateSubmission = async (status: 'APPROVED' | 'FLAGGED' | 'REMOVED') => {
+    if (!subModTarget || subModNotes.trim().length < 3) return;
+    setSubmitting(true);
+    try {
+      await adminApi.admin.moderateSubmission(subModTarget.id, {
+        adminModerationStatus: status,
+        adminNotes: subModNotes.trim(),
+      });
+      setSubModTarget(null);
+      setSubModNotes('');
+      await loadData();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSettleRefund = async () => {
+    if (!refundTarget || refundReason.trim().length < 3) return;
+    setSubmitting(true);
+    try {
+      await adminApi.admin.reconcileCampaignRefund(refundTarget.id, {
+        status: 'REFUNDED',
+        refundedAmount: Number(refundAmount) || refundTarget.agreedAmount,
+        refundReason: refundReason.trim(),
+        note: `Admin reconciled refund: ${refundReason.trim()}`,
+      });
+      setRefundTarget(null);
+      setRefundAmount('');
+      setRefundReason('');
       await loadData();
     } finally {
       setSubmitting(false);
@@ -368,6 +414,7 @@ export const SponsorshipsManagementPage: React.FC = () => {
         {(
           [
             { key: 'campaigns', label: 'Campaign Approvals' },
+            { key: 'submissions', label: `Submissions (${submissions.length})` },
             { key: 'verification', label: 'Creator & Brand Verification' },
             { key: 'payments', label: 'Payments & Affiliates' },
             { key: 'reports', label: 'Reports & Disputes' },
@@ -386,24 +433,85 @@ export const SponsorshipsManagementPage: React.FC = () => {
       </div>
 
       {tab === 'campaigns' && (
-        <Card className="space-y-4 p-5">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Input placeholder="Search campaign title or category..." value={search} onChange={(e) => setSearch(e.target.value)} />
-            <Select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              options={[
-                { value: '', label: 'All Statuses' },
-                ...CAMPAIGN_STATUSES.map((s) => ({ value: s, label: s })),
-              ]}
-            />
-          </div>
-          <Table
-            columns={campaignCols}
-            data={campaigns}
-            rowKey={(c) => c.id}
-            emptyState={<EmptyState icon={<Megaphone className="h-5 w-5" />} title="No campaigns" description="Submitted brand campaigns will appear here." />}
+        <div className="space-y-4">
+          <FilterBar
+            searchValue={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search campaign title or category..."
+            quickChips={[
+              { label: 'All Statuses', value: '' },
+              { label: 'Pending Review', value: 'PENDING_REVIEW' },
+              { label: 'Active', value: 'ACTIVE' },
+              { label: 'Completed', value: 'COMPLETED' },
+              { label: 'Rejected', value: 'REJECTED' },
+            ]}
+            selectedQuickChip={statusFilter}
+            onSelectQuickChip={setStatusFilter}
+            activeFilterCount={statusFilter ? 1 : 0}
+            onClearAll={() => {
+              setSearch('');
+              setStatusFilter('');
+            }}
+            onReset={() => setStatusFilter('')}
+            advancedFilters={
+              <Select
+                label="Campaign Status"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                options={[
+                  { value: '', label: 'All Statuses' },
+                  ...CAMPAIGN_STATUSES.map((s) => ({ value: s, label: s })),
+                ]}
+              />
+            }
           />
+          <Card className="p-5">
+            {loading ? (
+              <div className="space-y-3 py-3">
+                {[1, 2, 3].map((n) => (
+                  <Skeleton key={n} className="h-12 w-full" />
+                ))}
+              </div>
+            ) : (
+              <Table
+                columns={campaignCols}
+                data={campaigns}
+                rowKey={(c) => c.id}
+                emptyState={<EmptyState icon={<Megaphone className="h-5 w-5" />} title="No campaigns" description="Submitted brand campaigns will appear here." />}
+              />
+            )}
+          </Card>
+        </div>
+      )}
+
+      {tab === 'submissions' && (
+        <Card className="space-y-3 p-5">
+          <h2 className="text-base font-bold text-[#14213D] dark:text-white">
+            Creator Deliverable Submissions &amp; Video Moderation Audit ({submissions.length})
+          </h2>
+          {submissions.length === 0 ? (
+            <EmptyState icon={<Megaphone className="h-5 w-5" />} title="No deliverables submitted yet" description="Sponsored content versions appear here for governance review." />
+          ) : (
+            submissions.map((s) => (
+              <div key={s.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-100">
+                    <span>Version #{s.version} · {s.submissionType}</span>
+                    <Badge variant={s.reviewStatus === 'APPROVED' ? 'success' : 'warning'}>{s.reviewStatus}</Badge>
+                    <Badge variant={s.adminModerationStatus === 'REMOVED' ? 'danger' : s.adminModerationStatus === 'APPROVED' ? 'success' : 'neutral'}>
+                      Admin: {s.adminModerationStatus ?? 'PENDING'}
+                    </Badge>
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    URL: {s.mediaUrl} {s.linkedVideoId ? `· VYONEX Video ${s.linkedVideoId} (${s.linkedVideoStatus ?? 'PENDING'})` : ''}
+                  </div>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => { setSubModTarget(s); setSubModNotes(s.adminNotes ?? ''); }}>
+                  Moderate
+                </Button>
+              </div>
+            ))
+          )}
         </Card>
       )}
 
@@ -485,11 +593,26 @@ export const SponsorshipsManagementPage: React.FC = () => {
                     Source: {p.verificationSource} {p.externalReference ? `(${p.externalReference})` : ''}
                   </div>
                 </div>
-                {p.status !== 'PAID' && (
-                  <Button size="sm" variant="outline" onClick={() => setReconcileTarget(p)}>
-                    Reconcile Paid
-                  </Button>
-                )}
+                <div className="flex gap-1.5">
+                  {p.status !== 'PAID' && p.status !== 'REFUNDED' && (
+                    <Button size="sm" variant="outline" onClick={() => setReconcileTarget(p)}>
+                      Reconcile Paid
+                    </Button>
+                  )}
+                  {['PAID', 'DISPUTED', 'PROCESSING'].includes(p.status) && (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={() => {
+                        setRefundTarget(p);
+                        setRefundAmount(String(p.refundedAmount || p.agreedAmount));
+                        setRefundReason(p.refundReason ?? '');
+                      }}
+                    >
+                      Settle Refund
+                    </Button>
+                  )}
+                </div>
               </div>
             ))}
           </Card>
@@ -621,6 +744,44 @@ export const SponsorshipsManagementPage: React.FC = () => {
         <div className="space-y-3">
           <Input label="Admin-Verified Followers Count" type="number" value={verifiedFollowers} onChange={(e) => setVerifiedFollowers(e.target.value)} />
           <Input label="Verification Audit Note" value={verifyNotes} onChange={(e) => setVerifyNotes(e.target.value)} />
+        </div>
+      </Modal>
+
+      {/* Moderate Submission Modal */}
+      <Modal
+        open={Boolean(subModTarget)}
+        onClose={() => setSubModTarget(null)}
+        title={`Moderate Submission v${subModTarget?.version ?? ''}`}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setSubModTarget(null)}>Cancel</Button>
+            <Button variant="danger" isLoading={submitting} onClick={() => void handleModerateSubmission('REMOVED')}>Remove</Button>
+            <Button variant="outline" isLoading={submitting} onClick={() => void handleModerateSubmission('FLAGGED')}>Flag</Button>
+            <Button isLoading={submitting} onClick={() => void handleModerateSubmission('APPROVED')}>Approve</Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="text-xs text-slate-500">URL: {subModTarget?.mediaUrl}</div>
+          <Input label="Moderation Audit Note *" value={subModNotes} onChange={(e) => setSubModNotes(e.target.value)} />
+        </div>
+      </Modal>
+
+      {/* Refund Settlement Modal */}
+      <Modal
+        open={Boolean(refundTarget)}
+        onClose={() => setRefundTarget(null)}
+        title="Settle Campaign Payment Refund"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setRefundTarget(null)}>Cancel</Button>
+            <Button variant="danger" isLoading={submitting} onClick={() => void handleSettleRefund()}>Confirm REFUNDED</Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <Input label="Refund Amount (INR)" type="number" value={refundAmount} onChange={(e) => setRefundAmount(e.target.value)} />
+          <Input label="Refund Audit Reason *" value={refundReason} onChange={(e) => setRefundReason(e.target.value)} />
         </div>
       </Modal>
 

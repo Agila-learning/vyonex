@@ -23,7 +23,7 @@ import {
   VideoTranscriptItem,
   VideoTranslationItem,
 } from '@vyonex/shared-types';
-import { VBadge, VButton, VCard, VEmptyState, VHeader, VInput } from '../components/ui';
+import { VBadge, VButton, VCard, VCardSkeleton, VEmptyState, VHeader, VInput } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
 
@@ -266,7 +266,7 @@ export const VideoTranslationManagerScreen: React.FC<{
     list.includes(code) ? list.filter((c) => c !== code) : [...list, code];
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
+    <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
       <ScrollView
         contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
@@ -276,6 +276,13 @@ export const VideoTranslationManagerScreen: React.FC<{
           subtitle={videoId ? 'Creator Tracks, Transcripts & Jobs' : 'Viewer Language Preferences & Quotas'}
           onBack={onBack}
         />
+
+        {loading && languages.length === 0 && (
+          <View style={{ gap: 10 }}>
+            <VCardSkeleton />
+            <VCardSkeleton />
+          </View>
+        )}
 
         <View style={styles.tabRow}>
           {(

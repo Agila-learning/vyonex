@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Award,
   Bell,
   Briefcase,
+  Building2,
   CreditCard,
+  Inbox,
   Languages,
   LayoutDashboard,
   LogOut,
@@ -12,6 +14,7 @@ import {
   Menu,
   MessageSquare,
   Moon,
+  Percent,
   Settings,
   Shield,
   Sun,
@@ -38,10 +41,13 @@ const NAV_ITEMS: Array<{
   { to: '/videos', label: 'Video Approvals', icon: Video },
   { to: '/translations', label: 'Translations', icon: Languages },
   { to: '/projects', label: 'Projects', icon: Briefcase },
+  { to: '/project-commissions', label: 'Project Commissions', icon: Percent },
+  { to: '/leads', label: 'Leads & CRM', icon: Inbox },
   { to: '/sponsorships', label: 'Sponsorships', icon: Megaphone },
   { to: '/messages', label: 'Messaging Safety', icon: MessageSquare },
   { to: '/subscriptions', label: 'Subscriptions', icon: CreditCard },
   { to: '/rewards', label: 'Rewards', icon: Award },
+  { to: '/platform-setup', label: 'India & Categories', icon: Building2 },
   { to: '/settings', label: 'Settings & Audit', icon: Settings },
 ];
 
@@ -49,9 +55,14 @@ export const AdminLayout: React.FC = () => {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+
+  const activeNav = NAV_ITEMS.find((item) =>
+    item.end ? location.pathname === item.to : location.pathname.startsWith(item.to),
+  );
 
   const handleLogout = async () => {
     await logout();
@@ -59,7 +70,7 @@ export const AdminLayout: React.FC = () => {
   };
 
   return (
-    <div className="flex min-h-screen bg-[#F7F8FC] text-[#172033] dark:bg-[#0B1220] dark:text-slate-100">
+    <div className="flex min-h-screen bg-[#F5F7FC] text-[#172033] dark:bg-[#0B1220] dark:text-slate-100">
       {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
@@ -128,7 +139,7 @@ export const AdminLayout: React.FC = () => {
 
         <div className="border-t border-white/10 p-4">
           <div className="rounded-xl bg-white/5 p-3">
-            <p className="text-xs font-semibold text-white">Phase 1 Foundation</p>
+            <p className="text-xs font-semibold text-white">Control Centre</p>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
               {VYONEX_BRAND.tagline}
             </p>
@@ -139,23 +150,27 @@ export const AdminLayout: React.FC = () => {
       {/* Main Content Area */}
       <div className="flex flex-1 flex-col min-w-0">
         {/* Top Navigation */}
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200/80 bg-white/90 px-4 backdrop-blur dark:border-slate-800 dark:bg-[#111A2E]/90 lg:px-8">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[#E5EAF3] bg-white/95 px-4 backdrop-blur dark:border-slate-800 dark:bg-[#111A2E]/95 lg:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 lg:hidden"
+              className="rounded-xl border border-[#E5EAF3] p-2 text-[#64748B] hover:bg-[#F5F7FC] dark:border-slate-700 dark:text-slate-300 lg:hidden"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div>
-              <h1 className="text-sm font-semibold text-[#172033] dark:text-slate-100">
-                Platform Control Centre
+              <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-[#64748B] dark:text-slate-400">
+                <span>Control Centre</span>
+                <span>/</span>
+                <span className="font-semibold text-[#356DF3]">
+                  {activeNav?.label ?? 'Dashboard'}
+                </span>
+              </nav>
+              <h1 className="font-heading text-sm font-bold text-[#172033] dark:text-slate-100">
+                {activeNav?.label ?? 'Platform Control Centre'}
               </h1>
-              <p className="hidden text-xs text-slate-500 dark:text-slate-400 sm:block">
-                Central RBAC, User Governance & Audit Operations
-              </p>
             </div>
           </div>
 
@@ -163,7 +178,7 @@ export const AdminLayout: React.FC = () => {
             <button
               type="button"
               onClick={toggleTheme}
-              className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="rounded-xl border border-[#E5EAF3] p-2 text-[#64748B] hover:bg-[#F5F7FC] dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               aria-label="Toggle theme"
             >
               {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
@@ -177,7 +192,7 @@ export const AdminLayout: React.FC = () => {
                   setShowNotifications((v) => !v);
                   setShowProfileMenu(false);
                 }}
-                className="relative rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="relative rounded-xl border border-[#E5EAF3] p-2 text-[#64748B] hover:bg-[#F5F7FC] dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 aria-label="Notifications"
               >
                 <Bell className="h-4 w-4" />
@@ -185,14 +200,14 @@ export const AdminLayout: React.FC = () => {
               </button>
 
               {showNotifications && (
-                <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-[#111A2E]">
+                <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-[#E5EAF3] bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-[#111A2E]">
                   <div className="mb-2 flex items-center justify-between">
-                    <span className="text-sm font-semibold">System Notifications</span>
-                    <Badge variant="cyan">Phase 1</Badge>
+                    <span className="font-heading text-sm font-bold">System Telemetry</span>
+                    <Badge variant="cyan" dot>Live</Badge>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Real-time admin alerts for video approvals, payment webhooks, and reports will
-                    stream here in Milestones 2–6. Check Settings & Audit for live security events.
+                  <p className="text-xs leading-relaxed text-[#64748B] dark:text-slate-400">
+                    All moderation queues (Videos, Projects, Sponsorships, Subscriptions, Rewards)
+                    and Audit Events are live. Open Settings & Audit for security logs and operational telemetry.
                   </p>
                 </div>
               )}

@@ -23,7 +23,7 @@ import {
   RewardTransaction,
   RewardWallet,
 } from '@vyonex/shared-types';
-import { Badge, Button, Card, EmptyState, Input, Modal, Select } from '../components/ui';
+import { Badge, Button, Card, EmptyState, Input, Modal, Select, Skeleton } from '../components/ui';
 import { adminApi } from '../lib/api';
 
 type RwTab = 'overview' | 'rules' | 'wallets' | 'store' | 'redemptions' | 'referrals' | 'fraud';
@@ -225,6 +225,21 @@ export const RewardsManagementPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const handleReconcileWallets = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await adminApi.admin.reconcileRewards();
+      setNotice(
+        `Reconciliation checked ${res.data.walletsChecked} wallets (${res.data.discrepanciesFound} discrepancies).`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to run wallet reconciliation');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -237,6 +252,9 @@ export const RewardsManagementPage: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => void handleReconcileWallets()} disabled={busy}>
+            Reconcile Wallets
+          </Button>
           <Button variant="outline" onClick={handleExportCsv}>
             <Download className="mr-1.5 h-4 w-4" />
             Export CSV
@@ -270,6 +288,16 @@ export const RewardsManagementPage: React.FC = () => {
           </Button>
         ))}
       </div>
+
+      {loading && !analytics && (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+          {[1, 2, 3, 4].map((n) => (
+            <Card key={n}>
+              <Skeleton className="h-16 w-full" />
+            </Card>
+          ))}
+        </div>
+      )}
 
       {error && (
         <Card className="border-red-300 bg-red-50 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">

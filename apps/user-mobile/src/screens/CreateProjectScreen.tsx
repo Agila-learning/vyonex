@@ -24,6 +24,7 @@ import {
   WorkMode,
 } from '@vyonex/shared-types';
 import { createProjectSchema } from '@vyonex/validation';
+import { VIndiaLocationPicker } from '../components/VIndiaPickers';
 import { VButton, VCard, VHeader, VInput } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
@@ -46,7 +47,9 @@ export const CreateProjectScreen: React.FC<CreateProjectScreenProps> = ({
   const [industry, setIndustry] = useState('');
   const [skillsText, setSkillsText] = useState('');
   const [city, setCity] = useState('');
-  const [country, setCountry] = useState('India');
+  const [district, setDistrict] = useState('');
+  const [state, setState] = useState('');
+  const [pinCode, setPinCode] = useState('');
   const [workMode, setWorkMode] = useState<WorkMode>('REMOTE');
   const [compensationType, setCompensationType] = useState<CompensationType>('FIXED_BUDGET');
   const [minBudget, setMinBudget] = useState('');
@@ -57,6 +60,7 @@ export const CreateProjectScreen: React.FC<CreateProjectScreenProps> = ({
   const [experienceLevel, setExperienceLevel] = useState<ExperienceLevel>('INTERMEDIATE');
   const [visibility, setVisibility] = useState<ProjectVisibility>('PUBLIC');
   const [allowMultiple, setAllowMultiple] = useState(false);
+  const [commissionRequiredForAcceptance, setCommissionRequiredForAcceptance] = useState(true);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,7 +103,10 @@ export const CreateProjectScreen: React.FC<CreateProjectScreenProps> = ({
         .filter(Boolean),
       location: {
         city: city.trim() || undefined,
-        country: country.trim() || undefined,
+        district: district.trim() || undefined,
+        state: state.trim() || undefined,
+        country: 'India',
+        pinCode: pinCode.trim() || undefined,
       },
       workMode,
       budgetRange: {
@@ -115,6 +122,7 @@ export const CreateProjectScreen: React.FC<CreateProjectScreenProps> = ({
       visibility,
       status,
       allowMultipleApplicationsPerUser: allowMultiple,
+      commissionRequiredForAcceptance,
     });
 
     if (!parsed.success) {
@@ -232,14 +240,15 @@ export const CreateProjectScreen: React.FC<CreateProjectScreenProps> = ({
             ))}
           </View>
 
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <View style={{ flex: 1 }}>
-              <VInput label="City" value={city} onChangeText={setCity} placeholder="Bengaluru" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <VInput label="Country" value={country} onChangeText={setCountry} placeholder="India" />
-            </View>
-          </View>
+          <VIndiaLocationPicker
+            value={{ state, district, city, pinCode }}
+            onChange={(loc) => {
+              setState(loc.state ?? '');
+              setDistrict(loc.district ?? '');
+              setCity(loc.city ?? '');
+              setPinCode(loc.pinCode ?? '');
+            }}
+          />
 
           <Text style={[styles.label, { color: theme.textPrimary }]}>Compensation Type</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
@@ -324,6 +333,19 @@ export const CreateProjectScreen: React.FC<CreateProjectScreenProps> = ({
             </Text>
             <Switch value={allowMultiple} onValueChange={setAllowMultiple} />
           </View>
+
+          <View style={styles.switchRow}>
+            <Text style={{ color: theme.textPrimary, fontSize: 13, flex: 1, paddingRight: 8 }}>
+              Require 5% VYONEX Commission Agreement before proposal acceptance
+            </Text>
+            <Switch
+              value={commissionRequiredForAcceptance}
+              onValueChange={setCommissionRequiredForAcceptance}
+            />
+          </View>
+          <Text style={{ color: theme.textMuted, fontSize: 11 }}>
+            Commission applies only to verified project milestone payments processed through approved payment flows (e.g., ₹1,00,000 → ₹5,000 commission · ₹95,000 owner share).
+          </Text>
 
           {error && <Text style={{ color: theme.danger, fontSize: 12 }}>{error}</Text>}
 

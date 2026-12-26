@@ -187,6 +187,7 @@ export function initializeSocketServer(httpServer: http.Server): SocketIOServer 
           type?: 'TEXT' | 'SYSTEM' | 'PROJECT_UPDATE';
           replyToMessageId?: string;
           clientMessageId?: string;
+          attachments?: unknown[];
         },
         ack?: AckCallback,
       ) => {
@@ -202,10 +203,11 @@ export function initializeSocketServer(httpServer: http.Server): SocketIOServer 
         }
 
         const parsed = sendMessageSchema.safeParse({
-          content: payload?.content,
+          content: payload?.content ?? '',
           type: payload?.type ?? 'TEXT',
           replyToMessageId: payload?.replyToMessageId,
           clientMessageId: payload?.clientMessageId,
+          attachments: payload?.attachments,
         });
         if (!parsed.success) {
           ack?.({

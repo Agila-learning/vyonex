@@ -47,17 +47,26 @@ export function generateTotpCode(secret: string, counterOffset = 0, stepSeconds 
   return String(binary % 1_000_000).padStart(6, '0');
 }
 
-export function verifyTotpCode(secret: string, candidateCode: string): boolean {
+export function verifyTotpCodeWithStep(
+  secret: string,
+  candidateCode: string,
+  stepSeconds = 30,
+): { valid: boolean; step?: number } {
   const clean = candidateCode.trim();
-  if (!/^\d{6}$/.test(clean)) return false;
+  if (!/^\d{6}$/.test(clean)) return { valid: false };
 
+  const currentStep = Math.floor(Date.now() / (stepSeconds * 1000));
   for (const offset of [-1, 0, 1]) {
     const expected = generateTotpCode(secret, offset);
     if (crypto.timingSafeEqual(Buffer.from(clean), Buffer.from(expected))) {
-      return true;
+      return { valid: true, step: currentStep + offset };
     }
   }
-  return false;
+  return { valid: false };
+}
+
+export function verifyTotpCode(secret: string, candidateCode: string): boolean {
+  return verifyTotpCodeWithStep(secret, candidateCode).valid;
 }
 
 export function buildOtpAuthUri(email: string, secret: string): string {

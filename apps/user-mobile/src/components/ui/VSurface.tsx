@@ -1,19 +1,21 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { RADII } from '@vyonex/design-tokens';
+import { RADII, SHADOWS } from '@vyonex/design-tokens';
 import { useTheme } from '../../context/ThemeContext';
 
-export const VCard: React.FC<{ children: React.ReactNode; style?: ViewStyle }> = ({
-  children,
-  style,
-}) => {
+export const VCard: React.FC<{
+  children: React.ReactNode;
+  style?: ViewStyle;
+  flat?: boolean;
+}> = ({ children, style, flat = false }) => {
   const { theme } = useTheme();
   return (
     <View
       style={[
         styles.card,
         { backgroundColor: theme.surface, borderColor: theme.border },
+        !flat && SHADOWS.sm,
         style,
       ]}
     >
@@ -24,15 +26,18 @@ export const VCard: React.FC<{ children: React.ReactNode; style?: ViewStyle }> =
 
 export const VBadge: React.FC<{
   label: string;
-  tone?: 'blue' | 'violet' | 'cyan' | 'success' | 'warning';
-}> = ({ label, tone = 'blue' }) => {
+  tone?: 'blue' | 'violet' | 'cyan' | 'success' | 'warning' | 'danger' | 'navy';
+  dot?: boolean;
+}> = ({ label, tone = 'blue', dot = false }) => {
   const { theme } = useTheme();
   const bgMap = {
     blue: theme.infoSoft,
-    violet: '#F3EEFF',
-    cyan: '#ECFEFF',
+    violet: theme.violetSoft,
+    cyan: theme.cyanSoft,
     success: theme.successSoft,
     warning: theme.warningSoft,
+    danger: theme.dangerSoft,
+    navy: theme.navySoft,
   };
   const fgMap = {
     blue: theme.secondary,
@@ -40,9 +45,12 @@ export const VBadge: React.FC<{
     cyan: '#0E7490',
     success: theme.success,
     warning: theme.warning,
+    danger: theme.danger,
+    navy: theme.primary,
   };
   return (
     <View style={[styles.badge, { backgroundColor: bgMap[tone] }]}>
+      {dot && <View style={[styles.dot, { backgroundColor: fgMap[tone] }]} />}
       <Text style={[styles.badgeText, { color: fgMap[tone] }]}>{label}</Text>
     </View>
   );
@@ -61,15 +69,21 @@ export const VHeader: React.FC<{
         {onBack && (
           <TouchableOpacity
             onPress={onBack}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
             style={[styles.backBtn, { borderColor: theme.border, backgroundColor: theme.surface }]}
           >
             <Ionicons name="chevron-back" size={20} color={theme.textPrimary} />
           </TouchableOpacity>
         )}
-        <View>
-          <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>{title}</Text>
+        <View style={{ flexShrink: 1 }}>
+          <Text style={[styles.headerTitle, { color: theme.textPrimary }]} numberOfLines={1}>
+            {title}
+          </Text>
           {subtitle && (
-            <Text style={[styles.headerSub, { color: theme.textSecondary }]}>{subtitle}</Text>
+            <Text style={[styles.headerSub, { color: theme.textSecondary }]} numberOfLines={1}>
+              {subtitle}
+            </Text>
           )}
         </View>
       </View>
@@ -89,6 +103,14 @@ const styles = StyleSheet.create({
     borderRadius: RADII.pill,
     paddingHorizontal: 10,
     paddingVertical: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   badgeText: {
     fontSize: 11,
@@ -98,17 +120,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 16,
+    gap: 10,
+    marginBottom: 14,
   },
   headerLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
   backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: RADII.sm,
+    width: 44,
+    height: 44,
+    borderRadius: RADII.md,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -116,6 +140,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 20,
     fontWeight: '700',
+    letterSpacing: -0.3,
   },
   headerSub: {
     fontSize: 12,

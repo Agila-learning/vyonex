@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Activity,
+  ArrowRight,
   BarChart3,
   CheckCircle2,
   RefreshCw,
   ShieldAlert,
   UserPlus,
   Users,
+  Video,
 } from 'lucide-react';
 import {
   AdminAuditLogEntry,
@@ -14,7 +17,15 @@ import {
   PlatformVideoAnalyticsSummary,
 } from '@vyonex/shared-types';
 import { formatCompactCount, getRoleLabel } from '@vyonex/shared-utils';
-import { Badge, Button, Card, EmptyState } from '../components/ui';
+import {
+  Badge,
+  BarComparisonChart,
+  Button,
+  Card,
+  EmptyState,
+  MetricHeroTile,
+  PipelineDonut,
+} from '../components/ui';
 import { Skeleton } from '../components/ui/EmptyState';
 import { adminApi } from '../lib/api';
 
@@ -32,7 +43,7 @@ export const DashboardPage: React.FC = () => {
       const [dashRes, videoRes, logsRes] = await Promise.all([
         adminApi.admin.getDashboard(),
         adminApi.admin.getVideoAnalyticsOverview(),
-        adminApi.admin.listAuditLogs(1, 5),
+        adminApi.admin.listAuditLogs(1, 6),
       ]);
       setSummary(dashRes.data);
       setVideoOverview(videoRes.data);
@@ -48,174 +59,237 @@ export const DashboardPage: React.FC = () => {
     void loadDashboard();
   }, []);
 
-  const statCards = summary
-    ? [
-        {
-          label: 'Total Users',
-          value: summary.users.total,
-          icon: Users,
-          tone: 'text-[#356DF3] bg-[#356DF3]/10',
-        },
-        {
-          label: 'Active Users',
-          value: summary.users.active,
-          icon: CheckCircle2,
-          tone: 'text-emerald-600 bg-emerald-500/10',
-        },
-        {
-          label: 'New (7 Days)',
-          value: summary.users.newLast7Days,
-          icon: UserPlus,
-          tone: 'text-[#8055E8] bg-[#8055E8]/10',
-        },
-        {
-          label: 'Active Sessions',
-          value: summary.security.activeSessions,
-          icon: Activity,
-          tone: 'text-[#0E7490] bg-[#35C9D0]/15',
-        },
-      ]
-    : [];
-
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-bold text-[#172033] dark:text-slate-100">
-            Executive Overview
-          </h2>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Live database metrics from MongoDB. Upcoming module charts remain explicit placeholders.
-          </p>
+      {/* Executive Welcome Hero */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#14213D] via-[#1E3A8A] to-[#356DF3] p-6 text-white shadow-lg">
+        <div className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-[#35C9D0]/20 blur-2xl" />
+        <div className="pointer-events-none absolute -bottom-16 left-20 h-44 w-44 rounded-full bg-[#8055E8]/25 blur-2xl" />
+
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <Badge variant="cyan" dot>
+                Live MongoDB Telemetry
+              </Badge>
+              {summary && (
+                <span className="text-xs font-medium text-blue-100">
+                  {summary.security.recentAuditEvents24h} audit events (24h)
+                </span>
+              )}
+            </div>
+            <h2 className="font-heading text-2xl font-bold tracking-tight">
+              Executive Operations Overview
+            </h2>
+            <p className="max-w-2xl text-sm text-blue-100/90">
+              Monitor network growth, multi-role activity, content moderation pipelines, and real
+              platform engagement metrics across VYONEX.
+            </p>
+          </div>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={loadDashboard}
+            className="border-white/25 bg-white/10 text-white hover:bg-white/20 dark:border-white/25 dark:bg-white/10"
+            leftIcon={<RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />}
+          >
+            Refresh Metrics
+          </Button>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={loadDashboard}
-          leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-        >
-          Refresh Metrics
-        </Button>
+
+        {/* Live Attention Strip */}
+        {summary && videoOverview && (
+          <div className="relative z-10 mt-5 grid gap-3 border-t border-white/15 pt-4 sm:grid-cols-3">
+            <Link
+              to="/videos"
+              className="flex items-center justify-between rounded-2xl bg-white/10 px-4 py-3 transition-colors hover:bg-white/15"
+            >
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#35C9D0]">
+                  Pending Video Queue
+                </p>
+                <p className="mt-0.5 text-lg font-bold">{videoOverview.pendingReviewCount} awaiting review</p>
+              </div>
+              <ArrowRight className="h-4 w-4 text-blue-100" />
+            </Link>
+            <Link
+              to="/users"
+              className="flex items-center justify-between rounded-2xl bg-white/10 px-4 py-3 transition-colors hover:bg-white/15"
+            >
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#35C9D0]">
+                  Account Verification
+                </p>
+                <p className="mt-0.5 text-lg font-bold">{summary.users.verified} verified members</p>
+              </div>
+              <ArrowRight className="h-4 w-4 text-blue-100" />
+            </Link>
+            <Link
+              to="/settings"
+              className="flex items-center justify-between rounded-2xl bg-white/10 px-4 py-3 transition-colors hover:bg-white/15"
+            >
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#35C9D0]">
+                  Governance Status
+                </p>
+                <p className="mt-0.5 text-lg font-bold">
+                  {summary.users.suspended + summary.users.blocked} restricted accounts
+                </p>
+              </div>
+              <ArrowRight className="h-4 w-4 text-blue-100" />
+            </Link>
+          </div>
+        )}
       </div>
 
       {error && (
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+        <div className="rounded-2xl border border-[#DC2626]/30 bg-[#FEF2F2] p-4 text-sm font-medium text-[#DC2626] dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
           {error}
         </div>
       )}
 
-      {/* Live Metrics */}
+      {/* Executive KPI Row */}
       {loading ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {[1, 2, 3, 4].map((n) => (
             <Card key={n}>
-              <Skeleton className="h-16 w-full" />
+              <Skeleton className="h-20 w-full" />
             </Card>
           ))}
         </div>
       ) : (
         summary && (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {statCards.map((item) => {
-              const Icon = item.icon;
-              return (
-                <Card key={item.label}>
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                        {item.label}
-                      </p>
-                      <p className="mt-2 text-3xl font-bold text-[#172033] dark:text-slate-100">
-                        {item.value}
-                      </p>
-                    </div>
-                    <div
-                      className={`flex h-11 w-11 items-center justify-center rounded-2xl ${item.tone}`}
-                    >
-                      <Icon className="h-5 w-5" />
-                    </div>
-                  </div>
-                </Card>
-              );
-            })}
+            <MetricHeroTile
+              label="Total Users"
+              value={summary.users.total.toLocaleString()}
+              sublabel={`${summary.users.verified} verified profiles`}
+              accentBarClass="from-[#356DF3] to-[#35C9D0]"
+              iconBgClass="bg-[#356DF3]/10 text-[#356DF3]"
+              icon={<Users className="h-5 w-5" />}
+            />
+            <MetricHeroTile
+              label="Active Accounts"
+              value={summary.users.active.toLocaleString()}
+              sublabel={`${summary.users.suspended} suspended · ${summary.users.blocked} blocked`}
+              accentBarClass="from-[#16A34A] to-[#0D9488]"
+              iconBgClass="bg-[#16A34A]/10 text-[#16A34A]"
+              icon={<CheckCircle2 className="h-5 w-5" />}
+            />
+            <MetricHeroTile
+              label="New (Last 7 Days)"
+              value={summary.users.newLast7Days.toLocaleString()}
+              sublabel="Verified onboarding flow"
+              accentBarClass="from-[#8055E8] to-[#356DF3]"
+              iconBgClass="bg-[#8055E8]/10 text-[#8055E8]"
+              icon={<UserPlus className="h-5 w-5" />}
+            />
+            <MetricHeroTile
+              label="Active Sessions"
+              value={summary.security.activeSessions.toLocaleString()}
+              sublabel={`${summary.security.recentAuditEvents24h} admin audit logs (24h)`}
+              accentBarClass="from-[#14213D] to-[#35C9D0]"
+              iconBgClass="bg-[#35C9D0]/15 text-[#0E7490]"
+              icon={<Activity className="h-5 w-5" />}
+            />
           </div>
         )
       )}
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Role Distribution (Live) */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Role Distribution Chart */}
         <Card
-          title="Users by Account Role"
-          subtitle="Live aggregation across multi-role accounts"
-          className="lg:col-span-1"
+          title="Multi-Role Network Mix"
+          subtitle="Live aggregation across assigned business roles"
+          className="lg:col-span-5"
         >
           {loading || !summary ? (
-            <Skeleton className="h-44 w-full" />
+            <Skeleton className="h-52 w-full" />
           ) : (
-            <div className="space-y-3">
-              {Object.entries(summary.users.byRole).map(([roleKey, count]) => (
-                <div key={roleKey} className="flex items-center justify-between text-sm">
-                  <span className="font-medium text-slate-600 dark:text-slate-300">
-                    {getRoleLabel(roleKey as keyof typeof summary.users.byRole)}
-                  </span>
-                  <Badge variant={roleKey === 'SUPER_ADMIN' ? 'violet' : 'blue'}>{count}</Badge>
-                </div>
-              ))}
-              <div className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                Verified: {summary.users.verified} · Suspended: {summary.users.suspended} · Blocked:{' '}
-                {summary.users.blocked}
-              </div>
-            </div>
+            <BarComparisonChart
+              data={Object.entries(summary.users.byRole).map(([roleKey, count]) => ({
+                label: getRoleLabel(roleKey as keyof typeof summary.users.byRole),
+                value: count,
+                color:
+                  roleKey === 'SUPER_ADMIN'
+                    ? 'linear-gradient(90deg, #8055E8 0%, #356DF3 100%)'
+                    : undefined,
+              }))}
+            />
           )}
         </Card>
 
-        {/* Video Performance Summary (Live Phase 2 Data) */}
+        {/* Video Ecosystem Funnel & Category Chart */}
         <Card
-          title="Video Ecosystem Performance"
-          subtitle="Live aggregation from videos & videoAnalytics"
-          action={<Badge variant="blue">Phase 2 Live</Badge>}
-          className="lg:col-span-2"
+          title="Video Moderation & Engagement"
+          subtitle="Live funnel & top business categories"
+          action={
+            <Badge variant="blue" dot>
+              Videos Live
+            </Badge>
+          }
+          className="lg:col-span-7"
         >
           {loading || !videoOverview ? (
-            <Skeleton className="h-44 w-full" />
+            <Skeleton className="h-52 w-full" />
           ) : (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
-                  <p className="text-[11px] text-slate-500">Pending Review</p>
-                  <p className="mt-1 text-xl font-bold text-amber-600">
-                    {videoOverview.pendingReviewCount}
-                  </p>
+            <div className="space-y-6">
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="rounded-2xl border border-[#E5EAF3] bg-[#F5F7FC]/70 p-4 dark:border-slate-800 dark:bg-slate-900/50">
+                  <PipelineDonut
+                    centerLabel="Videos"
+                    centerValue={videoOverview.publishedCount + videoOverview.pendingReviewCount}
+                    segments={[
+                      {
+                        label: 'Published',
+                        value: videoOverview.publishedCount,
+                        color: '#16A34A',
+                      },
+                      {
+                        label: 'Pending Review',
+                        value: videoOverview.pendingReviewCount,
+                        color: '#F59E0B',
+                      },
+                    ]}
+                  />
                 </div>
-                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
-                  <p className="text-[11px] text-slate-500">Published</p>
-                  <p className="mt-1 text-xl font-bold text-emerald-600">
-                    {videoOverview.publishedCount}
-                  </p>
-                </div>
-                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
-                  <p className="text-[11px] text-slate-500">Qualified Views</p>
-                  <p className="mt-1 text-xl font-bold text-[#356DF3]">
-                    {formatCompactCount(videoOverview.totalQualifiedViews)}
-                  </p>
-                </div>
-                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
-                  <p className="text-[11px] text-slate-500">Completion Rate</p>
-                  <p className="mt-1 text-xl font-bold text-[#8055E8]">
-                    {videoOverview.avgCompletionRate}%
-                  </p>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-2xl border border-[#E5EAF3] bg-[#EEF4FF]/60 p-3.5 dark:border-slate-800 dark:bg-slate-900">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#356DF3]">
+                      <Video className="h-3.5 w-3.5" />
+                      Qualified Views
+                    </div>
+                    <p className="mt-2 font-heading text-2xl font-bold text-[#172033] dark:text-white">
+                      {formatCompactCount(videoOverview.totalQualifiedViews)}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-[#E5EAF3] bg-[#F4F0FF]/70 p-3.5 dark:border-slate-800 dark:bg-slate-900">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#8055E8]">
+                      <BarChart3 className="h-3.5 w-3.5" />
+                      Completion Rate
+                    </div>
+                    <p className="mt-2 font-heading text-2xl font-bold text-[#172033] dark:text-white">
+                      {videoOverview.avgCompletionRate}%
+                    </p>
+                  </div>
                 </div>
               </div>
+
               {videoOverview.topCategories.length > 0 ? (
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-slate-500">Top Video Categories</p>
-                  <div className="flex flex-wrap gap-2">
-                    {videoOverview.topCategories.map((cat) => (
-                      <Badge key={cat.category} variant="navy">
-                        {cat.category}: {cat.count} ({formatCompactCount(cat.views)} views)
-                      </Badge>
-                    ))}
-                  </div>
+                <div className="space-y-2 border-t border-[#EDF1F8] pt-4 dark:border-slate-800">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-[#64748B]">
+                    Top Video Categories by Uploads
+                  </p>
+                  <BarComparisonChart
+                    data={videoOverview.topCategories.map((cat) => ({
+                      label: cat.category,
+                      value: cat.count,
+                      hint: `${formatCompactCount(cat.views)} views`,
+                      color: 'linear-gradient(90deg, #35C9D0 0%, #356DF3 100%)',
+                    }))}
+                  />
                 </div>
               ) : (
                 <EmptyState
@@ -229,11 +303,11 @@ export const DashboardPage: React.FC = () => {
         </Card>
       </div>
 
-      {/* Recent Admin Activity (Live Audit Logs) */}
+      {/* Recent Admin Activity */}
       <Card
         title="Recent Administrative Activity"
-        subtitle="Live audit trail from adminAuditLogs collection"
-        action={<Badge variant="navy">24h events: {summary?.security.recentAuditEvents24h ?? 0}</Badge>}
+        subtitle="Immutable security & moderation audit trail"
+        action={<Badge variant="navy" dot>Last {recentLogs.length} events</Badge>}
       >
         {loading ? (
           <Skeleton className="h-32 w-full" />
@@ -244,19 +318,19 @@ export const DashboardPage: React.FC = () => {
             description="Administrative logins, user moderations, and role permission updates will appear here."
           />
         ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="divide-y divide-[#EDF1F8] dark:divide-slate-800">
             {recentLogs.map((log) => (
               <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                <div>
-                  <p className="text-sm font-medium text-[#172033] dark:text-slate-100">
+                <div className="flex items-center gap-3">
+                  <Badge variant="blue" dot>
                     {log.action}
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Actor: {log.actorEmail} · Target: {log.targetType}
+                  </Badge>
+                  <p className="text-xs text-[#64748B] dark:text-slate-400">
+                    {log.actorEmail} · {log.targetType}
                     {log.targetId ? ` (${log.targetId})` : ''}
                   </p>
                 </div>
-                <span className="text-xs text-slate-400">
+                <span className="text-xs text-[#64748B]">
                   {new Date(log.createdAt).toLocaleString()}
                 </span>
               </div>

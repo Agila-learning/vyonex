@@ -14,9 +14,11 @@ import {
   PARTICIPATION_ROLE_LABELS,
   PROJECT_PARTICIPATION_ROLES,
   ProjectApplicationItem,
+  ProjectCommissionDisclosureResponse,
   ProjectParticipationRole,
 } from '@vyonex/shared-types';
-import { VBadge, VButton, VCard, VEmptyState, VHeader, VInput } from '../components/ui';
+import { formatPaiseInr } from '@vyonex/shared-utils';
+import { VBadge, VButton, VCard, VEmptyState, VHeader, VInput, VTintedBand } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
 
@@ -46,6 +48,10 @@ export const ProjectProposalsScreen: React.FC<ProjectProposalsScreenProps> = ({
   const [infoTarget, setInfoTarget] = useState<ProjectApplicationItem | null>(null);
   const [infoMsg, setInfoMsg] = useState('');
 
+  const [acceptTarget, setAcceptTarget] = useState<ProjectApplicationItem | null>(null);
+  const [disclosure, setDisclosure] = useState<ProjectCommissionDisclosureResponse | null>(null);
+  const [agreementAcceptedChecked, setAgreementAcceptedChecked] = useState(false);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -67,6 +73,7 @@ export const ProjectProposalsScreen: React.FC<ProjectProposalsScreenProps> = ({
     applicationId: string,
     status: ApplicationStatus,
     requestedInfoMessage?: string,
+    acceptCommissionAgreement?: boolean,
   ) => {
     setError(null);
     try {
@@ -75,10 +82,28 @@ export const ProjectProposalsScreen: React.FC<ProjectProposalsScreenProps> = ({
         status,
         undefined,
         requestedInfoMessage,
+        acceptCommissionAgreement,
       );
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update application status');
+    }
+  };
+
+  const handleOpenAcceptFlow = async (app: ProjectApplicationItem) => {
+    setError(null);
+    try {
+      const res = await userApi.projects.getCommissionDisclosure(projectId);
+      const disc = res.data;
+      if (disc.commissionApplicable && (!disc.hasActiveAcceptedAgreement || disc.requiresNewAcceptanceForPolicyUpdate)) {
+        setDisclosure(disc);
+        setAgreementAcceptedChecked(false);
+        setAcceptTarget(app);
+        return;
+      }
+      await updateStatus(app.id, 'ACCEPTED');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load commission disclosure');
     }
   };
 
@@ -190,7 +215,7 @@ export const ProjectProposalsScreen: React.FC<ProjectProposalsScreenProps> = ({
                   />
                   <VButton
                     title="Accept"
-                    onPress={() => void updateStatus(app.id, 'ACCEPTED')}
+                    onPress={() => void handleOpenAcceptFlow(app)}
                     style={styles.miniBtn}
                   />
                   <VButton
@@ -286,6 +311,74 @@ export const ProjectProposalsScreen: React.FC<ProjectProposalsScreenProps> = ({
                   if (infoTarget) {
                     void updateStatus(infoTarget.id, 'UNDER_REVIEW', infoMsg.trim());
                     setInfoTarget(null);
+                  }
+                }}
+                style={{ flex: 1 }}
+              />
+            </View>
+          </VCard>
+        </View>
+      </Modal>
+
+      {/* Commission Disclosure Agreement Modal before Proposal Acceptance */}
+      <Modal visible={Boolean(acceptTarget && disclosure)} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <VCard style={{ width: '100%', gap: 10 }}>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: theme.textPrimary }}>
+              Accept VYONEX Commission Terms ({disclosure?.commissionRatePercent ?? 5}%)
+            </Text>
+            <Text style={{ fontSize: 12, color: theme.textSecondary, lineHeight: 18 }}>
+              {disclosure?.termsSnapshot}
+            </Text>
+            {disclosure && (
+              <VTintedBand tone="blue" style={{ gap: 4 }}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>
+                  Example Milestone ({formatPaiseInr(disclosure.exampleBreakdown.grossPaise)}):
+                </Text>
+                <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                  VYONEX Commission ({disclosure.commissionRatePercent}%):{' '}
+                  {formatPaiseInr(disclosure.exampleBreakdown.commissionPaise)}
+                </Text>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: theme.secondary }}>
+                  Owner Amount Before Applicable Taxes: {formatPaiseInr(disclosure.exampleBreakdown.ownerNetPaise)}
+                </Text>
+              </VTintedBand>
+            )}
+            <TouchableOpacity
+              onPress={() => setAgreementAcceptedChecked((v) => !v)}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                padding: 10,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: agreementAcceptedChecked ? theme.success : theme.border,
+                backgroundColor: theme.surfaceSubtle,
+              }}
+            >
+              <Text style={{ fontSize: 14, fontWeight: '800', color: agreementAcceptedChecked ? theme.success : theme.textMuted }}>
+                {agreementAcceptedChecked ? '[✓]' : '[ ]'}
+              </Text>
+              <Text style={{ fontSize: 12, color: theme.textPrimary, flex: 1 }}>
+                I understand &amp; accept the immutable commission agreement (v{disclosure?.policyVersion ?? 1}) for eligible milestone payments.
+              </Text>
+            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <VButton
+                title="Cancel"
+                variant="outline"
+                onPress={() => setAcceptTarget(null)}
+                style={{ flex: 1 }}
+              />
+              <VButton
+                title="Accept & Approve"
+                disabled={!agreementAcceptedChecked}
+                onPress={() => {
+                  const target = acceptTarget;
+                  setAcceptTarget(null);
+                  if (target) {
+                    void updateStatus(target.id, 'ACCEPTED', undefined, true);
                   }
                 }}
                 style={{ flex: 1 }}

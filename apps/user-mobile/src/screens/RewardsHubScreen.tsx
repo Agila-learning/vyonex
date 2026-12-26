@@ -26,7 +26,18 @@ import {
   UserRewardAchievement,
 } from '@vyonex/shared-types';
 import { RewardBadge } from '../components/RewardBadge';
-import { VBadge, VButton, VCard, VEmptyState, VHeader, VInput } from '../components/ui';
+import {
+  VBadge,
+  VButton,
+  VCard,
+  VCardSkeleton,
+  VEmptyState,
+  VHeader,
+  VHeroBanner,
+  VInput,
+  VProgressBar,
+  VTintedBand,
+} from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
 
@@ -156,6 +167,13 @@ export const RewardsHubScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =
           onBack={onBack}
         />
 
+        {loading && !dashboard && (
+          <View style={{ gap: 10 }}>
+            <VCardSkeleton />
+            <VCardSkeleton />
+          </View>
+        )}
+
         {/* Navigation Pills */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
           {(
@@ -205,51 +223,49 @@ export const RewardsHubScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =
         {/* DASHBOARD TAB */}
         {tab === 'dashboard' && wallet && (
           <>
-            <VCard style={{ gap: 12 }}>
-              <View style={styles.rowBetween}>
-                <RewardBadge level={wallet.currentLevel} />
-                <Text style={{ color: theme.textSecondary, fontSize: 12, fontWeight: '700' }}>
-                  {wallet.availablePoints} Available pts
+            <VHeroBanner
+              tone={wallet.currentLevel}
+              eyebrow={`${wallet.currentLevel} ACHIEVEMENT TIER`}
+              title={`${wallet.availablePoints.toLocaleString()} Available pts`}
+              subtitle={activeLevelObj?.name ?? wallet.currentLevel}
+              icon="trophy-outline"
+              rightBadge={<RewardBadge level={wallet.currentLevel} />}
+            >
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
+                <Text style={{ color: '#E2E8F0', fontSize: 11 }}>
+                  Lifetime: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{wallet.lifetimeEarnedPoints}</Text>
+                </Text>
+                <Text style={{ color: '#E2E8F0', fontSize: 11 }}>
+                  Pending: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{wallet.pendingPoints}</Text>
+                </Text>
+                <Text style={{ color: '#E2E8F0', fontSize: 11 }}>
+                  Redeemed: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{wallet.redeemedPoints}</Text>
                 </Text>
               </View>
 
-              <Text style={{ color: theme.textPrimary, fontSize: 18, fontWeight: '800' }}>
-                {activeLevelObj?.name ?? wallet.currentLevel}
-              </Text>
-
-              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
-                Lifetime Qualifying: {wallet.lifetimeEarnedPoints} pts · Pending: {wallet.pendingPoints} pts · Redeemed:{' '}
-                {wallet.redeemedPoints} pts
-              </Text>
-
               {wallet.nextLevel ? (
-                <View style={{ gap: 5 }}>
+                <View style={{ gap: 6, marginTop: 4 }}>
                   <View style={styles.rowBetween}>
-                    <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
-                      Next: {wallet.nextLevel} ({wallet.pointsToNextLevel} pts away)
+                    <Text style={{ color: '#E2E8F0', fontSize: 11 }}>
+                      Next: {wallet.nextLevel} ({wallet.pointsToNextLevel} pts needed)
                     </Text>
-                    <Text style={{ color: theme.secondary, fontSize: 12, fontWeight: '700' }}>
+                    <Text style={{ color: '#35C9D0', fontSize: 11, fontWeight: '800' }}>
                       {wallet.progressPercent}%
                     </Text>
                   </View>
-                  <View style={styles.progressTrack}>
-                    <View
-                      style={[
-                        styles.progressFill,
-                        { width: `${wallet.progressPercent}%`, backgroundColor: theme.secondary },
-                      ]}
-                    />
-                  </View>
+                  <VProgressBar percent={wallet.progressPercent} height={8} color="#35C9D0" />
                 </View>
               ) : (
-                <Text style={{ color: '#35C9D0', fontSize: 12, fontWeight: '700' }}>
+                <Text style={{ color: '#35C9D0', fontSize: 12, fontWeight: '700', marginTop: 4 }}>
                   Top achievement level reached (Diamond Pioneer)
                 </Text>
               )}
+            </VHeroBanner>
 
-              <View style={[styles.rowBetween, { borderTopWidth: 1, borderColor: theme.border, paddingTop: 10 }]}>
+            <VCard style={{ gap: 10 }}>
+              <View style={styles.rowBetween}>
                 <Text style={{ color: theme.textSecondary, fontSize: 12, flex: 1 }}>
-                  Display reward badge on public profile & video cards
+                  Display reward badge on public profile &amp; video cards
                 </Text>
                 <Switch
                   value={wallet.achievementsVisibleOnProfile}
@@ -263,23 +279,27 @@ export const RewardsHubScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =
               <Text style={{ color: theme.textMuted, fontSize: 11 }}>
                 {dashboard?.config.pointsNotCashDisclosure}
               </Text>
+              <Text style={{ color: theme.textSecondary, fontSize: 11, fontWeight: '600' }}>
+                Owner &amp; Collaborator Royalty Triggers: Verified project completion, verified milestone contributions, multi-party business collaborations, verified client referrals, and verified business introductions.
+              </Text>
             </VCard>
 
             {/* Eligible Benefits */}
             {activeLevelObj && (
-              <VCard style={{ gap: 8 }}>
+              <VTintedBand tone="violet" style={{ gap: 8 }}>
                 <Text style={{ color: theme.textPrimary, fontSize: 15, fontWeight: '700' }}>
                   {activeLevelObj.name} Benefits
                 </Text>
                 {activeLevelObj.benefits.map((b, i) => (
-                  <Text key={i} style={{ color: theme.textSecondary, fontSize: 12 }}>
-                    • {b}
-                  </Text>
+                  <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Ionicons name="checkmark-circle" size={15} color={theme.accent} />
+                    <Text style={{ color: theme.textPrimary, fontSize: 12, flex: 1 }}>{b}</Text>
+                  </View>
                 ))}
                 <Text style={{ color: theme.textMuted, fontSize: 11 }}>
                   {activeLevelObj.eligibilityNotes}
                 </Text>
-              </VCard>
+              </VTintedBand>
             )}
 
             {/* Ledger History */}

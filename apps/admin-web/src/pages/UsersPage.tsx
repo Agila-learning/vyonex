@@ -13,11 +13,14 @@ import {
   Button,
   Card,
   EmptyState,
+  FilterBar,
   Input,
   Modal,
   Select,
+  Skeleton,
   Table,
   TableColumn,
+  useToast,
 } from '../components/ui';
 import { adminApi } from '../lib/api';
 
@@ -29,6 +32,7 @@ const STATUS_BADGE: Record<AccountStatus, 'success' | 'warning' | 'danger' | 'ne
 };
 
 export const UsersPage: React.FC = () => {
+  const { showToast } = useToast();
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [pagination, setPagination] = useState<PaginationMeta>({
     page: 1,
@@ -105,6 +109,7 @@ export const UsersPage: React.FC = () => {
         reason: editReason.trim() || undefined,
       });
       setEditingUser(null);
+      showToast('User Updated', `${editingUser.fullName} permissions and status saved.`, 'success');
       await fetchUsers(pagination.page);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update user');
@@ -183,16 +188,32 @@ export const UsersPage: React.FC = () => {
         </p>
       </div>
 
-      <Card>
-        <div className="mb-5 grid gap-3 md:grid-cols-4">
-          <div className="md:col-span-2">
-            <Input
-              placeholder="Search by full name, email, or business..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
+      <FilterBar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search by full name, email, or business..."
+        quickChips={[
+          { label: 'All Statuses', value: '' },
+          { label: 'Active', value: 'ACTIVE' },
+          { label: 'Pending', value: 'PENDING_VERIFICATION' },
+          { label: 'Suspended', value: 'SUSPENDED' },
+          { label: 'Blocked', value: 'BLOCKED' },
+        ]}
+        selectedQuickChip={statusFilter}
+        onSelectQuickChip={setStatusFilter}
+        activeFilterCount={(roleFilter ? 1 : 0) + (statusFilter ? 1 : 0)}
+        onClearAll={() => {
+          setSearch('');
+          setRoleFilter('');
+          setStatusFilter('');
+        }}
+        onReset={() => {
+          setRoleFilter('');
+          setStatusFilter('');
+        }}
+        advancedFilters={
           <Select
+            label="Filter by Role"
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value)}
             options={[
@@ -203,27 +224,22 @@ export const UsersPage: React.FC = () => {
               })),
             ]}
           />
-          <Select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            options={[
-              { label: 'All Statuses', value: '' },
-              { label: 'Active', value: 'ACTIVE' },
-              { label: 'Suspended', value: 'SUSPENDED' },
-              { label: 'Blocked', value: 'BLOCKED' },
-              { label: 'Pending Verification', value: 'PENDING_VERIFICATION' },
-            ]}
-          />
-        </div>
+        }
+      />
 
+      <Card>
         {error && (
-          <div className="mb-4 rounded-xl bg-red-50 p-3 text-xs font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">
+          <div className="mb-4 rounded-xl bg-[#FEF2F2] p-3 text-xs font-medium text-[#DC2626] dark:bg-red-950/40 dark:text-red-300">
             {error}
           </div>
         )}
 
         {loading ? (
-          <div className="py-12 text-center text-sm text-slate-500">Loading users...</div>
+          <div className="space-y-3 py-4">
+            {[1, 2, 3, 4].map((n) => (
+              <Skeleton key={n} className="h-12 w-full" />
+            ))}
+          </div>
         ) : (
           <Table
             columns={columns}

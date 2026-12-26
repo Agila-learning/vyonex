@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Eye,
-  Flag,
   Play,
   RefreshCw,
   Trash2,
@@ -23,10 +22,14 @@ import {
   Button,
   Card,
   EmptyState,
+  FilterBar,
   Input,
   Modal,
+  Select,
+  Skeleton,
   Table,
   TableColumn,
+  useToast,
 } from '../components/ui';
 import { adminApi } from '../lib/api';
 
@@ -47,7 +50,10 @@ const STATUS_BADGE: Record<
 };
 
 export const VideosModerationPage: React.FC = () => {
+  const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState<'PENDING_REVIEW' | 'PUBLISHED' | 'REJECTED' | 'ALL' | 'REPORTS'>('PENDING_REVIEW');
+  const [queueSearch, setQueueSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [reports, setReports] = useState<ContentReportItem[]>([]);
   const [overview, setOverview] = useState<PlatformVideoAnalyticsSummary | null>(null);
@@ -109,6 +115,7 @@ export const VideosModerationPage: React.FC = () => {
     setSubmitting(true);
     try {
       await adminApi.admin.approveVideo(selectedVideo.id, decisionNotes.trim() || undefined, true);
+      showToast('Video Approved', `"${selectedVideo.title}" is now published to VYONEX feeds.`, 'success');
       setSelectedVideo(null);
       await loadData();
     } catch (err) {
@@ -131,6 +138,7 @@ export const VideosModerationPage: React.FC = () => {
         rejectReason.trim(),
         decisionNotes.trim() || undefined,
       );
+      showToast('Video Rejected', 'Creator notification has been sent.', 'warning');
       setSelectedVideo(null);
       await loadData();
     } catch (err) {
@@ -149,6 +157,7 @@ export const VideosModerationPage: React.FC = () => {
     setSubmitting(true);
     try {
       await adminApi.admin.removeVideo(selectedVideo.id, rejectReason.trim());
+      showToast('Video Removed', 'Published video has been unpublished.', 'warning');
       setSelectedVideo(null);
       await loadData();
     } catch (err) {
@@ -164,6 +173,7 @@ export const VideosModerationPage: React.FC = () => {
   ) => {
     try {
       await adminApi.admin.resolveReport(reportId, status, `Marked ${status} by Super Admin`);
+      showToast('Report Updated', `Report marked ${status}.`, 'success');
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to resolve report');
@@ -338,35 +348,69 @@ export const VideosModerationPage: React.FC = () => {
         </div>
       )}
 
-      <Card>
-        <div className="mb-4 flex flex-wrap gap-2">
-          {(
-            [
-              { key: 'PENDING_REVIEW', label: 'Pending Queue' },
-              { key: 'PUBLISHED', label: 'Published' },
-              { key: 'REJECTED', label: 'Rejected' },
-              { key: 'ALL', label: 'All Videos' },
-              { key: 'REPORTS', label: 'Content Reports' },
-            ] as const
-          ).map((tab) => (
-            <Button
-              key={tab.key}
-              size="sm"
-              variant={activeTab === tab.key ? 'primary' : 'outline'}
-              onClick={() => setActiveTab(tab.key)}
-              leftIcon={tab.key === 'REPORTS' ? <Flag className="h-3.5 w-3.5" /> : undefined}
-            >
-              {tab.label}
-            </Button>
-          ))}
-        </div>
+      <FilterBar
+        searchValue={queueSearch}
+        onSearchChange={setQueueSearch}
+        searchPlaceholder={
+          activeTab === 'REPORTS'
+            ? 'Filter reports by reason, target, or reporter...'
+            : 'Filter moderation queue by title, creator, category, or language...'
+        }
+        quickChips={[
+          { label: 'Pending Queue', value: 'PENDING_REVIEW' },
+          { label: 'Published', value: 'PUBLISHED' },
+          { label: 'Rejected', value: 'REJECTED' },
+          { label: 'All Videos', value: 'ALL' },
+          { label: 'Content Reports', value: 'REPORTS' },
+        ]}
+        selectedQuickChip={activeTab}
+        onSelectQuickChip={(val) =>
+          setActiveTab(val as 'PENDING_REVIEW' | 'PUBLISHED' | 'REJECTED' | 'ALL' | 'REPORTS')
+        }
+        activeFilterCount={categoryFilter ? 1 : 0}
+        onClearAll={() => {
+          setQueueSearch('');
+          setCategoryFilter('');
+        }}
+        onReset={() => setCategoryFilter('')}
+        advancedFilters={
+          activeTab !== 'REPORTS' ? (
+            <Select
+              label="Video Category"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              options={[
+                { label: 'All Categories', value: '' },
+                ...Array.from(new Set(videos.map((v) => v.category))).map((c) => ({
+                  label: c,
+                  value: c,
+                })),
+              ]}
+            />
+          ) : undefined
+        }
+      />
 
+      <Card>
         {loading ? (
-          <div className="py-12 text-center text-sm text-slate-500">Loading moderation items...</div>
+          <div className="space-y-3 py-4">
+            {[1, 2, 3, 4].map((n) => (
+              <Skeleton key={n} className="h-12 w-full" />
+            ))}
+          </div>
         ) : activeTab === 'REPORTS' ? (
           <Table
             columns={reportColumns}
-            data={reports}
+            data={reports.filter((r) => {
+              const q = queueSearch.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                r.reason.toLowerCase().includes(q) ||
+                (r.details ?? '').toLowerCase().includes(q) ||
+                (r.reporterEmail ?? '').toLowerCase().includes(q) ||
+                r.targetType.toLowerCase().includes(q)
+              );
+            })}
             rowKey={(r) => r.id}
             emptyState={
               <EmptyState
@@ -379,7 +423,17 @@ export const VideosModerationPage: React.FC = () => {
         ) : (
           <Table
             columns={videoColumns}
-            data={videos}
+            data={videos.filter((v) => {
+              if (categoryFilter && v.category !== categoryFilter) return false;
+              const q = queueSearch.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                v.title.toLowerCase().includes(q) ||
+                v.category.toLowerCase().includes(q) ||
+                v.originalLanguage.toLowerCase().includes(q) ||
+                (v.creator?.fullName ?? '').toLowerCase().includes(q)
+              );
+            })}
             rowKey={(v) => v.id}
             emptyState={
               <EmptyState

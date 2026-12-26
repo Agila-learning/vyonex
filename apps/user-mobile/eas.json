@@ -7,14 +7,27 @@
       "developmentClient": true,
       "distribution": "internal"
     },
+    "staging": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://vyonex-staging-api.onrender.com/api/v1",
+        "EXPO_PUBLIC_API_URL": "https://vyonex-staging-api.onrender.com/api/v1",
+        "EXPO_PUBLIC_SOCKET_URL": "https://vyonex-staging-api.onrender.com",
+        "EXPO_PUBLIC_RAZORPAY_KEY_ID": ""
+      }
+    },
     "preview": {
       "distribution": "internal",
       "android": {
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://staging-api.vyonex.com/api/v1",
-        "EXPO_PUBLIC_SOCKET_URL": "https://staging-api.vyonex.com"
+        "EXPO_PUBLIC_API_BASE_URL": "https://vyonex-staging-api.onrender.com/api/v1",
+        "EXPO_PUBLIC_API_URL": "https://vyonex-staging-api.onrender.com/api/v1",
+        "EXPO_PUBLIC_SOCKET_URL": "https://vyonex-staging-api.onrender.com"
       }
     },
     "production": {
@@ -23,6 +36,7 @@
         "buildType": "app-bundle"
       },
       "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://api.vyonex.com/api/v1",
         "EXPO_PUBLIC_API_URL": "https://api.vyonex.com/api/v1",
         "EXPO_PUBLIC_SOCKET_URL": "https://api.vyonex.com"
       }

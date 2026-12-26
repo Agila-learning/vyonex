@@ -4,6 +4,8 @@ import {
   AccountRole,
   AccountStatus,
   AuthProviderType,
+  INDIA_ELIGIBILITY_STATUSES,
+  IndiaEligibilityStatus,
   UserLocation,
 } from '@vyonex/shared-types';
 
@@ -28,6 +30,7 @@ export interface UserDocument extends Document {
   isEmailVerified: boolean;
   isPhoneVerified: boolean;
   onboardingCompleted: boolean;
+  indiaEligibilityStatus?: IndiaEligibilityStatus;
   projectPublishingSuspended: boolean;
   campaignPublishingSuspended: boolean;
   messagingSuspended: boolean;
@@ -50,10 +53,22 @@ export interface UserDocument extends Document {
   adminMfaSecretEncrypted?: string;
   adminMfaPendingSecretEncrypted?: string;
   adminMfaVerifiedAt?: Date;
+  adminMfaLastUsedStep?: number;
   privacyConsentVersion?: string;
   privacyConsentAcceptedAt?: Date;
   deletionRequestedAt?: Date;
   deletionScheduledAt?: Date;
+  privacyAnonymizedAt?: Date;
+  notificationPreferences?: {
+    socialInteractions?: boolean;
+    projectUpdates?: boolean;
+    leadAlerts?: boolean;
+    sponsorshipUpdates?: boolean;
+    translationUpdates?: boolean;
+    rewardUpdates?: boolean;
+    billingAndSecurity?: boolean;
+    marketingEmails?: boolean;
+  };
   lastLoginAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -109,9 +124,17 @@ const userSchema = new Schema<UserDocument>(
       trim: true,
     },
     location: {
-      country: { type: String, trim: true, maxlength: 80 },
+      country: { type: String, trim: true, maxlength: 80, default: 'India' },
       state: { type: String, trim: true, maxlength: 80 },
+      district: { type: String, trim: true, maxlength: 80 },
       city: { type: String, trim: true, maxlength: 80 },
+      pinCode: { type: String, trim: true, maxlength: 10 },
+    },
+    indiaEligibilityStatus: {
+      type: String,
+      enum: INDIA_ELIGIBILITY_STATUSES,
+      default: 'REVIEW_REQUIRED',
+      index: true,
     },
     preferredLanguage: {
       type: String,
@@ -220,6 +243,10 @@ const userSchema = new Schema<UserDocument>(
     adminMfaVerifiedAt: {
       type: Date,
     },
+    adminMfaLastUsedStep: {
+      type: Number,
+      select: false,
+    },
     privacyConsentVersion: {
       type: String,
       trim: true,
@@ -232,6 +259,19 @@ const userSchema = new Schema<UserDocument>(
     },
     deletionScheduledAt: {
       type: Date,
+    },
+    privacyAnonymizedAt: {
+      type: Date,
+    },
+    notificationPreferences: {
+      socialInteractions: { type: Boolean, default: true },
+      projectUpdates: { type: Boolean, default: true },
+      leadAlerts: { type: Boolean, default: true },
+      sponsorshipUpdates: { type: Boolean, default: true },
+      translationUpdates: { type: Boolean, default: true },
+      rewardUpdates: { type: Boolean, default: true },
+      billingAndSecurity: { type: Boolean, default: true },
+      marketingEmails: { type: Boolean, default: false },
     },
     lastLoginAt: {
       type: Date,
@@ -251,6 +291,7 @@ userSchema.index(
   },
 );
 userSchema.index({ createdAt: -1 });
+userSchema.index({ 'location.state': 1, 'location.district': 1, 'location.pinCode': 1 });
 userSchema.index({ fullName: 'text', email: 'text', businessName: 'text' });
 
 export const UserModel = mongoose.model<UserDocument>('User', userSchema);

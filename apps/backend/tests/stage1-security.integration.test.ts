@@ -6,7 +6,7 @@ import mongoose from 'mongoose';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryTokenStorage, VyonexApiClient } from '@vyonex/api-client';
-import { ACCOUNT_ROLES } from '@vyonex/shared-types';
+import { ACCOUNT_ROLES, AccountRole } from '@vyonex/shared-types';
 import { createApp } from '../src/app';
 import { signLocalMediaToken } from '../src/common/storage/mediaAccessToken';
 import { getLocalStorageAdapter } from '../src/common/storage/storage.factory';
@@ -29,7 +29,10 @@ let server: http.Server | null = null;
 let serverUrl = '';
 let serverApiUrl = '';
 
-async function createUserClient(email: string, roles = [ACCOUNT_ROLES.CONTENT_CREATOR, ACCOUNT_ROLES.FREELANCER]) {
+async function createUserClient(
+  email: string,
+  roles: AccountRole[] = [ACCOUNT_ROLES.CONTENT_CREATOR, ACCOUNT_ROLES.FREELANCER],
+) {
   const client = new VyonexApiClient({
     baseUrl: serverApiUrl,
     tokenStorage: new MemoryTokenStorage(),

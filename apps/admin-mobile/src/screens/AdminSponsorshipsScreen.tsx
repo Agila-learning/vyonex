@@ -12,11 +12,12 @@ import {
   AdminSponsorshipAnalyticsSummary,
   BrandProfileItem,
   CampaignReportItem,
+  CampaignSubmissionItem,
   CreatorProfileItem,
   SponsorshipCampaignItem,
 } from '@vyonex/shared-types';
 import { formatCurrencyInr } from '@vyonex/shared-utils';
-import { AdminButton, AdminCard, AdminInput } from '../components/ui';
+import { AdminButton, AdminCard, AdminInput, AdminSkeleton } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { adminMobileApi } from '../lib/api';
 
@@ -26,6 +27,7 @@ export const AdminSponsorshipsScreen: React.FC = () => {
   const [pendingCampaigns, setPendingCampaigns] = useState<SponsorshipCampaignItem[]>([]);
   const [creators, setCreators] = useState<CreatorProfileItem[]>([]);
   const [brands, setBrands] = useState<BrandProfileItem[]>([]);
+  const [submissions, setSubmissions] = useState<CampaignSubmissionItem[]>([]);
   const [reports, setReports] = useState<CampaignReportItem[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,17 +39,19 @@ export const AdminSponsorshipsScreen: React.FC = () => {
     setRefreshing(true);
     setError(null);
     try {
-      const [aRes, cRes, crRes, brRes, rRes] = await Promise.all([
+      const [aRes, cRes, crRes, brRes, sRes, rRes] = await Promise.all([
         adminMobileApi.admin.getSponsorshipAnalytics(),
         adminMobileApi.admin.listAdminCampaigns({ page: 1, limit: 20, status: 'PENDING_REVIEW' }),
         adminMobileApi.admin.listAdminCreators(1, 15),
         adminMobileApi.admin.listAdminBrands(1, 15),
+        adminMobileApi.admin.listAdminSubmissions(1, 15),
         adminMobileApi.admin.listAdminCampaignReports('OPEN', 1, 15),
       ]);
       setAnalytics(aRes.data);
       setPendingCampaigns(cRes.data.items);
       setCreators(crRes.data.items.filter((c) => !c.isVerified || c.verificationRequested));
       setBrands(brRes.data.items.filter((b) => !b.isVerified || b.verificationRequested));
+      setSubmissions(sRes.data.items.filter((s) => !s.adminModerationStatus || s.adminModerationStatus === 'PENDING'));
       setReports(rRes.data.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load sponsorship governance');
@@ -80,6 +84,13 @@ export const AdminSponsorshipsScreen: React.FC = () => {
         <Text style={[styles.heading, { color: theme.textPrimary }]}>
           Sponsorship Governance
         </Text>
+
+        {refreshing && !analytics && (
+          <View style={{ gap: 10 }}>
+            <AdminSkeleton height={86} />
+            <AdminSkeleton height={110} />
+          </View>
+        )}
 
         {analytics && (
           <View style={styles.grid}>
@@ -187,6 +198,45 @@ export const AdminSponsorshipsScreen: React.FC = () => {
                   }
                   style={{ height: 34, paddingHorizontal: 12 }}
                 />
+              </AdminCard>
+            ))}
+          </>
+        )}
+
+        {submissions.length > 0 && (
+          <>
+            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+              Pending Deliverable Reviews ({submissions.length})
+            </Text>
+            {submissions.map((s) => (
+              <AdminCard key={s.id} style={{ gap: 6 }}>
+                <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+                  v{s.version} · {s.submissionType} ({s.reviewStatus})
+                </Text>
+                <Text style={{ fontSize: 11, color: theme.textSecondary }} numberOfLines={1}>
+                  {s.mediaUrl}
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <AdminButton
+                    title="Approve"
+                    onPress={() =>
+                      void adminMobileApi.admin
+                        .moderateSubmission(s.id, { adminModerationStatus: 'APPROVED', adminNotes: 'Approved via Admin Mobile' })
+                        .then(() => load())
+                    }
+                    style={{ flex: 1, height: 34 }}
+                  />
+                  <AdminButton
+                    title="Flag"
+                    variant="danger"
+                    onPress={() =>
+                      void adminMobileApi.admin
+                        .moderateSubmission(s.id, { adminModerationStatus: 'FLAGGED', adminNotes: 'Flagged for compliance review' })
+                        .then(() => load())
+                    }
+                    style={{ flex: 1, height: 34 }}
+                  />
+                </View>
               </AdminCard>
             ))}
           </>

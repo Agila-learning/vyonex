@@ -5,6 +5,8 @@ export interface ConversationDocument extends Document {
   type: ConversationType;
   directKey?: string;
   projectId?: mongoose.Types.ObjectId;
+  leadId?: mongoose.Types.ObjectId;
+  campaignCollaborationId?: mongoose.Types.ObjectId;
   title?: string;
   participantIds: mongoose.Types.ObjectId[];
   lastMessageId?: mongoose.Types.ObjectId;
@@ -20,6 +22,13 @@ const conversationSchema = new Schema<ConversationDocument>(
     type: { type: String, enum: CONVERSATION_TYPES, required: true, index: true },
     directKey: { type: String, trim: true, default: undefined },
     projectId: { type: Schema.Types.ObjectId, ref: 'Project', default: undefined },
+    leadId: { type: Schema.Types.ObjectId, ref: 'BusinessLead', default: undefined },
+    campaignCollaborationId: {
+      type: Schema.Types.ObjectId,
+      ref: 'CampaignCollaboration',
+      default: undefined,
+      index: true,
+    },
     title: { type: String, trim: true, maxlength: 120 },
     participantIds: { type: [Schema.Types.ObjectId], ref: 'User', default: [], index: true },
     lastMessageId: { type: Schema.Types.ObjectId, ref: 'Message' },

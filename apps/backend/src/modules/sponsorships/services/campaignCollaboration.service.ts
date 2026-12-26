@@ -1,3 +1,4 @@
+import path from 'path';
 import mongoose from 'mongoose';
 import {
   CampaignAgreementItem,
@@ -6,6 +7,7 @@ import {
   CampaignPaymentItem,
   CampaignReportItem,
   CampaignSubmissionItem,
+  ConversationItem,
   DeliverableStatus,
   SocialPlatform,
 } from '@vyonex/shared-types';
@@ -16,9 +18,14 @@ import {
   NotFoundError,
 } from '../../../common/errors/AppError';
 import { getStorageAdapter } from '../../../common/storage/storage.factory';
+import { verifySafeMediaMagicBytes } from '../../../common/utils/fileValidation';
+import { messagingService } from '../../messaging/messaging.service';
+import { ConversationMemberModel } from '../../messaging/models/conversationMember.model';
+import { ConversationModel } from '../../messaging/models/conversation.model';
 import { notificationService } from '../../notifications/notification.service';
 import { rewardPointsService } from '../../rewards/services/rewardPoints.service';
 import { UserModel } from '../../users/user.model';
+import { VideoModel } from '../../videos/video.model';
 import { CampaignAgreementModel } from '../models/applicationNegotiation.model';
 import { CampaignReportModel, SponsorshipCampaignModel } from '../models/campaign.model';
 import {
@@ -111,7 +118,10 @@ function toDeliverableDTO(doc: CampaignDeliverableDocument): CampaignDeliverable
   };
 }
 
-function toSubmissionDTO(doc: CampaignSubmissionDocument): CampaignSubmissionItem {
+function toSubmissionDTO(
+  doc: CampaignSubmissionDocument,
+  linkedVideoStatus?: string,
+): CampaignSubmissionItem {
   return {
     id: doc._id.toString(),
     collaborationId: doc.collaborationId.toString(),
@@ -121,6 +131,9 @@ function toSubmissionDTO(doc: CampaignSubmissionDocument): CampaignSubmissionIte
     version: doc.version,
     submissionType: doc.submissionType,
     mediaUrl: doc.mediaUrl,
+    linkedVideoId: doc.linkedVideoId?.toString(),
+    linkedVideoStatus,
+    publishedToPlatformAt: doc.publishedToPlatformAt?.toISOString(),
     caption: doc.caption,
     notes: doc.notes,
     reviewStatus: doc.reviewStatus,
@@ -128,8 +141,26 @@ function toSubmissionDTO(doc: CampaignSubmissionDocument): CampaignSubmissionIte
     reviewedByUserId: doc.reviewedByUserId?.toString(),
     reviewedAt: doc.reviewedAt?.toISOString(),
     adminFlagged: Boolean(doc.adminFlagged),
+    adminModerationStatus: doc.adminModerationStatus ?? 'PENDING',
+    adminNotes: doc.adminNotes,
+    moderatedByAdminId: doc.moderatedByAdminId?.toString(),
+    moderatedAt: doc.moderatedAt?.toISOString(),
     createdAt: doc.createdAt.toISOString(),
   };
+}
+
+export async function hydrateSubmissions(
+  docs: CampaignSubmissionDocument[],
+): Promise<CampaignSubmissionItem[]> {
+  if (docs.length === 0) return [];
+  const videoIds = Array.from(
+    new Set(docs.map((d) => d.linkedVideoId?.toString()).filter((id): id is string => Boolean(id))),
+  );
+  const videos = videoIds.length
+    ? await VideoModel.find({ _id: { $in: videoIds } }).select('status').lean()
+    : [];
+  const statusMap = new Map(videos.map((v) => [v._id.toString(), v.status]));
+  return docs.map((d) => toSubmissionDTO(d, d.linkedVideoId ? statusMap.get(d.linkedVideoId.toString()) : undefined));
 }
 
 export const campaignCollaborationService = {
@@ -171,6 +202,7 @@ export const campaignCollaborationService = {
           brandCompanyName: agreementDoc.brandCompanyName,
           creatorUserId: agreementDoc.creatorUserId.toString(),
           creatorDisplayName: agreementDoc.creatorDisplayName,
+          agreementVersion: agreementDoc.agreementVersion ?? 1,
           finalCompensation: agreementDoc.finalCompensation,
           currency: agreementDoc.currency,
           compensationType: agreementDoc.compensationType,
@@ -178,11 +210,13 @@ export const campaignCollaborationService = {
           startDate: agreementDoc.startDate?.toISOString(),
           endDate: agreementDoc.endDate?.toISOString(),
           contentRequirements: agreementDoc.contentRequirements,
+          ownershipAndUsageRights: agreementDoc.ownershipAndUsageRights,
           approvalRequirements: agreementDoc.approvalRequirements,
           cancellationTerms: agreementDoc.cancellationTerms,
           disclaimerNote: agreementDoc.disclaimerNote,
           brandAcceptedAt: agreementDoc.brandAcceptedAt.toISOString(),
-          creatorAcceptedAt: agreementDoc.creatorAcceptedAt.toISOString(),
+          creatorAcceptedAt: agreementDoc.creatorAcceptedAt?.toISOString(),
+          isFullyAccepted: Boolean(agreementDoc.brandAcceptedAt && agreementDoc.creatorAcceptedAt),
           createdAt: agreementDoc.createdAt.toISOString(),
         }
       : null;
@@ -191,7 +225,7 @@ export const campaignCollaborationService = {
       collaboration: hydratedCollab,
       agreement,
       deliverables: deliverableDocs.map(toDeliverableDTO),
-      submissions: submissionDocs.map(toSubmissionDTO),
+      submissions: await hydrateSubmissions(submissionDocs),
       payment: paymentDoc ? toPaymentDTO(paymentDoc) : null,
       myRole: isBrand ? 'BRAND' : 'CREATOR',
     };
@@ -274,6 +308,20 @@ export const campaignCollaborationService = {
     file: { buffer: Buffer; originalname: string; mimetype: string },
   ): Promise<{ url: string; key: string }> {
     await assertParticipant(collaborationId, userId);
+
+    // DEF-S5-02: Enforce extension allowlist + magic-byte signature inspection
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const allowedExt = new Set(['.pdf', '.txt', '.doc', '.docx', '.jpg', '.jpeg', '.png', '.webp', '.mp4', '.mov', '.webm', '.m4v']);
+    if (!allowedExt.has(ext)) {
+      throw new BadRequestError(`Unsupported file extension "${ext || 'none'}"`, 'UNSUPPORTED_EXTENSION');
+    }
+    const kind = file.mimetype.startsWith('image/') || ['.jpg', '.jpeg', '.png', '.webp'].includes(ext)
+      ? 'image'
+      : file.mimetype.startsWith('video/') || ['.mp4', '.mov', '.webm', '.m4v'].includes(ext)
+        ? 'video'
+        : 'document';
+    verifySafeMediaMagicBytes(file.buffer, kind);
+
     const storage = getStorageAdapter();
     const res = await storage.saveFile({
       folder: 'campaigns',
@@ -291,6 +339,7 @@ export const campaignCollaborationService = {
       deliverableId: string;
       submissionType: 'VIDEO' | 'IMAGE' | 'DOCUMENT' | 'EXTERNAL_LINK';
       mediaUrl: string;
+      linkedVideoId?: string;
       caption?: string;
       notes?: string;
     },
@@ -298,6 +347,25 @@ export const campaignCollaborationService = {
     const { collab, isCreator } = await assertParticipant(collaborationId, userId);
     if (!isCreator) {
       throw new ForbiddenError('Only the assigned creator can submit campaign content', 'FORBIDDEN');
+    }
+
+    // DEF-S5-03: Block submissions unless both brand & creator explicitly accepted final agreement
+    const agreement = await CampaignAgreementModel.findById(collab.agreementId).lean();
+    if (!agreement?.brandAcceptedAt || !agreement?.creatorAcceptedAt) {
+      throw new ForbiddenError(
+        'Deliverables cannot be submitted until both parties explicitly accept the agreement',
+        'AGREEMENT_ACCEPTANCE_REQUIRED',
+      );
+    }
+
+    let linkedVideoIdObj: mongoose.Types.ObjectId | undefined;
+    if (input.linkedVideoId) {
+      const video = await VideoModel.findById(input.linkedVideoId).select('creatorId status').lean();
+      if (!video) throw new NotFoundError('Linked video not found', 'VIDEO_NOT_FOUND');
+      if (video.creatorId.toString() !== userId) {
+        throw new ForbiddenError('Linked video must belong to the creator submitting content', 'FORBIDDEN');
+      }
+      linkedVideoIdObj = new mongoose.Types.ObjectId(input.linkedVideoId);
     }
 
     const deliverable = await CampaignDeliverableModel.findById(input.deliverableId);
@@ -317,9 +385,11 @@ export const campaignCollaborationService = {
       version: latestVersion + 1,
       submissionType: input.submissionType,
       mediaUrl: input.mediaUrl,
+      linkedVideoId: linkedVideoIdObj,
       caption: input.caption,
       notes: input.notes,
       reviewStatus: 'SUBMITTED',
+      adminModerationStatus: 'PENDING',
     });
 
     deliverable.status = 'SUBMITTED';
@@ -336,7 +406,8 @@ export const campaignCollaborationService = {
       entityId: submission._id.toString(),
     });
 
-    return toSubmissionDTO(submission);
+    const [hydrated] = await hydrateSubmissions([submission]);
+    return hydrated;
   },
 
   async reviewSubmission(
@@ -353,6 +424,16 @@ export const campaignCollaborationService = {
     const { collab, isBrand } = await assertParticipant(submission.collaborationId.toString(), userId);
     if (!isBrand) {
       throw new ForbiddenError('Only the brand sponsor can review submitted content', 'FORBIDDEN');
+    }
+
+    if (
+      (input.reviewStatus === 'REJECTED' || input.reviewStatus === 'REVISION_REQUESTED') &&
+      (!input.reviewFeedback || input.reviewFeedback.trim().length < 5)
+    ) {
+      throw new BadRequestError(
+        'Rejection or revision requests require a clear reason (min 5 characters)',
+        'REVIEW_FEEDBACK_REQUIRED',
+      );
     }
 
     submission.reviewStatus = input.reviewStatus;
@@ -385,7 +466,79 @@ export const campaignCollaborationService = {
       entityId: submission._id.toString(),
     });
 
-    return toSubmissionDTO(submission);
+    const [hydrated] = await hydrateSubmissions([submission]);
+    return hydrated;
+  },
+
+  async publishSubmissionToPlatform(
+    submissionId: string,
+    userId: string,
+  ): Promise<CampaignSubmissionItem> {
+    const submission = await CampaignSubmissionModel.findById(submissionId);
+    if (!submission) throw new NotFoundError('Submission not found', 'SUBMISSION_NOT_FOUND');
+
+    await assertParticipant(submission.collaborationId.toString(), userId);
+
+    if (submission.reviewStatus !== 'APPROVED') {
+      throw new ForbiddenError(
+        'Deliverable must be approved by the sponsor before authorized publication',
+        'SPONSOR_APPROVAL_REQUIRED',
+      );
+    }
+    if (['FLAGGED', 'REMOVED'].includes(submission.adminModerationStatus)) {
+      throw new ForbiddenError(
+        'This submission is flagged or removed by Super Admin moderation',
+        'ADMIN_MODERATION_BLOCKED',
+      );
+    }
+
+    // Critical Stage 5 Rule: Sponsor approval must NEVER bypass Super Admin video moderation!
+    if (submission.submissionType === 'VIDEO' || submission.linkedVideoId) {
+      if (!submission.linkedVideoId) {
+        throw new BadRequestError(
+          'Publishing a sponsored video to VYONEX requires linking an uploaded VYONEX video record',
+          'LINKED_VIDEO_REQUIRED',
+        );
+      }
+      const video = await VideoModel.findById(submission.linkedVideoId).select('status').lean();
+      if (!video) throw new NotFoundError('Linked video not found', 'VIDEO_NOT_FOUND');
+      if (video.status !== 'APPROVED') {
+        throw new ForbiddenError(
+          'Sponsored video cannot be published until Super Admin video moderation approves it',
+          'VIDEO_MODERATION_REQUIRED',
+        );
+      }
+    }
+
+    submission.publishedToPlatformAt = new Date();
+    await submission.save();
+    const [hydrated] = await hydrateSubmissions([submission]);
+    return hydrated;
+  },
+
+  async openCollaborationChat(
+    collaborationId: string,
+    userId: string,
+  ): Promise<ConversationItem> {
+    const { collab } = await assertParticipant(collaborationId, userId);
+
+    let conv = await ConversationModel.findOne({ campaignCollaborationId: collab._id });
+    if (!conv) {
+      const pairIds = [collab.brandUserId, collab.creatorUserId];
+      conv = await ConversationModel.create({
+        type: 'DIRECT',
+        campaignCollaborationId: collab._id,
+        participantIds: pairIds,
+      });
+      await ConversationMemberModel.insertMany(
+        pairIds.map((uid) => ({
+          conversationId: conv!._id,
+          userId: uid,
+          roleInChat: uid.toString() === collab.brandUserId.toString() ? 'OWNER' : 'MEMBER',
+        })),
+      );
+    }
+    return messagingService.getConversation(conv._id.toString(), userId);
   },
 
   async addTaskOrToggle(

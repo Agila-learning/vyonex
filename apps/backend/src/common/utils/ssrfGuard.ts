@@ -28,17 +28,33 @@ export function assertSafeExternalUrl(rawUrl: string): URL {
     throw new BadRequestError('Only HTTP/HTTPS external URLs are allowed', 'UNSAFE_URL_SCHEME');
   }
 
-  const host = parsed.hostname.toLowerCase();
+  // Normalize IPv6 brackets (e.g. "[::1]" -> "::1") and strip zone indices
+  const rawHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const host = rawHost.split('%')[0] ?? rawHost;
+
   if (
+    !host ||
     host === 'localhost' ||
+    host.endsWith('.localhost') ||
     host.endsWith('.local') ||
     host.endsWith('.internal') ||
+    host === '::' ||
     host === '::1' ||
+    host === '0:0:0:0:0:0:0:1' ||
     host.startsWith('fc') ||
     host.startsWith('fd') ||
-    host.startsWith('fe80')
+    host.startsWith('fe80') ||
+    /^\d+$/.test(host) ||
+    /^0x[0-9a-f]+$/i.test(host)
   ) {
     throw new BadRequestError('Internal or loopback target URLs are blocked', 'SSRF_BLOCKED');
+  }
+
+  if (host.startsWith('::ffff:')) {
+    const mappedV4 = host.slice('::ffff:'.length);
+    if (net.isIPv4(mappedV4) && isPrivateIpv4(mappedV4)) {
+      throw new BadRequestError('IPv4-mapped internal target URLs are blocked', 'SSRF_BLOCKED');
+    }
   }
 
   if (net.isIPv4(host) && isPrivateIpv4(host)) {

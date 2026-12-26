@@ -1,9 +1,28 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { ProfessionalProfile } from '@vyonex/shared-types';
-import { BadRequestError, ConflictError, NotFoundError } from '../../common/errors/AppError';
+import {
+  BusinessOperatingAddress,
+  BusinessProfileType,
+  BusinessServiceAreas,
+  ProfessionalProfile,
+} from '@vyonex/shared-types';
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+} from '../../common/errors/AppError';
 import { getStorageAdapter } from '../../common/storage/storage.factory';
+import {
+  ALLOWED_IMAGE_EXTENSIONS,
+  ALLOWED_IMAGE_MIME_TYPES,
+  validateUploadedMediaFile,
+} from '../../common/utils/fileValidation';
+import { assertSafeExternalUrl } from '../../common/utils/ssrfGuard';
+import { isSafeHttpUrl } from '@vyonex/validation';
+import { blockService } from '../interactions/block.service';
 import { FollowModel } from '../interactions/follow.model';
+import { platformService } from '../platform/platform.service';
 import { rewardPointsService } from '../rewards/services/rewardPoints.service';
 import { rewardReferralService } from '../rewards/services/rewardReferral.service';
 import { UserDocument, UserModel } from '../users/user.model';
@@ -35,7 +54,7 @@ async function generateUniqueUsername(user: UserDocument): Promise<string> {
 export function mergeProfileDTO(
   user: UserDocument,
   profile: ProfileDocument,
-  options: { isOwner?: boolean; isFollowing?: boolean } = {},
+  options: { isOwner?: boolean; isFollowing?: boolean; isBlockedByMe?: boolean } = {},
 ): ProfessionalProfile {
   const isOwner = options.isOwner ?? false;
   const privacy = profile.privacy ?? {
@@ -53,11 +72,23 @@ export function mergeProfileDTO(
     coverImageUrl: profile.coverImageUrl,
     bio: user.bio,
     location: {
-      country: user.location?.country,
+      country: user.location?.country ?? 'India',
       state: user.location?.state,
+      district: user.location?.district,
       city: user.location?.city,
+      pinCode: user.location?.pinCode,
     },
     professionalCategory: profile.professionalCategory,
+    businessProfileType: profile.businessProfileType ?? 'INDIVIDUAL_PROFESSIONAL',
+    businessCategorySlug: profile.businessCategorySlug,
+    businessSubcategory: profile.businessSubcategory,
+    productsAndServices: profile.productsAndServices ?? [],
+    operatingAddress: profile.operatingAddress,
+    serviceAreas: profile.serviceAreas,
+    businessIntroVideoId: profile.businessIntroVideoId?.toString(),
+    businessVerificationStatus: profile.businessVerificationStatus ?? 'UNVERIFIED',
+    businessVerificationNotes: profile.businessVerificationNotes,
+    indiaEligibilityStatus: user.indiaEligibilityStatus ?? 'REVIEW_REQUIRED',
     industry: user.industry,
     skills: user.skills ?? [],
     companyDetails: profile.companyDetails ?? {
@@ -76,6 +107,7 @@ export function mergeProfileDTO(
     ...(isOwner || privacy.showEmail ? { email: user.email } : {}),
     ...(isOwner || privacy.showPhone ? { phoneNumber: user.phoneNumber } : {}),
     ...(options.isFollowing !== undefined ? { isFollowing: options.isFollowing } : {}),
+    ...(options.isBlockedByMe !== undefined ? { isBlockedByMe: options.isBlockedByMe } : {}),
     createdAt: profile.createdAt.toISOString(),
     updatedAt: profile.updatedAt.toISOString(),
   };
@@ -121,8 +153,15 @@ export const profileService = {
       avatarUrl?: string;
       coverImageUrl?: string;
       bio?: string;
-      location?: { country?: string; state?: string; city?: string };
+      location?: { country?: string; state?: string; district?: string; city?: string; pinCode?: string };
       professionalCategory?: string;
+      businessProfileType?: BusinessProfileType;
+      businessCategorySlug?: string;
+      businessSubcategory?: string;
+      productsAndServices?: string[];
+      operatingAddress?: BusinessOperatingAddress;
+      serviceAreas?: BusinessServiceAreas;
+      businessIntroVideoId?: string;
       industry?: string;
       skills?: string[];
       companyDetails?: Record<string, unknown>;
@@ -162,12 +201,22 @@ export const profileService = {
     if (input.bio !== undefined) user.bio = input.bio;
     if (input.industry !== undefined) user.industry = input.industry;
     if (input.skills !== undefined) user.skills = input.skills;
-    if (input.website !== undefined) user.website = input.website;
+    if (input.website !== undefined) {
+      if (input.website) {
+        if (!isSafeHttpUrl(input.website)) {
+          throw new BadRequestError('Only http:// and https:// URLs are allowed for website', 'UNSAFE_URL_SCHEME');
+        }
+        assertSafeExternalUrl(input.website);
+      }
+      user.website = input.website;
+    }
     if (input.location !== undefined) {
       user.location = {
-        country: input.location.country ?? user.location?.country,
+        country: input.location.country ?? user.location?.country ?? 'India',
         state: input.location.state ?? user.location?.state,
+        district: input.location.district ?? user.location?.district,
         city: input.location.city ?? user.location?.city,
+        pinCode: input.location.pinCode ?? user.location?.pinCode,
       };
     }
 
@@ -175,6 +224,40 @@ export const profileService = {
     if (input.professionalCategory !== undefined) {
       profile.professionalCategory = input.professionalCategory;
     }
+    if (input.businessProfileType !== undefined) {
+      profile.businessProfileType = input.businessProfileType;
+    }
+    if (input.businessCategorySlug !== undefined) {
+      profile.businessCategorySlug = input.businessCategorySlug.trim().toLowerCase();
+    }
+    if (input.businessSubcategory !== undefined) {
+      profile.businessSubcategory = input.businessSubcategory;
+    }
+    if (input.productsAndServices !== undefined) {
+      profile.productsAndServices = input.productsAndServices;
+    }
+    if (input.operatingAddress !== undefined) {
+      profile.operatingAddress = {
+        ...(profile.operatingAddress ?? {}),
+        ...input.operatingAddress,
+      };
+    }
+    if (input.serviceAreas !== undefined) {
+      profile.serviceAreas = input.serviceAreas;
+    }
+    if (input.businessIntroVideoId !== undefined) {
+      profile.businessIntroVideoId = input.businessIntroVideoId
+        ? new mongoose.Types.ObjectId(input.businessIntroVideoId)
+        : undefined;
+    }
+
+    user.indiaEligibilityStatus = await platformService.evaluateIndiaEligibility({
+      country: user.location?.country ?? profile.operatingAddress?.country,
+      state: user.location?.state ?? profile.operatingAddress?.state,
+      district: user.location?.district ?? profile.operatingAddress?.district,
+      pinCode: user.location?.pinCode ?? profile.operatingAddress?.pinCode,
+      phoneNumber: user.phoneNumber,
+    });
     if (input.companyDetails !== undefined) {
       profile.companyDetails = {
         ...(profile.companyDetails ?? {}),
@@ -185,6 +268,17 @@ export const profileService = {
       }
     }
     if (input.socialLinks !== undefined) {
+      for (const [key, val] of Object.entries(input.socialLinks)) {
+        if (val) {
+          if (!isSafeHttpUrl(val)) {
+            throw new BadRequestError(
+              `Only http:// and https:// URLs are allowed for social link "${key}"`,
+              'UNSAFE_URL_SCHEME',
+            );
+          }
+          assertSafeExternalUrl(val);
+        }
+      }
       profile.socialLinks = {
         ...(profile.socialLinks ?? {}),
         ...input.socialLinks,
@@ -252,7 +346,16 @@ export const profileService = {
       throw new BadRequestError('Provide an avatar or cover image file', 'NO_MEDIA_PROVIDED');
     }
 
+    const maxImageBytes = (Number(process.env.MAX_IMAGE_SIZE_MB ?? 10) || 10) * 1024 * 1024;
+    const imageValidationOptions = {
+      allowedExtensions: ALLOWED_IMAGE_EXTENSIONS,
+      allowedMimeTypes: ALLOWED_IMAGE_MIME_TYPES,
+      maxSizeBytes: maxImageBytes,
+      expectedKind: 'image' as const,
+    };
+
     if (avatarFile) {
+      validateUploadedMediaFile(avatarFile, imageValidationOptions);
       const saved = await storage.saveFile({
         folder: 'avatars',
         originalName: avatarFile.originalname,
@@ -263,6 +366,7 @@ export const profileService = {
     }
 
     if (coverFile) {
+      validateUploadedMediaFile(coverFile, imageValidationOptions);
       const saved = await storage.saveFile({
         folder: 'covers',
         originalName: coverFile.originalname,
@@ -303,12 +407,51 @@ export const profileService = {
 
     const isOwner = viewerUserId === user._id.toString();
     let isFollowing = false;
+    let isBlockedByMe = false;
     if (viewerUserId && !isOwner) {
-      isFollowing = Boolean(
-        await FollowModel.exists({ followerId: viewerUserId, followingId: user._id }),
+      const blockedByTarget = await blockService.hasUserBlockedViewer(
+        user._id.toString(),
+        viewerUserId,
+      );
+      if (blockedByTarget) {
+        throw new ForbiddenError('This profile is unavailable', 'USER_BLOCKED');
+      }
+      [isFollowing, isBlockedByMe] = await Promise.all([
+        FollowModel.exists({ followerId: viewerUserId, followingId: user._id }).then(Boolean),
+        blockService.hasUserBlockedViewer(viewerUserId, user._id.toString()),
+      ]);
+    }
+
+    return mergeProfileDTO(user, profile, { isOwner, isFollowing, isBlockedByMe });
+  },
+
+  async requestBusinessVerification(
+    userId: string,
+    notes?: string,
+  ): Promise<ProfessionalProfile> {
+    const user = await UserModel.findById(userId);
+    if (!user) throw new NotFoundError('User not found', 'USER_NOT_FOUND');
+    const profile = await this.ensureProfileForUser(user);
+
+    const state = user.location?.state || profile.operatingAddress?.state;
+    const pinCode = user.location?.pinCode || profile.operatingAddress?.pinCode;
+    if (!state || !pinCode) {
+      throw new BadRequestError(
+        'Indian state and 6-digit PIN code are required before requesting business verification',
+        'INDIA_LOCATION_REQUIRED',
       );
     }
 
-    return mergeProfileDTO(user, profile, { isOwner, isFollowing });
+    user.indiaEligibilityStatus = await platformService.evaluateIndiaEligibility({
+      country: user.location?.country ?? 'India',
+      state,
+      district: user.location?.district ?? profile.operatingAddress?.district,
+      pinCode,
+      phoneNumber: user.phoneNumber,
+    });
+    profile.businessVerificationStatus = 'PENDING';
+    if (notes) profile.businessVerificationNotes = notes.trim();
+    await Promise.all([user.save(), profile.save()]);
+    return mergeProfileDTO(user, profile, { isOwner: true });
   },
 };

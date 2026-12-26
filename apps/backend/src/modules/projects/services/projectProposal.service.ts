@@ -18,6 +18,8 @@ import { ProfileModel } from '../../profiles/profile.model';
 import { profileService } from '../../profiles/profile.service';
 import { UserModel } from '../../users/user.model';
 import { ProjectModel } from '../models/project.model';
+import { ProjectCommissionAgreementModel } from '../models/projectCommissionAgreement.model';
+import { projectCommissionService } from './projectCommission.service';
 import {
   ProjectApplicationDocument,
   ProjectApplicationModel,
@@ -373,6 +375,9 @@ export const projectProposalService = {
     status: ApplicationStatus;
     ownerNotes?: string;
     requestedInfoMessage?: string;
+    acceptCommissionAgreement?: boolean;
+    ipAddress?: string;
+    userAgent?: string;
   }): Promise<ProjectApplicationItem> {
     const appDoc = await ProjectApplicationModel.findById(params.applicationId);
     if (!appDoc) throw new NotFoundError('Application not found', 'APPLICATION_NOT_FOUND');
@@ -394,6 +399,37 @@ export const projectProposalService = {
         `Invalid status transition from ${currentStatus} to ${params.status}`,
         'INVALID_APPLICATION_TRANSITION',
       );
+    }
+
+    // Commission agreement check before accepting an eligible project arrangement
+    if (params.status === 'ACCEPTED') {
+      if (params.acceptCommissionAgreement === false) {
+        throw new BadRequestError(
+          'Explicit acceptance of the VYONEX 5% project commission agreement is required',
+          'COMMISSION_AGREEMENT_REQUIRED',
+        );
+      }
+      if (params.acceptCommissionAgreement === true) {
+        await projectCommissionService.acceptCommissionAgreement({
+          projectId: project._id.toString(),
+          acceptingUserId: params.ownerId,
+          applicationId: appDoc._id.toString(),
+          participatingUserIds: [appDoc.applicantId.toString()],
+          ipAddress: params.ipAddress,
+          userAgent: params.userAgent,
+        });
+      } else if (project.commissionRequiredForAcceptance) {
+        const activeAgreement = await ProjectCommissionAgreementModel.findOne({
+          projectId: project._id,
+          status: 'ACTIVE',
+        });
+        if (!activeAgreement) {
+          throw new BadRequestError(
+            'Accept the project commission disclosure agreement before accepting this proposal',
+            'COMMISSION_AGREEMENT_REQUIRED',
+          );
+        }
+      }
     }
 
     appDoc.status = params.status;

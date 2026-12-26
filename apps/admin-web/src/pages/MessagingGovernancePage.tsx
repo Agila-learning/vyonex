@@ -18,9 +18,11 @@ import {
   Button,
   Card,
   EmptyState,
+  FilterBar,
   Input,
   Modal,
   Select,
+  Skeleton,
   Table,
   TableColumn,
 } from '../components/ui';
@@ -43,6 +45,7 @@ export const MessagingGovernancePage: React.FC = () => {
   // Privileged context inspection modal state
   const [inspectedReport, setInspectedReport] = useState<MessageReportItem | null>(null);
   const [contextMessages, setContextMessages] = useState<MessageItem[]>([]);
+  const [inspectionReason, setInspectionReason] = useState('Moderation safety review');
   const [resolutionNotes, setResolutionNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -75,7 +78,10 @@ export const MessagingGovernancePage: React.FC = () => {
     setSubmitting(true);
     setError(null);
     try {
-      const res = await adminApi.admin.inspectReportedConversation(report.id);
+      const res = await adminApi.admin.inspectReportedConversation(
+        report.id,
+        inspectionReason.trim() || undefined,
+      );
       setInspectedReport(res.data.report);
       setContextMessages(res.data.contextMessages);
       setResolutionNotes(res.data.report.resolutionNotes ?? '');
@@ -221,6 +227,15 @@ export const MessagingGovernancePage: React.FC = () => {
         </div>
       </Card>
 
+      <Card className="p-4">
+        <Input
+          label="Documented Moderation Purpose (Recorded in Audit Log when opening Context Review)"
+          value={inspectionReason}
+          onChange={(e) => setInspectionReason(e.target.value)}
+          placeholder="e.g., Harassment or spam complaint verification"
+        />
+      </Card>
+
       {/* Analytics KPIs */}
       {analytics && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -230,7 +245,7 @@ export const MessagingGovernancePage: React.FC = () => {
               {analytics.totalConversations}
             </div>
             <div className="mt-1 text-xs text-slate-400">
-              {analytics.directConversations} Direct · {analytics.projectGroupConversations} Project Rooms
+              {analytics.directConversations} Direct · {analytics.projectGroupConversations} Project · {analytics.leadConversations} CRM Lead
             </div>
           </Card>
 
@@ -270,12 +285,30 @@ export const MessagingGovernancePage: React.FC = () => {
         </div>
       )}
 
+      <FilterBar
+        searchValue=""
+        onSearchChange={() => undefined}
+        searchPlaceholder="Filter reports by status below..."
+        quickChips={[
+          { label: 'Open Only', value: 'OPEN' },
+          { label: 'Reviewed', value: 'REVIEWED' },
+          { label: 'Action Taken', value: 'ACTION_TAKEN' },
+          { label: 'Dismissed', value: 'DISMISSED' },
+          { label: 'All Statuses', value: '' },
+        ]}
+        selectedQuickChip={statusFilter}
+        onSelectQuickChip={setStatusFilter}
+        activeFilterCount={statusFilter ? 1 : 0}
+        onClearAll={() => setStatusFilter('')}
+        onReset={() => setStatusFilter('OPEN')}
+      />
+
       {/* Filter & Reports Table */}
       <Card className="space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <MessageSquare className="h-4 w-4 text-[#356DF3]" />
-            <h2 className="text-base font-bold text-[#14213D] dark:text-white">
+            <h2 className="font-heading text-base font-bold text-[#14213D] dark:text-white">
               Reported Messages Queue
             </h2>
           </div>
@@ -294,18 +327,26 @@ export const MessagingGovernancePage: React.FC = () => {
           </div>
         </div>
 
-        <Table
-          columns={columns}
-          data={reports}
-          rowKey={(r) => r.id}
-          emptyState={
-            <EmptyState
-              icon={<AlertTriangle className="h-5 w-5" />}
-              title="No reported messages in this view"
-              description="Reported user messages requiring moderation review appear here."
-            />
-          }
-        />
+        {loading ? (
+          <div className="space-y-3 py-4">
+            {[1, 2, 3].map((n) => (
+              <Skeleton key={n} className="h-12 w-full" />
+            ))}
+          </div>
+        ) : (
+          <Table
+            columns={columns}
+            data={reports}
+            rowKey={(r) => r.id}
+            emptyState={
+              <EmptyState
+                icon={<AlertTriangle className="h-5 w-5" />}
+                title="No reported messages in this view"
+                description="Reported user messages requiring moderation review appear here."
+              />
+            }
+          />
+        )}
       </Card>
 
       {/* Privileged Context Inspection Modal */}

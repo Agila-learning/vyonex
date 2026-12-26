@@ -63,8 +63,42 @@ async function verifyExternalIntegrations(): Promise<void> {
     };
   }
 
-  // 3. AWS S3 Bucket Connectivity Check
-  if (env.STORAGE_PROVIDER === 's3' && env.S3_BUCKET && env.S3_REGION) {
+  // 3. Cloud Media Storage Connectivity Check (Cloudinary or AWS S3/R2)
+  if (env.STORAGE_PROVIDER === 'cloudinary') {
+    if (env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET) {
+      try {
+        const auth = Buffer.from(
+          `${env.CLOUDINARY_API_KEY}:${env.CLOUDINARY_API_SECRET}`,
+        ).toString('base64');
+        const res = await fetch(
+          `https://api.cloudinary.com/v1_1/${encodeURIComponent(env.CLOUDINARY_CLOUD_NAME)}/ping`,
+          { headers: { Authorization: `Basic ${auth}` } },
+        );
+        if (res.ok) {
+          report.storage = {
+            status: 'VERIFIED',
+            detail: `Cloudinary ping succeeded for cloud ${env.CLOUDINARY_CLOUD_NAME}`,
+          };
+        } else {
+          report.storage = {
+            status: 'FAILED',
+            detail: `Cloudinary ping returned HTTP ${res.status}`,
+          };
+        }
+      } catch (err) {
+        report.storage = {
+          status: 'FAILED',
+          detail: err instanceof Error ? err.message : 'Cloudinary ping failed',
+        };
+      }
+    } else {
+      report.storage = {
+        status: 'BLOCKED_PENDING_CREDENTIALS',
+        detail:
+          'STORAGE_PROVIDER=cloudinary but CLOUDINARY_CLOUD_NAME / CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET are missing',
+      };
+    }
+  } else if (env.STORAGE_PROVIDER === 's3' && env.S3_BUCKET && env.S3_REGION) {
     try {
       const s3 = new S3Client({
         region: env.S3_REGION,
@@ -78,20 +112,54 @@ async function verifyExternalIntegrations(): Promise<void> {
           : {}),
       });
       await s3.send(new HeadBucketCommand({ Bucket: env.S3_BUCKET }));
-      report.s3 = {
+      report.storage = {
         status: 'VERIFIED',
         detail: `HeadBucket succeeded for ${env.S3_BUCKET} in ${env.S3_REGION}`,
       };
     } catch (err) {
-      report.s3 = {
+      report.storage = {
         status: 'FAILED',
         detail: err instanceof Error ? err.message : 'S3 bucket check failed',
       };
     }
   } else {
-    report.s3 = {
+    report.storage = {
       status: 'LOCAL_STORAGE_ACTIVE',
-      detail: 'STORAGE_PROVIDER=local; set STORAGE_PROVIDER=s3 with S3_BUCKET/S3_REGION for cloud check',
+      detail: 'STORAGE_PROVIDER=local; set cloudinary or s3 for cloud storage check',
+    };
+  }
+
+  // 4. Transactional Email (Brevo) & Push (FCM) Readiness Check
+  if (env.BREVO_API_KEY) {
+    try {
+      const res = await fetch('https://api.brevo.com/v3/account', {
+        headers: { 'api-key': env.BREVO_API_KEY },
+      });
+      report.brevo = res.ok
+        ? { status: 'VERIFIED', detail: 'Brevo account API key authenticated cleanly' }
+        : { status: 'FAILED', detail: `Brevo /v3/account returned HTTP ${res.status}` };
+    } catch (err) {
+      report.brevo = {
+        status: 'FAILED',
+        detail: err instanceof Error ? err.message : 'Brevo verification failed',
+      };
+    }
+  } else {
+    report.brevo = {
+      status: 'BLOCKED_PENDING_CREDENTIALS',
+      detail: 'BREVO_API_KEY not set in environment',
+    };
+  }
+
+  if (env.FIREBASE_PROJECT_ID && env.FIREBASE_CLIENT_EMAIL && env.FIREBASE_PRIVATE_KEY) {
+    report.fcm = {
+      status: 'CONFIGURED',
+      detail: `Firebase server service account configured for project ${env.FIREBASE_PROJECT_ID}`,
+    };
+  } else {
+    report.fcm = {
+      status: 'BLOCKED_PENDING_CREDENTIALS',
+      detail: 'FIREBASE_PROJECT_ID / FIREBASE_CLIENT_EMAIL / FIREBASE_PRIVATE_KEY not set',
     };
   }
 

@@ -1,6 +1,8 @@
+export type StorageProviderType = 'local' | 's3' | 'cloudinary';
+
 export interface StoredObjectResult {
   key: string;
-  provider: 'local' | 's3';
+  provider: StorageProviderType;
   url: string;
   sizeBytes: number;
   mimeType: string;
@@ -9,14 +11,14 @@ export interface StoredObjectResult {
 export interface ResumableUploadInit {
   uploadId: string;
   key: string;
-  provider: 'local' | 's3';
+  provider: StorageProviderType;
   chunkSizeBytes: number;
 }
 
 export interface SignedUploadTarget {
   uploadUrl: string;
   key: string;
-  provider: 'local' | 's3';
+  provider: StorageProviderType;
   expiresInSeconds: number;
 }
 
@@ -27,11 +29,12 @@ export type StorageFolder =
   | 'covers'
   | 'projects'
   | 'campaigns'
+  | 'messages'
   | 'subtitles'
   | 'dubbed-audio';
 
 export interface IStorageAdapter {
-  readonly provider: 'local' | 's3';
+  readonly provider: StorageProviderType;
   saveFile(params: {
     folder: StorageFolder;
     originalName: string;

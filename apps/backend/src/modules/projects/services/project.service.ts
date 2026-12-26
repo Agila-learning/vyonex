@@ -17,6 +17,11 @@ import {
 } from '../../../common/errors/AppError';
 import { getStorageAdapter } from '../../../common/storage/storage.factory';
 import { appendLocalMediaTokenIfNeeded } from '../../../common/storage/mediaAccessToken';
+import {
+  ALLOWED_PROJECT_ATTACHMENT_EXTENSIONS,
+  ALLOWED_PROJECT_ATTACHMENT_MIME_TYPES,
+  validateUploadedMediaFile,
+} from '../../../common/utils/fileValidation';
 import { notificationService } from '../../notifications/notification.service';
 import { ProfileModel } from '../../profiles/profile.model';
 import { profileService } from '../../profiles/profile.service';
@@ -30,6 +35,7 @@ import {
   ProjectConfigModel,
 } from '../models/projectConfig.model';
 import { ProjectInvitationModel } from '../models/projectInvitation.model';
+import { ProjectPaymentTransactionModel } from '../models/projectPaymentTransaction.model';
 import { ProjectReportDocument, ProjectReportModel } from '../models/projectReport.model';
 import { ProjectSavedItemModel } from '../models/projectSavedItem.model';
 
@@ -149,6 +155,9 @@ export async function hydrateProjects(
       isSaved: savedSet.has(pid),
       hasApplied: appliedSet.has(pid),
       isMember: memberSet.has(pid) || viewerUserId === oid,
+      commissionRequiredForAcceptance: Boolean(doc.commissionRequiredForAcceptance),
+      commissionAgreementAcceptedAt: doc.commissionAgreementAcceptedAt?.toISOString(),
+      latestCommissionAgreementId: doc.latestCommissionAgreementId?.toString(),
       removalReason: doc.removalReason,
       publishedAt: doc.publishedAt?.toISOString(),
       createdAt: doc.createdAt.toISOString(),
@@ -240,6 +249,9 @@ export const projectService = {
       visibility: input.visibility ?? 'PUBLIC',
       status,
       allowMultipleApplicationsPerUser: Boolean(input.allowMultipleApplicationsPerUser),
+      commissionRequiredForAcceptance: Boolean(
+        (input as { commissionRequiredForAcceptance?: boolean }).commissionRequiredForAcceptance,
+      ),
       membersCount: 1,
       publishedAt: status === 'PUBLISHED' ? new Date() : undefined,
     });
@@ -296,6 +308,12 @@ export const projectService = {
         'ATTACHMENT_LIMIT_REACHED',
       );
     }
+
+    validateUploadedMediaFile(file, {
+      allowedExtensions: ALLOWED_PROJECT_ATTACHMENT_EXTENSIONS,
+      allowedMimeTypes: ALLOWED_PROJECT_ATTACHMENT_MIME_TYPES,
+      maxSizeBytes: 15 * 1024 * 1024,
+    });
 
     const storage = getStorageAdapter();
     const stored = await storage.saveFile({
@@ -421,6 +439,13 @@ export const projectService = {
           })
           .catch(() => {});
 
+        const hasVerifiedCollabSettlement = Boolean(
+          await ProjectPaymentTransactionModel.exists({
+            projectId: project._id,
+            status: { $in: ['VERIFIED', 'PARTIALLY_REFUNDED'] },
+          }),
+        );
+
         for (const m of members) {
           await rewardPointsService
             .awardActivityPoints({
@@ -432,6 +457,32 @@ export const projectService = {
               description: `Collaborated & completed project "${project.title}"`,
               achievementCondition: 'PROJECTS_COMPLETED',
               achievementIncrement: 1,
+            })
+            .catch(() => {});
+
+          if (hasVerifiedCollabSettlement) {
+            await rewardPointsService
+              .awardActivityPoints({
+                userId: m.userId.toString(),
+                activitySource: 'BUSINESS_COLLABORATION_COMPLETED',
+                entityType: 'PROJECT',
+                entityId: project._id.toString(),
+                claimKey: `collab-done:${project._id.toString()}:${m.userId.toString()}`,
+                description: `Completed verified business collaboration on "${project.title}"`,
+              })
+              .catch(() => {});
+          }
+        }
+
+        if (hasVerifiedCollabSettlement) {
+          await rewardPointsService
+            .awardActivityPoints({
+              userId: project.ownerId.toString(),
+              activitySource: 'BUSINESS_COLLABORATION_COMPLETED',
+              entityType: 'PROJECT',
+              entityId: project._id.toString(),
+              claimKey: `collab-done:${project._id.toString()}:${project.ownerId.toString()}`,
+              description: `Completed verified business collaboration as owner of "${project.title}"`,
             })
             .catch(() => {});
         }
@@ -469,6 +520,9 @@ export const projectService = {
       category?: string;
       industry?: string;
       location?: string;
+      state?: string;
+      district?: string;
+      pinCode?: string;
       workMode?: string;
       compensationType?: string;
       experienceLevel?: string;
@@ -510,12 +564,29 @@ export const projectService = {
     if (query.maxBudget !== undefined) {
       filter['budgetRange.min'] = { $lte: query.maxBudget };
     }
+    if (query.state) {
+      filter['location.state'] = new RegExp(
+        query.state.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+        'i',
+      );
+    }
+    if (query.district) {
+      filter['location.district'] = new RegExp(
+        query.district.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+        'i',
+      );
+    }
+    if (query.pinCode) {
+      filter['location.pinCode'] = query.pinCode.trim();
+    }
     if (query.location) {
       const locRx = new RegExp(query.location.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       filter.$or = [
         { 'location.city': locRx },
+        { 'location.district': locRx },
         { 'location.state': locRx },
         { 'location.country': locRx },
+        { 'location.pinCode': locRx },
       ];
     }
 

@@ -9,6 +9,7 @@ import {
   REWARD_LEVEL_KEYS,
 } from '@vyonex/shared-types';
 import { allRoleSchema } from './roles';
+import { optionalHttpUrlSchema } from './url';
 
 export const updateRewardLevelSchema = z.object({
   name: z.string().trim().min(2).max(40).optional(),
@@ -40,7 +41,7 @@ export const createOrUpdateCatalogRewardSchema = z.object({
   name: z.string().trim().min(3).max(120),
   description: z.string().trim().min(5).max(1200),
   category: z.enum(REWARD_CATALOG_CATEGORIES),
-  imageUrl: z.string().trim().url().optional().or(z.literal('')).transform((v) => v || undefined),
+  imageUrl: optionalHttpUrlSchema(),
   pointsRequired: z.coerce.number().int().min(1).max(1000000),
   minLevel: z.enum(REWARD_LEVEL_KEYS).default('BRONZE'),
   totalQuantity: z.coerce.number().int().min(1).max(100000),
@@ -50,7 +51,7 @@ export const createOrUpdateCatalogRewardSchema = z.object({
   termsAndConditions: z.string().trim().min(5).max(2000),
   partnerName: z.string().trim().max(120).optional(),
   redemptionMethod: z.enum(REDEMPTION_METHODS),
-  externalBookingUrl: z.string().trim().url().optional().or(z.literal('')).transform((v) => v || undefined),
+  externalBookingUrl: optionalHttpUrlSchema(),
   requiresAdminApproval: z.boolean().default(false),
   requiresActiveSubscription: z.boolean().default(false),
   isExperience: z.boolean().default(false),

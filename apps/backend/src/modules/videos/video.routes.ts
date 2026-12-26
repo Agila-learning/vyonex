@@ -103,6 +103,51 @@ videoRouter.post(
   videoController.appeal,
 );
 
+const chunkUploadMulter = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 12 * 1024 * 1024 },
+});
+
+videoRouter.post(
+  '/:id/upload-chunks/init',
+  authenticate,
+  validateRequest({ params: objectIdParam }),
+  videoController.initChunkUpload,
+);
+
+videoRouter.put(
+  '/upload-chunks/:sessionId/part',
+  authenticate,
+  chunkUploadMulter.single('chunk'),
+  videoController.uploadChunkPart,
+);
+
+videoRouter.post(
+  '/upload-chunks/:sessionId/part',
+  authenticate,
+  chunkUploadMulter.single('chunk'),
+  videoController.uploadChunkPart,
+);
+
+videoRouter.post(
+  '/upload-chunks/:sessionId/complete',
+  authenticate,
+  videoController.completeChunkUpload,
+);
+
+videoRouter.delete(
+  '/upload-chunks/:sessionId',
+  authenticate,
+  videoController.abortChunkUpload,
+);
+
+videoRouter.post(
+  '/:id/retry-processing',
+  authenticate,
+  validateRequest({ params: objectIdParam }),
+  videoController.retryProcessing,
+);
+
 videoRouter.get(
   '/:id',
   optionalAuthenticate,

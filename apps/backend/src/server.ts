@@ -1,5 +1,7 @@
 import http from 'http';
 import { createApp } from './app';
+import { runScheduledHousekeeping } from './common/workers/housekeeping.service';
+import { recordWorkerHeartbeat } from './common/workers/workerCoordinator';
 import { connectDatabase, disconnectDatabase } from './config/database';
 import { getEnv } from './config/env';
 import { logger } from './config/logger';
@@ -27,6 +29,9 @@ async function bootstrap(): Promise<void> {
     ensureDefaultRewardEcosystem(),
   ]);
 
+  let housekeepingTimer: NodeJS.Timeout | null = null;
+  let shuttingDown = false;
+
   if (env.ENABLE_IN_PROCESS_WORKERS) {
     await recoverStaleTranslationJobs();
     startTranslationWorkerLoop();
@@ -49,9 +54,24 @@ async function bootstrap(): Promise<void> {
       environment: env.NODE_ENV,
       instanceId: env.INSTANCE_ID,
     });
+
+    // In single-instance Render Free hosting, run lease-guarded housekeeping on wake and hourly
+    if (env.ENABLE_IN_PROCESS_WORKERS && env.NODE_ENV !== 'test') {
+      void recordWorkerHeartbeat({ workerKey: 'translation_worker', status: 'RUNNING' }).catch(
+        () => {},
+      );
+      void runScheduledHousekeeping({ isShuttingDown: () => shuttingDown }).catch((err) => {
+        logger.warn('Startup housekeeping sweep encountered warning', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+      housekeepingTimer = setInterval(() => {
+        void runScheduledHousekeeping({ isShuttingDown: () => shuttingDown });
+      }, 60 * 60 * 1000);
+      housekeepingTimer.unref?.();
+    }
   });
 
-  let shuttingDown = false;
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -63,6 +83,7 @@ async function bootstrap(): Promise<void> {
     }, 10_000);
     forceTimer.unref?.();
 
+    if (housekeepingTimer) clearInterval(housekeepingTimer);
     stopTranslationWorkerLoop();
     stopRewardWorkerLoop();
     io.close();

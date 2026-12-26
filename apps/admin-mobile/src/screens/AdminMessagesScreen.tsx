@@ -14,7 +14,7 @@ import {
   MessageItem,
   MessageReportItem,
 } from '@vyonex/shared-types';
-import { AdminButton, AdminCard, AdminInput } from '../components/ui';
+import { AdminButton, AdminCard, AdminInput, AdminSkeleton } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { adminMobileApi } from '../lib/api';
 
@@ -27,6 +27,7 @@ export const AdminMessagesScreen: React.FC = () => {
 
   const [inspectedReport, setInspectedReport] = useState<MessageReportItem | null>(null);
   const [contextMsgs, setContextMsgs] = useState<MessageItem[]>([]);
+  const [inspectionReason, setInspectionReason] = useState('Mobile safety review');
   const [notes, setNotes] = useState('');
 
   const load = useCallback(async () => {
@@ -52,7 +53,10 @@ export const AdminMessagesScreen: React.FC = () => {
 
   const handleInspect = async (report: MessageReportItem) => {
     try {
-      const res = await adminMobileApi.admin.inspectReportedConversation(report.id);
+      const res = await adminMobileApi.admin.inspectReportedConversation(
+        report.id,
+        inspectionReason.trim() || undefined,
+      );
       setInspectedReport(res.data.report);
       setContextMsgs(res.data.contextMessages);
       setNotes(res.data.report.resolutionNotes ?? '');
@@ -100,6 +104,13 @@ export const AdminMessagesScreen: React.FC = () => {
           Messaging Governance
         </Text>
 
+        {refreshing && !analytics && (
+          <View style={{ gap: 10 }}>
+            <AdminSkeleton height={86} />
+            <AdminSkeleton height={110} />
+          </View>
+        )}
+
         {analytics && (
           <View style={styles.grid}>
             <AdminCard style={styles.statCard}>
@@ -121,7 +132,7 @@ export const AdminMessagesScreen: React.FC = () => {
                 {analytics.totalConversations}
               </Text>
               <Text style={{ fontSize: 12, color: theme.textSecondary }}>
-                Rooms ({analytics.projectGroupConversations} Project)
+                Rooms ({analytics.projectGroupConversations} Project · {analytics.leadConversations} CRM)
               </Text>
             </AdminCard>
             <AdminCard style={styles.statCard}>
@@ -142,6 +153,12 @@ export const AdminMessagesScreen: React.FC = () => {
         <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
           Open Message Reports ({reports.length})
         </Text>
+        <AdminInput
+          label="Moderation Audit Reason"
+          value={inspectionReason}
+          onChangeText={setInspectionReason}
+          placeholder="Document moderation reason..."
+        />
 
         {reports.length === 0 && !refreshing && (
           <AdminCard>

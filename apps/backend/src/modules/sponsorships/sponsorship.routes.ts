@@ -5,15 +5,18 @@ import { PERMISSIONS } from '@vyonex/shared-types';
 import {
   acceptNegotiationSchema,
   campaignDiscoveryQuerySchema,
+  campaignLifecycleActionSchema,
   createAffiliateLinkSchema,
   createCampaignReportSchema,
   createCampaignSchema,
   createDeliverableSchema,
   createSubmissionSchema,
   creatorDiscoveryQuerySchema,
+  creatorOfferDecisionSchema,
   disputeCommissionSchema,
   negotiationMessageSchema,
   postCollaborationUpdateSchema,
+  requestCampaignRefundSchema,
   respondCampaignInvitationSchema,
   reviewSubmissionSchema,
   sendCampaignInvitationSchema,
@@ -138,6 +141,7 @@ sponsorshipRouter.post(
   '/campaigns',
   authenticate,
   requirePermissions(PERMISSIONS.CAMPAIGN_CREATE),
+  requireEntitlement('SPONSOR_CAMPAIGN_MANAGEMENT'),
   validateRequest({ body: createCampaignSchema }),
   sponsorshipController.createCampaign,
 );
@@ -145,9 +149,17 @@ sponsorshipRouter.post(
   '/campaigns/:id/attachments',
   authenticate,
   requirePermissions(PERMISSIONS.CAMPAIGN_CREATE),
+  requireEntitlement('SPONSOR_CAMPAIGN_MANAGEMENT'),
   validateRequest({ params: idParam }),
   uploadSponsorshipMedia.single('file'),
   sponsorshipController.uploadCampaignAttachment,
+);
+sponsorshipRouter.get(
+  '/campaigns/:id/analytics',
+  authenticate,
+  requireEntitlement('BRAND_CAMPAIGN_ANALYTICS'),
+  validateRequest({ params: idParam }),
+  sponsorshipController.getCampaignAnalytics,
 );
 sponsorshipRouter.get(
   '/campaigns/:id',
@@ -159,8 +171,33 @@ sponsorshipRouter.patch(
   '/campaigns/:id',
   authenticate,
   requirePermissions(PERMISSIONS.CAMPAIGN_CREATE),
+  requireEntitlement('SPONSOR_CAMPAIGN_MANAGEMENT'),
   validateRequest({ params: idParam, body: updateCampaignSchema }),
   sponsorshipController.updateCampaign,
+);
+sponsorshipRouter.post(
+  '/campaigns/:id/pause',
+  authenticate,
+  requirePermissions(PERMISSIONS.CAMPAIGN_CREATE),
+  requireEntitlement('SPONSOR_CAMPAIGN_MANAGEMENT'),
+  validateRequest({ params: idParam, body: campaignLifecycleActionSchema }),
+  sponsorshipController.pauseCampaign,
+);
+sponsorshipRouter.post(
+  '/campaigns/:id/resume',
+  authenticate,
+  requirePermissions(PERMISSIONS.CAMPAIGN_CREATE),
+  requireEntitlement('SPONSOR_CAMPAIGN_MANAGEMENT'),
+  validateRequest({ params: idParam, body: campaignLifecycleActionSchema }),
+  sponsorshipController.resumeCampaign,
+);
+sponsorshipRouter.post(
+  '/campaigns/:id/close',
+  authenticate,
+  requirePermissions(PERMISSIONS.CAMPAIGN_CREATE),
+  requireEntitlement('SPONSOR_CAMPAIGN_MANAGEMENT'),
+  validateRequest({ params: idParam, body: campaignLifecycleActionSchema }),
+  sponsorshipController.closeCampaign,
 );
 
 // Applications & Invitations
@@ -187,14 +224,22 @@ sponsorshipRouter.post(
 sponsorshipRouter.patch(
   '/applications/:applicationId/status',
   authenticate,
+  requireEntitlement('SPONSOR_CAMPAIGN_MANAGEMENT'),
   validateRequest({ params: appIdParam, body: updateCampaignApplicationStatusSchema }),
   sponsorshipController.updateApplicationStatus,
+);
+sponsorshipRouter.post(
+  '/applications/:applicationId/accept-offer',
+  authenticate,
+  validateRequest({ params: appIdParam, body: creatorOfferDecisionSchema }),
+  sponsorshipController.respondToDirectOffer,
 );
 
 sponsorshipRouter.post(
   '/campaigns/:id/invitations',
   authenticate,
   requirePermissions(PERMISSIONS.CAMPAIGN_CREATE),
+  requireEntitlement('SPONSOR_CAMPAIGN_MANAGEMENT'),
   validateRequest({ params: idParam, body: sendCampaignInvitationSchema }),
   sponsorshipController.sendInvitation,
 );
@@ -270,6 +315,18 @@ sponsorshipRouter.patch(
   sponsorshipController.reviewSubmission,
 );
 sponsorshipRouter.post(
+  '/submissions/:submissionId/publish',
+  authenticate,
+  validateRequest({ params: submissionIdParam }),
+  sponsorshipController.publishSubmissionToPlatform,
+);
+sponsorshipRouter.post(
+  '/collaborations/:collaborationId/chat',
+  authenticate,
+  validateRequest({ params: collabIdParam }),
+  sponsorshipController.openCollaborationChat,
+);
+sponsorshipRouter.post(
   '/collaborations/:collaborationId/tasks',
   authenticate,
   validateRequest({ params: collabIdParam, body: updateCampaignWorkspaceTaskSchema }),
@@ -299,6 +356,12 @@ sponsorshipRouter.post(
 
 // Payments & Affiliate System
 sponsorshipRouter.get('/payments/mine', authenticate, sponsorshipController.listMyPayments);
+sponsorshipRouter.post(
+  '/payments/:paymentId/refund-request',
+  authenticate,
+  validateRequest({ params: paymentIdParam, body: requestCampaignRefundSchema }),
+  sponsorshipController.requestPaymentRefund,
+);
 sponsorshipRouter.patch(
   '/payments/:paymentId',
   authenticate,
@@ -310,6 +373,7 @@ sponsorshipRouter.put(
   '/campaigns/:id/affiliate-program',
   authenticate,
   requirePermissions(PERMISSIONS.CAMPAIGN_CREATE),
+  requireEntitlement('SPONSOR_CAMPAIGN_MANAGEMENT'),
   validateRequest({ params: idParam, body: upsertAffiliateProgramSchema }),
   sponsorshipController.upsertAffiliateProgram,
 );

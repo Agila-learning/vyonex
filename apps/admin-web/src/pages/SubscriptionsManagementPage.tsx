@@ -31,9 +31,11 @@ import {
   Button,
   Card,
   EmptyState,
+  FilterBar,
   Input,
   Modal,
   Select,
+  Skeleton,
   Table,
   TableColumn,
 } from '../components/ui';
@@ -449,17 +451,29 @@ export const SubscriptionsManagementPage: React.FC = () => {
 
       {/* Subscribers Tab */}
       {tab === 'subscribers' && (
-        <Card className="space-y-4">
-          <div className="flex flex-wrap gap-3">
-            <div className="min-w-[220px] flex-1">
-              <Input
-                placeholder="Search by Razorpay subscription ID or user..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-            <div className="w-56">
+        <div className="space-y-4">
+          <FilterBar
+            searchValue={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search by Razorpay subscription ID or user..."
+            quickChips={[
+              { label: 'All Statuses', value: '' },
+              { label: 'Active', value: 'ACTIVE' },
+              { label: 'Trialing', value: 'TRIALING' },
+              { label: 'Past Due', value: 'PAST_DUE' },
+              { label: 'Cancelled', value: 'CANCELLED' },
+            ]}
+            selectedQuickChip={statusFilter}
+            onSelectQuickChip={setStatusFilter}
+            activeFilterCount={statusFilter ? 1 : 0}
+            onClearAll={() => {
+              setSearch('');
+              setStatusFilter('');
+            }}
+            onReset={() => setStatusFilter('')}
+            advancedFilters={
               <Select
+                label="Subscription Status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
                 options={[
@@ -467,19 +481,26 @@ export const SubscriptionsManagementPage: React.FC = () => {
                   ...SUBSCRIPTION_STATUSES.map((st) => ({ value: st, label: st })),
                 ]}
               />
-            </div>
-          </div>
-
-          {subscribers.length === 0 ? (
-            <EmptyState
-              icon={<CreditCard className="h-8 w-8" />}
-              title="No subscriptions found"
-              description="Accounts creating Razorpay mandates or trials matching this filter appear here."
-            />
-          ) : (
-            <Table columns={subscriberColumns} data={subscribers} rowKey={(r) => r.id} />
-          )}
-        </Card>
+            }
+          />
+          <Card className="space-y-4">
+            {loading ? (
+              <div className="space-y-3 py-4">
+                {[1, 2, 3].map((n) => (
+                  <Skeleton key={n} className="h-12 w-full" />
+                ))}
+              </div>
+            ) : subscribers.length === 0 ? (
+              <EmptyState
+                icon={<CreditCard className="h-8 w-8" />}
+                title="No subscriptions found"
+                description="Accounts creating Razorpay mandates or trials matching this filter appear here."
+              />
+            ) : (
+              <Table columns={subscriberColumns} data={subscribers} rowKey={(r) => r.id} />
+            )}
+          </Card>
+        </div>
       )}
 
       {/* Payments & Mandates Tab */}

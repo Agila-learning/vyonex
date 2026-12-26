@@ -3,6 +3,7 @@ import {
   CAMPAIGN_APPLICATION_STATUSES,
   CAMPAIGN_COMPENSATION_TYPES,
   CAMPAIGN_DISCOVERY_SECTIONS,
+  CAMPAIGN_OBJECTIVES,
   CAMPAIGN_PAYMENT_STATUSES,
   CAMPAIGN_STATUSES,
   CAMPAIGN_WORK_MODES,
@@ -10,16 +11,12 @@ import {
   DELIVERABLE_STATUSES,
   SOCIAL_PLATFORMS,
 } from '@vyonex/shared-types';
+import { indianPinCodeSchema } from './phase1India';
+import { httpUrlSchema, optionalHttpUrlSchema } from './url';
 
 const objectIdRegex = /^[a-f\d]{24}$/i;
 
-const optionalUrlSchema = z
-  .string()
-  .trim()
-  .url('Enter a valid URL starting with http:// or https://')
-  .optional()
-  .or(z.literal(''))
-  .transform((v) => (v ? v : undefined));
+const optionalUrlSchema = optionalHttpUrlSchema();
 
 export const campaignAttachmentSchema = z.object({
   id: z.string().trim().min(1).max(60).optional(),
@@ -58,7 +55,7 @@ export const upsertCreatorProfileSchema = z.object({
       z.object({
         platform: z.enum(SOCIAL_PLATFORMS),
         handle: z.string().trim().min(1).max(100),
-        profileUrl: z.string().trim().url('Valid social profile URL required'),
+        profileUrl: httpUrlSchema('Valid http:// or https:// social profile URL required'),
         selfReportedFollowers: z.coerce.number().int().min(0).max(500_000_000).default(0),
         selfReportedAvgViews: z.coerce.number().int().min(0).max(500_000_000).optional(),
         selfReportedEngagementRate: z.coerce.number().min(0).max(100).optional(),
@@ -83,7 +80,7 @@ export const upsertCreatorProfileSchema = z.object({
         id: z.string().trim().min(1).max(60).optional(),
         title: z.string().trim().min(2).max(120),
         format: z.string().trim().min(2).max(60),
-        url: z.string().trim().url('Valid portfolio URL required'),
+        url: httpUrlSchema('Valid http:// or https:// portfolio URL required'),
         thumbnailUrl: optionalUrlSchema,
         metricsNote: z.string().trim().max(160).optional(),
       }),
@@ -178,8 +175,40 @@ export const createCampaignSchema = z.object({
   contentFormats: z.array(z.string().trim().min(1).max(60)).max(10).default([]),
   platformRequirements: z.array(z.enum(SOCIAL_PLATFORMS)).min(1, 'Select at least one platform').max(6),
   guidelines: z.string().trim().max(3000).optional(),
+  objectives: z.array(z.enum(CAMPAIGN_OBJECTIVES)).max(7).default([]),
+  promotedProductOrService: z.string().trim().max(180).optional(),
+  promotedVideoId: z.string().regex(objectIdRegex, 'Valid video ID required').optional(),
+  indiaTargets: z
+    .object({
+      panIndia: z.boolean().default(false),
+      state: z.string().trim().max(80).optional(),
+      district: z.string().trim().max(80).optional(),
+      city: z.string().trim().max(80).optional(),
+      pinCode: indianPinCodeSchema.optional().or(z.literal('')).transform((v) => (v ? v : undefined)),
+    })
+    .optional(),
+  ownershipAndUsageRights: z
+    .object({
+      usageLicense: z
+        .enum(['NON_EXCLUSIVE_SOCIAL', 'EXCLUSIVE_CAMPAIGN_WINDOW', 'PERPETUAL_BRAND_REPOST'])
+        .default('NON_EXCLUSIVE_SOCIAL'),
+      exclusivityDays: z.coerce.number().int().min(0).max(365).optional(),
+      allowPaidBoosting: z.boolean().default(false),
+      creatorRetainsIp: z.boolean().default(true),
+      termsNote: z.string().trim().max(800).optional(),
+    })
+    .optional(),
   attachments: z.array(campaignAttachmentSchema).max(10).default([]),
   submitForReview: z.boolean().default(false),
+});
+
+export const campaignLifecycleActionSchema = z.object({
+  note: z.string().trim().max(500).optional(),
+});
+
+export const creatorOfferDecisionSchema = z.object({
+  accept: z.boolean(),
+  note: z.string().trim().max(500).optional(),
 });
 
 export const updateCampaignSchema = createCampaignSchema.partial().extend({
@@ -211,7 +240,7 @@ export const submitCampaignApplicationSchema = z.object({
   proposedPrice: z.coerce.number().min(0).max(500_000_000),
   currency: z.string().trim().min(3).max(6).default('INR'),
   expectedDeliverables: z.array(z.string().trim().min(2).max(200)).min(1).max(20),
-  portfolioLinks: z.array(z.string().trim().url('Valid URL required')).max(10).default([]),
+  portfolioLinks: z.array(httpUrlSchema('Valid http:// or https:// URL required')).max(10).default([]),
   previousWorkNotes: z.string().trim().max(1500).optional(),
   availability: z.string().trim().min(2).max(150),
   attachments: z.array(campaignAttachmentSchema).max(5).default([]),
@@ -269,13 +298,34 @@ export const createSubmissionSchema = z.object({
   deliverableId: z.string().regex(objectIdRegex, 'Valid deliverable ID required'),
   submissionType: z.enum(['VIDEO', 'IMAGE', 'DOCUMENT', 'EXTERNAL_LINK']),
   mediaUrl: z.string().trim().min(5, 'Media URL or link is required').max(800),
+  linkedVideoId: z.string().regex(objectIdRegex, 'Valid video ID required').optional(),
   caption: z.string().trim().max(1500).optional(),
   notes: z.string().trim().max(1500).optional(),
 });
 
-export const reviewSubmissionSchema = z.object({
-  reviewStatus: z.enum(['APPROVED', 'REVISION_REQUESTED', 'REJECTED']),
-  reviewFeedback: z.string().trim().max(1000).optional(),
+export const reviewSubmissionSchema = z
+  .object({
+    reviewStatus: z.enum(['APPROVED', 'REVISION_REQUESTED', 'REJECTED']),
+    reviewFeedback: z.string().trim().max(1000).optional(),
+  })
+  .refine(
+    (data) =>
+      data.reviewStatus === 'APPROVED' ||
+      (typeof data.reviewFeedback === 'string' && data.reviewFeedback.trim().length >= 5),
+    {
+      message: 'Rejection or revision requests require clear feedback (at least 5 characters)',
+      path: ['reviewFeedback'],
+    },
+  );
+
+export const adminModerateSubmissionSchema = z.object({
+  adminModerationStatus: z.enum(['APPROVED', 'FLAGGED', 'REMOVED']),
+  adminNotes: z.string().trim().min(3, 'Moderation note is required').max(800),
+});
+
+export const requestCampaignRefundSchema = z.object({
+  refundAmountInr: z.coerce.number().positive('Refund amount must be positive').optional(),
+  reason: z.string().trim().min(5, 'Refund reason is required').max(500),
 });
 
 export const updateCampaignWorkspaceTaskSchema = z.object({
@@ -295,6 +345,7 @@ export const updateCampaignPaymentSchema = z.object({
     .enum(['UNVERIFIED', 'MANUAL_EXTERNAL_RECORD', 'RAZORPAY_WEBHOOK', 'ADMIN_RECONCILED'])
     .optional(),
   externalReference: z.string().trim().max(150).optional(),
+  refundedAmount: z.coerce.number().min(0).optional(),
   note: z.string().trim().min(3, 'Audit note is required').max(500),
   disputeReason: z.string().trim().max(500).optional(),
   refundReason: z.string().trim().max(500).optional(),
@@ -313,7 +364,7 @@ export const upsertAffiliateProgramSchema = z.object({
 });
 
 export const createAffiliateLinkSchema = z.object({
-  destinationUrl: z.string().trim().url('Valid destination URL required'),
+  destinationUrl: httpUrlSchema('Valid http:// or https:// destination URL required'),
 });
 
 export const trackAffiliateConversionSchema = z.object({

@@ -17,7 +17,7 @@ import {
   UserSubscriptionItem,
 } from '@vyonex/shared-types';
 import { formatCurrencyInr } from '@vyonex/shared-utils';
-import { VBadge, VButton, VCard, VEmptyState, VHeader } from '../../components/ui';
+import { VBadge, VButton, VCard, VCardSkeleton, VEmptyState, VHeader, VHeroBanner } from '../../components/ui';
 import { useTheme } from '../../context/ThemeContext';
 import { userApi } from '../../lib/api';
 
@@ -132,11 +132,28 @@ export const SubscriptionHubScreen: React.FC<SubscriptionHubScreenProps> = ({
         contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
       >
-        <VHeader
-          title="VYONEX Premium"
-          subtitle="Membership, UPI AutoPay & Entitlements"
-          onBack={onBack}
+        <VHeader title="Membership" onBack={onBack} />
+        <VHeroBanner
+          tone="brand"
+          eyebrow="VYONEX PREMIUM MEMBERSHIP"
+          title="₹149 / month"
+          subtitle="7-day free trial · UPI AutoPay & recurring mandates · Unlock Pro Analytics & AI Audio Dubbing."
+          icon="diamond-outline"
+          rightBadge={
+            subscription ? (
+              <VBadge label={subscription.status} tone="cyan" dot />
+            ) : trial ? (
+              <VBadge label={`Trial: ${trial.status}`} tone="cyan" dot />
+            ) : undefined
+          }
         />
+
+        {loading && !subscription && (
+          <View style={{ gap: 10 }}>
+            <VCardSkeleton />
+            <VCardSkeleton />
+          </View>
+        )}
 
         {error && (
           <VCard style={{ borderColor: '#DC2626', borderWidth: 1 }}>

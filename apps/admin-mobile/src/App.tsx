@@ -15,7 +15,9 @@ import {
 import { AdminDashboardScreen } from './screens/AdminDashboardScreen';
 import { AdminLoginScreen } from './screens/AdminLoginScreen';
 import { AdminMessagesScreen } from './screens/AdminMessagesScreen';
+import { AdminPlatformScreen } from './screens/AdminPlatformScreen';
 import { AdminProjectsScreen } from './screens/AdminProjectsScreen';
+import { AdminLeadsScreen } from './screens/AdminLeadsScreen';
 import { AdminSponsorshipsScreen } from './screens/AdminSponsorshipsScreen';
 import { AdminSubscriptionsScreen } from './screens/AdminSubscriptionsScreen';
 import { AdminTranslationsScreen } from './screens/AdminTranslationsScreen';
@@ -97,6 +99,15 @@ const AdminNavigator: React.FC = () => {
           }}
         />
         <Tab.Screen
+          name="Leads"
+          component={AdminLeadsScreen}
+          options={{
+            tabBarIcon: ({ color, size }) => (
+              <Ionicons name="funnel-outline" color={color} size={size} />
+            ),
+          }}
+        />
+        <Tab.Screen
           name="Sponsors"
           component={AdminSponsorshipsScreen}
           options={{
@@ -147,6 +158,15 @@ const AdminNavigator: React.FC = () => {
           options={{
             tabBarIcon: ({ color, size }) => (
               <Ionicons name="people-outline" color={color} size={size} />
+            ),
+          }}
+        />
+        <Tab.Screen
+          name="Platform"
+          component={AdminPlatformScreen}
+          options={{
+            tabBarIcon: ({ color, size }) => (
+              <Ionicons name="business-outline" color={color} size={size} />
             ),
           }}
         />

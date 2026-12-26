@@ -11,9 +11,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ResizeMode, Video } from 'expo-av';
 import { VideoItem } from '@vyonex/shared-types';
 import { formatDurationSeconds } from '@vyonex/shared-utils';
-import { AdminButton, AdminCard, AdminInput } from '../components/ui';
+import { AdminBadge, AdminButton, AdminCard, AdminEmptyState, AdminInput, AdminSkeleton } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
-import { adminMobileApi } from '../lib/api';
+import { adminMobileApi, resolveAdminMediaUrl } from '../lib/api';
 
 export const AdminApprovalsScreen: React.FC = () => {
   const { theme } = useTheme();
@@ -86,13 +86,17 @@ export const AdminApprovalsScreen: React.FC = () => {
 
         {error && <Text style={{ color: theme.danger, fontSize: 13 }}>{error}</Text>}
 
-        {videos.length === 0 && !refreshing ? (
-          <AdminCard>
-            <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>Queue Clear</Text>
-            <Text style={{ color: theme.textSecondary, fontSize: 13, marginTop: 4 }}>
-              No uploaded business videos are currently awaiting review.
-            </Text>
-          </AdminCard>
+        {refreshing && videos.length === 0 ? (
+          <View style={{ gap: 10 }}>
+            <AdminSkeleton height={160} />
+            <AdminSkeleton height={160} />
+          </View>
+        ) : videos.length === 0 && !refreshing ? (
+          <AdminEmptyState
+            icon="checkmark-done-circle-outline"
+            title="Queue Clear"
+            description="No uploaded business videos are currently awaiting moderation review."
+          />
         ) : (
           videos.map((v) => (
             <AdminCard key={v.id} style={{ gap: 10 }}>
@@ -100,9 +104,7 @@ export const AdminApprovalsScreen: React.FC = () => {
                 <Text style={[styles.cardTitle, { color: theme.textPrimary, flex: 1 }]}>
                   {v.title}
                 </Text>
-                <Text style={{ color: theme.secondary, fontSize: 11, fontWeight: '700' }}>
-                  {v.category}
-                </Text>
+                <AdminBadge label={v.category} tone="blue" />
               </View>
 
               <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
@@ -110,10 +112,10 @@ export const AdminApprovalsScreen: React.FC = () => {
                 {formatDurationSeconds(v.durationSeconds)}
               </Text>
 
-              {v.videoUrl && (
+              {resolveAdminMediaUrl(v.videoUrl) && (
                 <Video
-                  source={{ uri: v.videoUrl }}
-                  posterSource={v.thumbnailUrl ? { uri: v.thumbnailUrl } : undefined}
+                  source={{ uri: resolveAdminMediaUrl(v.videoUrl)! }}
+                  posterSource={resolveAdminMediaUrl(v.thumbnailUrl) ? { uri: resolveAdminMediaUrl(v.thumbnailUrl)! } : undefined}
                   useNativeControls
                   resizeMode={ResizeMode.CONTAIN}
                   style={styles.videoPlayer}

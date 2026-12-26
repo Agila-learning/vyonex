@@ -1,4 +1,30 @@
+import path from 'path';
 import { BadRequestError } from '../errors/AppError';
+
+export const ALLOWED_IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+export const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+]);
+
+export const ALLOWED_DOCUMENT_EXTENSIONS = new Set(['.pdf', '.txt', '.doc', '.docx']);
+export const ALLOWED_DOCUMENT_MIME_TYPES = new Set([
+  'application/pdf',
+  'text/plain',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+]);
+
+export const ALLOWED_PROJECT_ATTACHMENT_EXTENSIONS = new Set([
+  ...ALLOWED_IMAGE_EXTENSIONS,
+  ...ALLOWED_DOCUMENT_EXTENSIONS,
+]);
+export const ALLOWED_PROJECT_ATTACHMENT_MIME_TYPES = new Set([
+  ...ALLOWED_IMAGE_MIME_TYPES,
+  ...ALLOWED_DOCUMENT_MIME_TYPES,
+]);
 
 const EXECUTABLE_PREFIXES: Array<[number[], string]> = [
   [[0x4d, 0x5a], 'Windows PE executable'],
@@ -64,5 +90,94 @@ export function verifySafeMediaMagicBytes(
         'INVALID_VIDEO_SIGNATURE',
       );
     }
+    return;
   }
+
+  if (expectedKind === 'document') {
+    const isZipOrDocx = startsWithBytes(buffer, [0x50, 0x4b, 0x03, 0x04]);
+    const isPdf = startsWithBytes(buffer, [0x25, 0x50, 0x44, 0x46, 0x2d]);
+    const isOleDoc = startsWithBytes(buffer, [0xd0, 0xcf, 0x11, 0xe0]);
+    const looksPlainText = !buffer.subarray(0, 64).includes(0);
+    if (!isPdf && !isZipOrDocx && !isOleDoc && !looksPlainText) {
+      throw new BadRequestError(
+        'Invalid or unsupported document binary signature.',
+        'INVALID_DOCUMENT_SIGNATURE',
+      );
+    }
+  }
+}
+
+export interface ValidateUploadFileOptions {
+  allowedExtensions: ReadonlySet<string>;
+  allowedMimeTypes: ReadonlySet<string>;
+  maxSizeBytes: number;
+  expectedKind?: 'image' | 'video' | 'document';
+}
+
+export function inferMediaKindFromMimeOrExt(
+  mimeType: string,
+  ext: string,
+): 'image' | 'video' | 'document' {
+  const mime = mimeType.toLowerCase();
+  if (mime.startsWith('image/') || ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
+    return 'image';
+  }
+  if (mime.startsWith('video/') || ['.mp4', '.mov', '.webm', '.m4v'].includes(ext)) {
+    return 'video';
+  }
+  return 'document';
+}
+
+export function validateUploadedMediaFile(
+  file: Express.Multer.File,
+  options: ValidateUploadFileOptions,
+): 'image' | 'video' | 'document' {
+  if (!file || !file.buffer || file.size <= 0 || file.buffer.length <= 0) {
+    throw new BadRequestError('Uploaded file is empty', 'EMPTY_UPLOAD');
+  }
+  if (file.size > options.maxSizeBytes || file.buffer.length > options.maxSizeBytes) {
+    const maxMb = Math.round(options.maxSizeBytes / (1024 * 1024));
+    throw new BadRequestError(
+      `Uploaded file exceeds the ${maxMb} MB maximum size limit.`,
+      'FILE_TOO_LARGE',
+    );
+  }
+
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  if (!ext || !options.allowedExtensions.has(ext)) {
+    throw new BadRequestError(
+      `Unsupported file extension "${ext || 'none'}".`,
+      'UNSUPPORTED_EXTENSION',
+    );
+  }
+
+  const mime = (file.mimetype || '').toLowerCase();
+  if (!options.allowedMimeTypes.has(mime)) {
+    throw new BadRequestError(
+      `Unsupported MIME type "${mime || 'none'}".`,
+      'UNSUPPORTED_MEDIA_TYPE',
+    );
+  }
+
+  const mimeKind = mime.startsWith('image/')
+    ? 'image'
+    : mime.startsWith('video/')
+      ? 'video'
+      : 'document';
+  const extKind = ALLOWED_IMAGE_EXTENSIONS.has(ext)
+    ? 'image'
+    : ['.mp4', '.mov', '.webm', '.m4v'].includes(ext)
+      ? 'video'
+      : 'document';
+
+  if (mimeKind !== extKind) {
+    throw new BadRequestError(
+      `File extension "${ext}" does not match declared MIME type "${mime}".`,
+      'MIME_EXTENSION_MISMATCH',
+    );
+  }
+
+  const resolvedKind = options.expectedKind ?? mimeKind;
+  verifySafeMediaMagicBytes(file.buffer, resolvedKind);
+  return resolvedKind;
 }

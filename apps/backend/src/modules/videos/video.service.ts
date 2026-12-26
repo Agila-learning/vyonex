@@ -15,11 +15,15 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../common/errors/AppError';
-import { getStorageAdapter } from '../../common/storage/storage.factory';
+import {
+  getStorageAdapter,
+  getStorageAdapterForProvider,
+} from '../../common/storage/storage.factory';
 import { appendLocalMediaTokenIfNeeded } from '../../common/storage/mediaAccessToken';
 import { verifySafeMediaMagicBytes } from '../../common/utils/fileValidation';
 import { VideoAnalyticsModel } from '../analytics/videoAnalytics.model';
 import { FollowModel } from '../interactions/follow.model';
+import { blockService } from '../interactions/block.service';
 import { LikeModel } from '../interactions/like.model';
 import { SavedVideoModel } from '../interactions/savedVideo.model';
 import { notificationService } from '../notifications/notification.service';
@@ -140,6 +144,11 @@ export async function hydrateVideoItems(
         ? appendLocalMediaTokenIfNeeded(doc.thumbnailUrl, doc.thumbnailStorageKey, tokenViewer)
         : doc.thumbnailUrl,
       durationSeconds: doc.durationSeconds,
+      trimStartSeconds: doc.trimStartSeconds,
+      trimEndSeconds: doc.trimEndSeconds,
+      processingStatus: doc.processingStatus ?? 'NONE',
+      processingError: doc.processingError,
+      processingAttempts: doc.processingAttempts ?? 0,
       fileSizeBytes: doc.fileSizeBytes,
       mimeType: doc.mimeType,
       storageKey: doc.storageKey,
@@ -156,6 +165,7 @@ export async function hydrateVideoItems(
       rejectionReason: doc.rejectionReason,
       moderationNotes: doc.moderationNotes,
       appealMessage: doc.appealMessage,
+      enquiriesEnabled: doc.enquiriesEnabled !== false,
       translationEnabled: doc.translationEnabled,
       detectedLanguageCode: doc.detectedLanguageCode,
       availableSubtitleLanguages: doc.availableSubtitleLanguages ?? [],
@@ -192,6 +202,9 @@ export const videoService = {
       hashtags?: string[];
       originalLanguage?: string;
       durationSeconds?: number;
+      trimStartSeconds?: number;
+      trimEndSeconds?: number;
+      enquiriesEnabled?: boolean;
     },
   ): Promise<VideoItem> {
     const user = await UserModel.findById(creatorId);
@@ -207,6 +220,9 @@ export const videoService = {
       hashtags,
       originalLanguage: input.originalLanguage ?? 'English',
       durationSeconds: input.durationSeconds ?? 0,
+      ...(input.trimStartSeconds !== undefined ? { trimStartSeconds: input.trimStartSeconds } : {}),
+      ...(input.trimEndSeconds !== undefined ? { trimEndSeconds: input.trimEndSeconds } : {}),
+      enquiriesEnabled: input.enquiriesEnabled ?? true,
       status: 'DRAFT',
     });
 
@@ -405,16 +421,23 @@ export const videoService = {
       filter.originalLanguage = query.language;
     }
 
+    const blockedCreatorIds = await blockService.getBlockedUserIdsFor(viewerUserId);
+
     if (query.tab === 'following') {
       if (!viewerUserId) {
         return { items: [], nextCursor: null, hasMore: false };
       }
+      const blockedSet = new Set(blockedCreatorIds);
       const followed = await FollowModel.find({ followerId: viewerUserId }).select('followingId').lean();
-      const followedIds = followed.map((f) => f.followingId);
+      const followedIds = followed
+        .map((f) => f.followingId)
+        .filter((fid) => !blockedSet.has(fid.toString()));
       if (followedIds.length === 0) {
         return { items: [], nextCursor: null, hasMore: false };
       }
       filter.creatorId = { $in: followedIds };
+    } else if (blockedCreatorIds.length > 0) {
+      filter.creatorId = { $nin: blockedCreatorIds };
     }
 
     if (query.tab === 'trending') {
@@ -462,7 +485,12 @@ export const videoService = {
   },
 
   async getTrending(limit = 10, viewerUserId?: string): Promise<VideoItem[]> {
-    const docs = await VideoModel.find({ status: 'PUBLISHED' })
+    const blockedIds = await blockService.getBlockedUserIdsFor(viewerUserId);
+    const filter: Record<string, unknown> = { status: 'PUBLISHED' };
+    if (blockedIds.length > 0) {
+      filter.creatorId = { $nin: blockedIds };
+    }
+    const docs = await VideoModel.find(filter)
       .sort({ viewsCount: -1, likesCount: -1, publishedAt: -1 })
       .limit(limit);
     return hydrateVideoItems(docs, viewerUserId);
@@ -558,7 +586,10 @@ export const videoService = {
       category?: VideoCategory;
       hashtags?: string[];
       originalLanguage?: string;
+      trimStartSeconds?: number;
+      trimEndSeconds?: number;
       status?: 'ARCHIVED';
+      enquiriesEnabled?: boolean;
     },
   ): Promise<VideoItem> {
     const video = await VideoModel.findById(videoId);
@@ -571,6 +602,9 @@ export const videoService = {
     if (input.description !== undefined) video.description = input.description;
     if (input.category !== undefined) video.category = input.category;
     if (input.originalLanguage !== undefined) video.originalLanguage = input.originalLanguage;
+    if (input.trimStartSeconds !== undefined) video.trimStartSeconds = input.trimStartSeconds;
+    if (input.trimEndSeconds !== undefined) video.trimEndSeconds = input.trimEndSeconds;
+    if (input.enquiriesEnabled !== undefined) video.enquiriesEnabled = input.enquiriesEnabled;
     if (input.hashtags !== undefined) {
       const normalized = normalizeHashtags(input.hashtags);
       video.hashtags = normalized;
@@ -601,7 +635,7 @@ export const videoService = {
     }
 
     const wasPublished = video.status === 'PUBLISHED';
-    const storage = getStorageAdapter();
+    const storage = getStorageAdapterForProvider(video.storageProvider);
     if (video.storageKey) await storage.deleteObject(video.storageKey);
     if (video.thumbnailStorageKey) await storage.deleteObject(video.thumbnailStorageKey);
 

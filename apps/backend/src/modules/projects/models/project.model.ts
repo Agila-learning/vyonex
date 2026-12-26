@@ -44,6 +44,9 @@ export interface ProjectDocument extends Document {
   membersCount: number;
   viewsCount: number;
   progressPercent: number;
+  commissionRequiredForAcceptance?: boolean;
+  commissionAgreementAcceptedAt?: Date;
+  latestCommissionAgreementId?: mongoose.Types.ObjectId;
   removalReason?: string;
   publishedAt?: Date;
   createdAt: Date;
@@ -72,9 +75,11 @@ const projectSchema = new Schema<ProjectDocument>(
     industry: { type: String, trim: true, index: true },
     requiredSkills: { type: [String], default: [], index: true },
     location: {
-      country: { type: String, trim: true },
+      country: { type: String, trim: true, default: 'India' },
       state: { type: String, trim: true },
+      district: { type: String, trim: true },
       city: { type: String, trim: true },
+      pinCode: { type: String, trim: true },
     },
     workMode: { type: String, enum: WORK_MODES, default: 'REMOTE', index: true },
     budgetRange: {
@@ -108,6 +113,12 @@ const projectSchema = new Schema<ProjectDocument>(
     membersCount: { type: Number, default: 1, min: 0 },
     viewsCount: { type: Number, default: 0, min: 0 },
     progressPercent: { type: Number, default: 0, min: 0, max: 100 },
+    commissionRequiredForAcceptance: { type: Boolean, default: false },
+    commissionAgreementAcceptedAt: { type: Date },
+    latestCommissionAgreementId: {
+      type: Schema.Types.ObjectId,
+      ref: 'ProjectCommissionAgreement',
+    },
     removalReason: { type: String, trim: true },
     publishedAt: { type: Date, index: true },
   },

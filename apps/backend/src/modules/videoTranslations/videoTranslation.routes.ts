@@ -8,6 +8,7 @@ import {
   updateTranslatedTranscriptSchema,
   viewerLanguagePreferenceSchema,
 } from '@vyonex/validation';
+import { createAiTranslationRateLimiter } from '../../common/middleware/rateLimiter';
 import { validateRequest } from '../../common/middleware/validateRequest';
 import { authenticate, optionalAuthenticate } from '../auth/auth.middleware';
 import { videoTranslationController } from './videoTranslation.controller';
@@ -34,6 +35,7 @@ const langParam = z.object({
 });
 
 export const videoTranslationMetaRouter = Router();
+const aiLimiter = createAiTranslationRateLimiter();
 videoTranslationMetaRouter.get('/config', videoTranslationController.getConfig);
 videoTranslationMetaRouter.get('/languages', videoTranslationController.listLanguages);
 videoTranslationMetaRouter.get('/usage/me', authenticate, videoTranslationController.getMyUsageSummary);
@@ -50,6 +52,7 @@ videoTranslationMetaRouter.get(
 );
 videoTranslationMetaRouter.post(
   '/jobs/:jobId/retry',
+  aiLimiter,
   authenticate,
   validateRequest({ params: jobIdParam }),
   videoTranslationController.retryJob,
@@ -65,6 +68,7 @@ videoTranslationMetaRouter.post(
 export const videoScopedTranslationRouter = Router();
 videoScopedTranslationRouter.post(
   '/:videoId/translations',
+  aiLimiter,
   authenticate,
   validateRequest({ params: videoIdParam, body: createTranslationJobSchema }),
   videoTranslationController.requestTranslation,

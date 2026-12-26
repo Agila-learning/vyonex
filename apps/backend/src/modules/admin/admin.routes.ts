@@ -1,14 +1,21 @@
-import { Router } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
 import { z } from 'zod';
 import { PERMISSIONS } from '@vyonex/shared-types';
+import { ForbiddenError } from '../../common/errors/AppError';
+import { getEnv } from '../../config/env';
+import { UserModel } from '../users/user.model';
 import {
   adminAdjustPointsSchema,
   adminCampaignListQuerySchema,
   adminModerateCampaignSchema,
+  adminModerateSubmissionSchema,
   adminProcessRefundSchema,
   adminProjectConfigSchema,
   adminProjectListQuerySchema,
+  adminProjectCommissionQuerySchema,
+  adminProjectRefundQuerySchema,
   adminRemoveProjectSchema,
+  adminReviewMilestoneRefundSchema,
   adminResolveCampaignReportSchema,
   adminResolveCommissionSchema,
   adminReviewRedemptionSchema,
@@ -21,25 +28,33 @@ import {
   adminToggleTranslationTrackSchema,
   adminTranslationJobsQuerySchema,
   adminResolveTranslationReportSchema,
+  adminUpdateCommissionConfigSchema,
   adminUpdateEntitlementSchema,
   adminUpdateLanguagesSchema,
   adminUpdatePlanSchema,
   adminUpdateProviderConfigSchema,
   adminUpdateSubscriptionStatusSchema,
+  adminVerifyBusinessSchema,
   adminVerifyEntitySchema,
+  createBusinessCategorySchema,
   createCouponSchema,
   createOrUpdateCatalogRewardSchema,
   createReferralCampaignSchema,
   moderationApproveSchema,
   moderationRejectSchema,
+  resolveLeadReportSchema,
   moderationRemoveSchema,
+  reorderBusinessCategoriesSchema,
   resolveFraudCaseSchema,
   resolveMessageReportSchema,
   resolveReportSchema,
   reviewExperienceApplicationSchema,
   suspendMessagingSchema,
+  updateBusinessCategorySchema,
   updateCatalogRewardSchema,
   updateCampaignPaymentSchema,
+  updateIndiaLocationSchema,
+  updatePlatformPoliciesSchema,
   updatePointRuleSchema,
   updateRewardLevelSchema,
   updateRewardPlatformConfigSchema,
@@ -48,7 +63,7 @@ import {
 import { createAuthRateLimiter } from '../../common/middleware/rateLimiter';
 import { validateRequest } from '../../common/middleware/validateRequest';
 import { authenticate } from '../auth/auth.middleware';
-import { loginSchema } from '../auth/auth.validation';
+import { adminRegisterSchema, loginSchema } from '@vyonex/validation';
 import { requirePermissions, requireSuperAdmin } from '../roles/role.middleware';
 import { adminController } from './admin.controller';
 import {
@@ -63,7 +78,16 @@ import {
 export const adminRouter = Router();
 const authLimiter = createAuthRateLimiter();
 
-// Separate administrative authentication endpoint
+// Separate administrative authentication endpoints
+adminRouter.get('/auth/bootstrap-status', adminController.bootstrapStatus);
+
+adminRouter.post(
+  '/auth/register',
+  authLimiter,
+  validateRequest({ body: adminRegisterSchema }),
+  adminController.register,
+);
+
 adminRouter.post(
   '/auth/login',
   authLimiter,
@@ -73,6 +97,41 @@ adminRouter.post(
 
 // All subsequent admin routes require ADMIN scope + SUPER_ADMIN role
 adminRouter.use(authenticate, requireSuperAdmin);
+
+// Enforce mandatory Super Admin TOTP MFA when ADMIN_MFA_REQUIRED=true (staging/production)
+adminRouter.use(async (req: Request, _res: Response, next: NextFunction) => {
+  try {
+    const env = getEnv();
+    if (!env.ADMIN_MFA_REQUIRED) {
+      return next();
+    }
+    if (req.path === '/auth/mfa/setup' || req.path === '/auth/mfa/enable') {
+      return next();
+    }
+    if (req.path === '/auth/mfa/disable') {
+      return next(
+        new ForbiddenError(
+          'Super Admin TOTP MFA is mandatory in this environment and cannot be disabled',
+          'MFA_MANDATORY',
+        ),
+      );
+    }
+    const adminUser = await UserModel.findById(req.auth!.userId)
+      .select('adminMfaEnabled')
+      .lean();
+    if (!adminUser?.adminMfaEnabled) {
+      return next(
+        new ForbiddenError(
+          'Super Admin TOTP MFA enrollment is required before accessing administrative operations',
+          'MFA_ENROLLMENT_REQUIRED',
+        ),
+      );
+    }
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+});
 
 adminRouter.get(
   '/dashboard',
@@ -375,6 +434,23 @@ adminRouter.patch(
   adminController.resolveAdminCampaignReport,
 );
 
+const submissionIdAdminParam = z.object({
+  submissionId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid submission ID'),
+});
+
+adminRouter.get(
+  '/sponsorships/submissions',
+  requirePermissions(PERMISSIONS.CAMPAIGN_MODERATE),
+  adminController.listAdminSubmissions,
+);
+
+adminRouter.patch(
+  '/sponsorships/submissions/:submissionId/moderate',
+  requirePermissions(PERMISSIONS.CAMPAIGN_MODERATE),
+  validateRequest({ params: submissionIdAdminParam, body: adminModerateSubmissionSchema }),
+  adminController.moderateCampaignSubmission,
+);
+
 adminRouter.patch(
   '/users/:userId/campaign-privileges',
   requirePermissions(PERMISSIONS.ADMIN_USER_SUSPEND),
@@ -650,3 +726,153 @@ adminRouter.post('/auth/mfa/setup', adminController.setupMfa);
 adminRouter.post('/auth/mfa/enable', validateRequest({ body: mfaCodeSchema }), adminController.enableMfa);
 adminRouter.post('/auth/mfa/disable', validateRequest({ body: mfaCodeSchema }), adminController.disableMfa);
 adminRouter.get('/operations/health', requirePermissions(PERMISSIONS.ADMIN_DASHBOARD_VIEW), adminController.getOperationsHealth);
+adminRouter.post(
+  '/operations/run-maintenance',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  adminController.runOperationsMaintenance,
+);
+
+// Phase 1: Business Categories, India Locations, Platform Policies & Business Verification
+adminRouter.get(
+  '/platform/business-categories',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  adminController.listAdminBusinessCategories,
+);
+adminRouter.post(
+  '/platform/business-categories',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  validateRequest({ body: createBusinessCategorySchema }),
+  adminController.createBusinessCategory,
+);
+adminRouter.patch(
+  '/platform/business-categories/reorder',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  validateRequest({ body: reorderBusinessCategoriesSchema }),
+  adminController.reorderBusinessCategories,
+);
+adminRouter.patch(
+  '/platform/business-categories/:categoryId',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  validateRequest({ body: updateBusinessCategorySchema }),
+  adminController.updateBusinessCategory,
+);
+adminRouter.get(
+  '/platform/india-locations',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  adminController.listAdminIndiaLocations,
+);
+adminRouter.patch(
+  '/platform/india-locations/:locationId',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  validateRequest({ body: updateIndiaLocationSchema }),
+  adminController.updateIndiaLocation,
+);
+adminRouter.get(
+  '/platform/policies',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  adminController.getAdminPlatformPolicies,
+);
+adminRouter.patch(
+  '/platform/policies',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  validateRequest({ body: updatePlatformPoliciesSchema }),
+  adminController.updateAdminPlatformPolicies,
+);
+adminRouter.post(
+  '/platform/businesses/:userId/verify',
+  requirePermissions(PERMISSIONS.ADMIN_USER_UPDATE),
+  validateRequest({ params: userIdParamSchema, body: adminVerifyBusinessSchema }),
+  adminController.verifyBusinessProfile,
+);
+
+// Phase 2: Project Commission Policy, Immutable Ledger, Payments, Agreements & Refunds
+const projectRefundIdParamSchema = z.object({
+  refundId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid refund ID'),
+});
+
+adminRouter.get(
+  '/projects/commission-config',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  adminController.getProjectCommissionConfig,
+);
+adminRouter.patch(
+  '/projects/commission-config',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  validateRequest({ body: adminUpdateCommissionConfigSchema }),
+  adminController.updateProjectCommissionConfig,
+);
+adminRouter.get(
+  '/projects/commission-ledger',
+  requirePermissions(PERMISSIONS.ADMIN_DASHBOARD_VIEW),
+  validateRequest({ query: adminProjectCommissionQuerySchema }),
+  adminController.listAdminProjectCommissionLedger,
+);
+adminRouter.get(
+  '/projects/payments',
+  requirePermissions(PERMISSIONS.ADMIN_DASHBOARD_VIEW),
+  validateRequest({ query: adminProjectCommissionQuerySchema }),
+  adminController.listAdminProjectPayments,
+);
+adminRouter.get(
+  '/projects/agreements',
+  requirePermissions(PERMISSIONS.ADMIN_DASHBOARD_VIEW),
+  validateRequest({ query: adminProjectCommissionQuerySchema }),
+  adminController.listAdminProjectAgreements,
+);
+adminRouter.get(
+  '/projects/refunds',
+  requirePermissions(PERMISSIONS.ADMIN_DASHBOARD_VIEW),
+  validateRequest({ query: adminProjectRefundQuerySchema }),
+  adminController.listAdminProjectRefunds,
+);
+adminRouter.post(
+  '/projects/refunds/:refundId/review',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  validateRequest({ params: projectRefundIdParamSchema, body: adminReviewMilestoneRefundSchema }),
+  adminController.reviewProjectRefund,
+);
+
+// Phase 3: Lead Management & Client Acquisition CRM Admin Routes
+const adminLeadIdParamSchema = z.object({
+  leadId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid lead ID'),
+});
+const adminLeadReportIdParamSchema = z.object({
+  reportId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid lead report ID'),
+});
+const adminRevealContactSchema = z.object({
+  reason: z.string().trim().min(5, 'Audit reason must be at least 5 characters').max(400),
+});
+
+adminRouter.get(
+  '/leads/analytics',
+  requirePermissions(PERMISSIONS.ADMIN_DASHBOARD_VIEW),
+  adminController.getLeadAnalytics,
+);
+adminRouter.get(
+  '/leads/reports',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  adminController.listLeadReports,
+);
+adminRouter.patch(
+  '/leads/reports/:reportId/resolve',
+  requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE),
+  validateRequest({ params: adminLeadReportIdParamSchema, body: resolveLeadReportSchema }),
+  adminController.resolveLeadReport,
+);
+adminRouter.get(
+  '/leads',
+  requirePermissions(PERMISSIONS.ADMIN_DASHBOARD_VIEW),
+  adminController.listAdminLeads,
+);
+adminRouter.get(
+  '/leads/:leadId',
+  requirePermissions(PERMISSIONS.ADMIN_DASHBOARD_VIEW),
+  validateRequest({ params: adminLeadIdParamSchema }),
+  adminController.getAdminLeadById,
+);
+adminRouter.post(
+  '/leads/:leadId/reveal-contact',
+  requirePermissions(PERMISSIONS.ADMIN_USER_UPDATE),
+  validateRequest({ params: adminLeadIdParamSchema, body: adminRevealContactSchema }),
+  adminController.revealAdminLeadContact,
+);

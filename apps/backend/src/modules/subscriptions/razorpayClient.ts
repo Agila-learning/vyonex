@@ -30,6 +30,14 @@ export interface RazorpayGatewayPaymentResponse {
   error_description?: string;
 }
 
+export interface RazorpayGatewayOrderResponse {
+  id: string;
+  amount: number;
+  currency: string;
+  receipt?: string;
+  status: string;
+}
+
 export interface RazorpayGatewayRefundResponse {
   id: string;
   payment_id: string;
@@ -38,6 +46,13 @@ export interface RazorpayGatewayRefundResponse {
 }
 
 export interface IRazorpayGateway {
+  createOrder(params: {
+    amountPaise: number;
+    currency: string;
+    receipt: string;
+    notes: Record<string, string>;
+  }): Promise<RazorpayGatewayOrderResponse>;
+  fetchOrder(orderId: string): Promise<RazorpayGatewayOrderResponse>;
   createSubscription(params: {
     planId: string;
     totalCount: number;
@@ -71,6 +86,28 @@ class LiveRazorpayGateway implements IRazorpayGateway {
       key_id: env.RAZORPAY_KEY_ID,
       key_secret: env.RAZORPAY_KEY_SECRET,
     });
+  }
+
+  async createOrder(params: {
+    amountPaise: number;
+    currency: string;
+    receipt: string;
+    notes: Record<string, string>;
+  }): Promise<RazorpayGatewayOrderResponse> {
+    const client = this.getClient();
+    const res = await client.orders.create({
+      amount: params.amountPaise,
+      currency: params.currency,
+      receipt: params.receipt,
+      notes: params.notes,
+    });
+    return res as unknown as RazorpayGatewayOrderResponse;
+  }
+
+  async fetchOrder(orderId: string): Promise<RazorpayGatewayOrderResponse> {
+    const client = this.getClient();
+    const res = await client.orders.fetch(orderId);
+    return res as unknown as RazorpayGatewayOrderResponse;
   }
 
   async createSubscription(params: {
@@ -155,6 +192,35 @@ export function verifySubscriptionCheckoutSignature(params: {
   const expected = crypto
     .createHmac('sha256', secret)
     .update(`${params.razorpayPaymentId}|${params.storedSubscriptionId}`)
+    .digest('hex');
+
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const providedBuf = Buffer.from(params.razorpaySignature, 'utf8');
+  if (expectedBuf.length !== providedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(expectedBuf, providedBuf);
+}
+
+// Razorpay Order checkout signature: HMAC_SHA256(razorpay_order_id + "|" + razorpay_payment_id, key_secret)
+export function verifyOrderCheckoutSignature(params: {
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  razorpaySignature: string;
+  secretOverride?: string;
+}): boolean {
+  const secret = params.secretOverride ?? getEnv().RAZORPAY_KEY_SECRET;
+  if (!secret) {
+    throw new AppError({
+      message: 'Razorpay key secret is not configured',
+      statusCode: 503,
+      code: 'RAZORPAY_NOT_CONFIGURED',
+    });
+  }
+
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`${params.razorpayOrderId}|${params.razorpayPaymentId}`)
     .digest('hex');
 
   const expectedBuf = Buffer.from(expected, 'utf8');

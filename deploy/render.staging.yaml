@@ -1,0 +1,100 @@
+# VYONEX Stage 10A – Zero-Cost Render Free Staging Blueprint
+# Aligned with Stage 10A infrastructure decisions:
+# - Backend: Render Free tier (plan: free)
+# - Media Storage: Cloudinary Free tier (STORAGE_PROVIDER=cloudinary)
+# - Database: MongoDB Atlas dedicated vyonex_staging database
+# - Admin Web: Cloudflare Pages Free tier
+# - Payments: Razorpay Test Mode ONLY (RAZORPAY_MODE=test)
+#
+# Render Free Tradeoffs Documented in docs/stage-10/STAGE_10A_RENDER_FREE_COMPATIBILITY.md:
+# - Free web services sleep after 15m inactivity (Socket.IO & in-process workers pause while asleep).
+# - Separate background worker instances are paid ($7/mo); keep ENABLE_IN_PROCESS_WORKERS=true.
+# - Use filtered monorepo build (--filter @vyonex/backend...) to fit 512 MB Render Free build RAM.
+
+services:
+  - type: web
+    name: vyonex-staging-api
+    runtime: node
+    plan: free
+    region: singapore
+    branch: master
+    buildCommand: corepack enable && corepack prepare pnpm@9.15.4 --activate && pnpm install --frozen-lockfile && pnpm --filter @vyonex/backend... build
+    startCommand: pnpm --filter @vyonex/backend start:api
+    healthCheckPath: /api/v1/health
+    autoDeploy: false
+    envVars:
+      - key: NODE_ENV
+        value: staging
+      - key: PORT
+        value: "5000"
+      - key: API_PREFIX
+        value: /api/v1
+      - key: RAZORPAY_MODE
+        value: test
+      - key: ADMIN_MFA_REQUIRED
+        value: "true"
+      - key: STORAGE_PROVIDER
+        value: cloudinary
+      - key: CLOUDINARY_FOLDER_PREFIX
+        value: vyonex-staging
+      - key: ENABLE_IN_PROCESS_WORKERS
+        value: "true"
+      - key: MAX_VIDEO_SIZE_MB
+        value: "95"
+      - key: MAX_IMAGE_SIZE_MB
+        value: "10"
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: ADMIN_INVITE_CODE
+        sync: false
+      - key: SEED_ADMIN_EMAIL
+        sync: false
+      - key: SEED_ADMIN_PASSWORD
+        sync: false
+      - key: CLIENT_ORIGINS
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: RAZORPAY_PLAN_ID_MONTHLY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM_ADDRESS
+        sync: false
+      - key: EMAIL_FROM_NAME
+        value: VYONEX Staging
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CLIENT_EMAIL
+        sync: false
+      - key: FIREBASE_PRIVATE_KEY
+        sync: false
+
+  # Paid Upgrade Option ($7/mo Starter Worker): deploy worker.ts separately for cron sweeps
+  # (reward expiry, stale clip recovery, due DPDP deletion anonymization, lead reminders)
+  # when upgrading beyond Render Free, and set ENABLE_IN_PROCESS_WORKERS=false above.
+  # - type: worker
+  #   name: vyonex-staging-worker
+  #   runtime: node
+  #   plan: starter
+  #   region: singapore
+  #   buildCommand: corepack enable && corepack prepare pnpm@9.15.4 --activate && pnpm install --frozen-lockfile && pnpm --filter @vyonex/backend... build
+  #   startCommand: pnpm --filter @vyonex/backend start:worker

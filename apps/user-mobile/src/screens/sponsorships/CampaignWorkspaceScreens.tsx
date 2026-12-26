@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
   Modal,
   Platform,
   RefreshControl,
@@ -27,7 +26,7 @@ import {
   SocialPlatform,
 } from '@vyonex/shared-types';
 import { formatCurrencyInr } from '@vyonex/shared-utils';
-import { VBadge, VButton, VCard, VEmptyState, VHeader, VInput } from '../../components/ui';
+import { VBadge, VButton, VCard, VEmptyState, VHeader, VHeroBanner, VInput, useVToast } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { userApi } from '../../lib/api';
@@ -38,8 +37,10 @@ export const CampaignWorkspaceScreen: React.FC<{
   onBack: () => void;
   onOpenSubmission: (collaborationId: string, deliverableId?: string) => void;
   onOpenPayments: () => void;
-}> = ({ collaborationId, onBack, onOpenSubmission, onOpenPayments }) => {
+  onOpenChat?: (conversationId: string) => void;
+}> = ({ collaborationId, onBack, onOpenSubmission, onOpenPayments, onOpenChat }) => {
   const { theme } = useTheme();
+  const { showToast } = useVToast();
   const [collab, setCollab] = useState<CampaignCollaborationItem | null>(null);
   const [agreement, setAgreement] = useState<CampaignAgreementItem | null>(null);
   const [deliverables, setDeliverables] = useState<CampaignDeliverableItem[]>([]);
@@ -151,6 +152,20 @@ export const CampaignWorkspaceScreen: React.FC<{
                 />
               )}
             </View>
+            {onOpenChat && (
+              <VButton
+                title="Open Sponsorship Chat"
+                variant="outline"
+                onPress={async () => {
+                  try {
+                    const conv = await userApi.sponsorships.openCollaborationChat(collaborationId);
+                    onOpenChat(conv.data.id);
+                  } catch (err) {
+                    showToast('Chat Unavailable', err instanceof Error ? err.message : 'Unable to open chat', 'error');
+                  }
+                }}
+              />
+            )}
             {myRole === 'BRAND' && collab.status === 'ACTIVE' && (
               <VButton title="Mark Collaboration Completed" variant="secondary" onPress={() => void handleCompleteCollab()} />
             )}
@@ -264,12 +279,14 @@ export const ContentSubmissionScreen: React.FC<{
   onBack: () => void;
 }> = ({ collaborationId, initialDeliverableId, onBack }) => {
   const { theme } = useTheme();
+  const { showToast } = useVToast();
   const [deliverables, setDeliverables] = useState<CampaignDeliverableItem[]>([]);
   const [submissions, setSubmissions] = useState<CampaignSubmissionItem[]>([]);
   const [myRole, setMyRole] = useState<'BRAND' | 'CREATOR'>('CREATOR');
   const [selectedDelivId, setSelectedDelivId] = useState(initialDeliverableId ?? '');
   const [submissionType, setSubmissionType] = useState<'VIDEO' | 'IMAGE' | 'DOCUMENT' | 'EXTERNAL_LINK'>('EXTERNAL_LINK');
   const [mediaUrl, setMediaUrl] = useState('');
+  const [linkedVideoId, setLinkedVideoId] = useState('');
   const [caption, setCaption] = useState('');
   const [feedback, setFeedback] = useState('');
   const [loading, setLoading] = useState(true);
@@ -329,30 +346,54 @@ export const ContentSubmissionScreen: React.FC<{
 
   const handleSubmitContent = async () => {
     if (!selectedDelivId || mediaUrl.trim().length < 5) {
-      Alert.alert('Missing Details', 'Select a deliverable and upload media or paste a valid URL.');
+      showToast('Missing Details', 'Select a deliverable and upload media or paste a valid URL.', 'warning');
       return;
     }
-    await userApi.sponsorships.submitContent(collaborationId, {
-      deliverableId: selectedDelivId,
-      submissionType,
-      mediaUrl: mediaUrl.trim(),
-      caption: caption.trim() || undefined,
-    });
-    setMediaUrl('');
-    setCaption('');
-    await load();
+    try {
+      await userApi.sponsorships.submitContent(collaborationId, {
+        deliverableId: selectedDelivId,
+        submissionType,
+        mediaUrl: mediaUrl.trim(),
+        linkedVideoId: linkedVideoId.trim() || undefined,
+        caption: caption.trim() || undefined,
+      });
+      setMediaUrl('');
+      setLinkedVideoId('');
+      setCaption('');
+      await load();
+    } catch (err) {
+      showToast('Submission Blocked', err instanceof Error ? err.message : 'Unable to submit deliverable', 'error');
+    }
   };
 
   const handleReview = async (
     submissionId: string,
     reviewStatus: 'APPROVED' | 'REVISION_REQUESTED' | 'REJECTED',
   ) => {
-    await userApi.sponsorships.reviewSubmission(submissionId, {
-      reviewStatus,
-      reviewFeedback: feedback.trim() || undefined,
-    });
-    setFeedback('');
-    await load();
+    if (reviewStatus !== 'APPROVED' && feedback.trim().length < 5) {
+      showToast('Feedback Required', 'Enter at least 5 characters explaining revision or rejection.', 'warning');
+      return;
+    }
+    try {
+      await userApi.sponsorships.reviewSubmission(submissionId, {
+        reviewStatus,
+        reviewFeedback: feedback.trim() || undefined,
+      });
+      setFeedback('');
+      await load();
+    } catch (err) {
+      showToast('Review Error', err instanceof Error ? err.message : 'Unable to review', 'error');
+    }
+  };
+
+  const handlePublishToPlatform = async (submissionId: string) => {
+    try {
+      await userApi.sponsorships.publishSubmissionToPlatform(submissionId);
+      showToast('Published', 'Sponsored deliverable passed moderation and is marked published.', 'success');
+      await load();
+    } catch (err) {
+      showToast('Moderation Gate', err instanceof Error ? err.message : 'Super Admin video approval required first.', 'warning');
+    }
   };
 
   return (
@@ -388,6 +429,7 @@ export const ContentSubmissionScreen: React.FC<{
             </View>
             <VButton title="Pick Video / Image from Device" variant="outline" loading={uploading} onPress={() => void handlePickAndUpload()} />
             <VInput label="Or Paste Content / Preview URL *" value={mediaUrl} onChangeText={setMediaUrl} placeholder="https://..." />
+            <VInput label="Linked VYONEX Video ID (required for public feed release)" value={linkedVideoId} onChangeText={setLinkedVideoId} placeholder="24-char Video ID (optional)" />
             <VInput label="Caption / Notes" value={caption} onChangeText={setCaption} multiline />
             <VButton title="Submit Content for Brand Approval" onPress={() => void handleSubmitContent()} />
           </VCard>
@@ -408,8 +450,27 @@ export const ContentSubmissionScreen: React.FC<{
               <VBadge label={s.reviewStatus} tone={s.reviewStatus === 'APPROVED' ? 'success' : 'warning'} />
             </View>
             <Text style={{ fontSize: 12, color: theme.secondary }}>{s.mediaUrl}</Text>
+            {s.linkedVideoId && (
+              <Text style={{ fontSize: 11, color: theme.textSecondary }}>
+                VYONEX Video: {s.linkedVideoId} · Moderation Status: {s.linkedVideoStatus || 'PENDING'}
+              </Text>
+            )}
+            {s.adminModerationStatus && s.adminModerationStatus !== 'PENDING' && (
+              <VBadge label={`Admin: ${s.adminModerationStatus}`} tone={s.adminModerationStatus === 'APPROVED' ? 'success' : 'danger'} />
+            )}
+            {s.publishedToPlatformAt && (
+              <VBadge label="Published on Platform" tone="success" />
+            )}
             {s.caption && <Text style={{ fontSize: 12, color: theme.textSecondary }}>{s.caption}</Text>}
             {s.reviewFeedback && <Text style={{ fontSize: 12, color: theme.danger }}>Feedback: {s.reviewFeedback}</Text>}
+            {s.reviewStatus === 'APPROVED' && !s.publishedToPlatformAt && (
+              <VButton
+                title="Verify Video Moderation & Publish"
+                variant="secondary"
+                onPress={() => void handlePublishToPlatform(s.id)}
+                style={{ height: 36 }}
+              />
+            )}
             {myRole === 'BRAND' && s.reviewStatus === 'SUBMITTED' && (
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <VButton title="Approve" onPress={() => void handleReview(s.id, 'APPROVED')} style={{ flex: 1, height: 36 }} />
@@ -465,31 +526,76 @@ export const CampaignAnalyticsScreen: React.FC<{
           onBack={onBack}
         />
 
+        <VHeroBanner
+          tone={mode === 'creator' ? 'violet' : 'navy'}
+          eyebrow={mode === 'creator' ? 'CREATOR PERFORMANCE' : 'SPONSOR ROI & ATTRIBUTION'}
+          title={mode === 'creator' ? 'Creator Analytics' : 'Brand Campaign Analytics'}
+          subtitle="Gateway/Admin-verified totals are strictly separated from manual external records."
+          icon="analytics-outline"
+        />
+
         {creatorStats && (
-          <VCard style={{ gap: 10 }}>
-            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>Performance & Earnings Breakdown</Text>
-            <Text style={styles.metricLine}>Applied: {creatorStats.totalCampaignsApplied} · Accepted: {creatorStats.applicationsAccepted} ({creatorStats.applicationSuccessRate}%)</Text>
-            <Text style={styles.metricLine}>Active Collabs: {creatorStats.activeCollaborations} · Completed: {creatorStats.completedCampaigns}</Text>
-            <Text style={styles.metricLine}>Verified Paid Earnings: {formatCurrencyInr(creatorStats.verifiedPaidEarnings)}</Text>
-            <Text style={styles.metricLine}>Manual / External Recorded Earnings: {formatCurrencyInr(creatorStats.recordedManualEarnings)}</Text>
-            <Text style={styles.metricLine}>Pending Payments: {formatCurrencyInr(creatorStats.pendingPayments)}</Text>
-            <Text style={styles.metricLine}>Submissions: {creatorStats.approvedSubmissions}/{creatorStats.totalSubmissions} approved</Text>
-            <Text style={styles.metricLine}>Referral Clicks: {creatorStats.referralClicks} · Conversions: {creatorStats.referralConversions}</Text>
-            <Text style={styles.metricLine}>Approved Commissions: {formatCurrencyInr(creatorStats.commissionEarningsApprovedOrPaid)} (Pending: {formatCurrencyInr(creatorStats.commissionEarningsPending)})</Text>
-          </VCard>
+          <View style={{ gap: 10 }}>
+            <View style={styles.kpiGrid}>
+              <VCard style={styles.kpiBox}>
+                <Text style={{ fontSize: 20, fontWeight: '800', color: '#16A34A' }}>{formatCurrencyInr(creatorStats.verifiedPaidEarnings)}</Text>
+                <Text style={{ fontSize: 11, color: theme.textSecondary }}>Verified Paid Earnings</Text>
+              </VCard>
+              <VCard style={styles.kpiBox}>
+                <Text style={{ fontSize: 20, fontWeight: '800', color: '#356DF3' }}>{formatCurrencyInr(creatorStats.recordedManualEarnings)}</Text>
+                <Text style={{ fontSize: 11, color: theme.textSecondary }}>Manual External Recorded</Text>
+              </VCard>
+              <VCard style={styles.kpiBox}>
+                <Text style={{ fontSize: 20, fontWeight: '800', color: '#D97706' }}>{formatCurrencyInr(creatorStats.pendingPayments)}</Text>
+                <Text style={{ fontSize: 11, color: theme.textSecondary }}>Pending Payouts</Text>
+              </VCard>
+              <VCard style={styles.kpiBox}>
+                <Text style={{ fontSize: 20, fontWeight: '800', color: '#8055E8' }}>{creatorStats.applicationSuccessRate}%</Text>
+                <Text style={{ fontSize: 11, color: theme.textSecondary }}>Acceptance ({creatorStats.applicationsAccepted}/{creatorStats.totalCampaignsApplied})</Text>
+              </VCard>
+            </View>
+            <VCard style={{ gap: 8 }}>
+              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>Deliverables &amp; Affiliates</Text>
+              <Text style={{ fontSize: 13, color: theme.textSecondary }}>Active Collabs: {creatorStats.activeCollaborations} · Completed: {creatorStats.completedCampaigns}</Text>
+              <Text style={{ fontSize: 13, color: theme.textSecondary }}>Approved Deliverables: {creatorStats.approvedSubmissions}/{creatorStats.totalSubmissions}</Text>
+              <Text style={{ fontSize: 13, color: theme.textSecondary }}>Referral Clicks: {creatorStats.referralClicks} · Valid Conversions: {creatorStats.referralConversions}</Text>
+              <Text style={{ fontSize: 13, color: theme.textPrimary, fontWeight: '600' }}>
+                Approved Commissions: {formatCurrencyInr(creatorStats.commissionEarningsApprovedOrPaid)} (Pending/Disputed: {formatCurrencyInr(creatorStats.commissionEarningsPending)})
+              </Text>
+            </VCard>
+          </View>
         )}
 
         {brandStats && (
-          <VCard style={{ gap: 10 }}>
-            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>Brand Campaign Overview</Text>
-            <Text style={styles.metricLine}>Total Campaigns: {brandStats.totalCampaigns} · Active: {brandStats.activeCampaigns} · Completed: {brandStats.completedCampaigns}</Text>
-            <Text style={styles.metricLine}>Applicants: {brandStats.totalApplicants} · Shortlisted: {brandStats.shortlistedCreators} · Accepted: {brandStats.acceptedCreators}</Text>
-            <Text style={styles.metricLine}>Deliverables Approved: {brandStats.approvedDeliverables}/{brandStats.totalDeliverables}</Text>
-            <Text style={styles.metricLine}>Committed Expenditure: {formatCurrencyInr(brandStats.totalCommittedExpenditure)} · Paid: {formatCurrencyInr(brandStats.verifiedPaidExpenditure)}</Text>
-            <Text style={styles.metricLine}>Verified Creator Reach: {brandStats.verifiedCreatorReach.toLocaleString()}</Text>
-            <Text style={styles.metricLine}>Self-Reported Creator Reach: {brandStats.recordedSelfReportedCreatorReach.toLocaleString()}</Text>
-            <Text style={styles.metricLine}>Referral Conversions: {brandStats.referralConversions}</Text>
-          </VCard>
+          <View style={{ gap: 10 }}>
+            <View style={styles.kpiGrid}>
+              <VCard style={styles.kpiBox}>
+                <Text style={{ fontSize: 20, fontWeight: '800', color: '#16A34A' }}>{formatCurrencyInr(brandStats.verifiedPaidExpenditure)}</Text>
+                <Text style={{ fontSize: 11, color: theme.textSecondary }}>Verified Paid Spend</Text>
+              </VCard>
+              <VCard style={styles.kpiBox}>
+                <Text style={{ fontSize: 20, fontWeight: '800', color: '#356DF3' }}>{formatCurrencyInr(brandStats.manualRecordedExpenditure ?? 0)}</Text>
+                <Text style={{ fontSize: 11, color: theme.textSecondary }}>Manual External Spend</Text>
+              </VCard>
+              <VCard style={styles.kpiBox}>
+                <Text style={{ fontSize: 20, fontWeight: '800', color: '#8055E8' }}>{brandStats.campaignEnquiriesCount ?? 0}</Text>
+                <Text style={{ fontSize: 11, color: theme.textSecondary }}>CRM Enquiries ({brandStats.campaignLeadConversionsCount ?? 0} Won)</Text>
+              </VCard>
+              <VCard style={styles.kpiBox}>
+                <Text style={{ fontSize: 20, fontWeight: '800', color: '#D97706' }}>{formatCurrencyInr(brandStats.pendingPaymentsExpenditure ?? 0)}</Text>
+                <Text style={{ fontSize: 11, color: theme.textSecondary }}>Pending Settlements</Text>
+              </VCard>
+            </View>
+            <VCard style={{ gap: 8 }}>
+              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>Campaign Pipeline &amp; Reach</Text>
+              <Text style={{ fontSize: 13, color: theme.textSecondary }}>Campaigns: {brandStats.totalCampaigns} Total · {brandStats.activeCampaigns} Active · {brandStats.completedCampaigns} Completed</Text>
+              <Text style={{ fontSize: 13, color: theme.textSecondary }}>Creators: {brandStats.acceptedCreators} Accepted · {brandStats.shortlistedCreators} Shortlisted · {brandStats.totalApplicants} Applicants</Text>
+              <Text style={{ fontSize: 13, color: theme.textSecondary }}>Deliverables Approved: {brandStats.approvedDeliverables}/{brandStats.totalDeliverables}</Text>
+              <Text style={{ fontSize: 13, color: theme.textSecondary }}>Committed: {formatCurrencyInr(brandStats.totalCommittedExpenditure)} · Refunded: {formatCurrencyInr(brandStats.refundedExpenditure ?? 0)}</Text>
+              <Text style={{ fontSize: 13, color: theme.textSecondary }}>Verified Creator Reach: {brandStats.verifiedCreatorReach.toLocaleString()} (Self-Reported: {brandStats.recordedSelfReportedCreatorReach.toLocaleString()})</Text>
+              <Text style={{ fontSize: 13, color: theme.textPrimary, fontWeight: '600' }}>Affiliate Conversions: {brandStats.referralConversions}</Text>
+            </VCard>
+          </View>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -499,6 +605,7 @@ export const CampaignAnalyticsScreen: React.FC<{
 /* 4. Affiliate Dashboard Screen */
 export const AffiliateDashboardScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const { theme } = useTheme();
+  const { showToast } = useVToast();
   const [links, setLinks] = useState<AffiliateLinkItem[]>([]);
   const [commissions, setCommissions] = useState<AffiliateCommissionItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -521,7 +628,7 @@ export const AffiliateDashboardScreen: React.FC<{ onBack: () => void }> = ({ onB
   const handleDispute = async (commissionId: string) => {
     await userApi.sponsorships.disputeCommission(commissionId, 'Creator requested audit review of attributed conversion.');
     await load();
-    Alert.alert('Dispute Logged', 'Super Admin will review this commission.');
+    showToast('Dispute Logged', 'Super Admin will review this commission.', 'info');
   };
 
   return (
@@ -544,7 +651,7 @@ export const AffiliateDashboardScreen: React.FC<{ onBack: () => void }> = ({ onB
                   variant="outline"
                   onPress={async () => {
                     await Clipboard.setStringAsync(l.referralUrl);
-                    Alert.alert('Copied', l.referralUrl);
+                    showToast('Copied', 'Affiliate referral link copied to clipboard.', 'success');
                   }}
                   style={{ height: 30, paddingHorizontal: 10 }}
                 />
@@ -587,12 +694,16 @@ export const AffiliateDashboardScreen: React.FC<{ onBack: () => void }> = ({ onB
 /* 5. Campaign Payment History Screen */
 export const CampaignPaymentHistoryScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const { theme } = useTheme();
+  const { showToast } = useVToast();
   const { user } = useAuth();
   const [payments, setPayments] = useState<CampaignPaymentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [extModal, setExtModal] = useState<CampaignPaymentItem | null>(null);
   const [extRef, setExtRef] = useState('');
   const [extNote, setExtNote] = useState('');
+  const [refundTarget, setRefundTarget] = useState<CampaignPaymentItem | null>(null);
+  const [refundAmt, setRefundAmt] = useState('');
+  const [refundReason, setRefundReason] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -610,7 +721,7 @@ export const CampaignPaymentHistoryScreen: React.FC<{ onBack: () => void }> = ({
 
   const handleRecordExternalPaid = async () => {
     if (!extModal || extRef.trim().length < 4) {
-      Alert.alert('Reference Required', 'External manual settlement requires a transaction reference.');
+      showToast('Reference Required', 'External manual settlement requires a transaction reference.', 'warning');
       return;
     }
     await userApi.sponsorships.updatePaymentRecord(extModal.id, {
@@ -657,34 +768,82 @@ export const CampaignPaymentHistoryScreen: React.FC<{ onBack: () => void }> = ({
                 {p.externalReference && (
                   <Text style={{ fontSize: 11, color: theme.secondary }}>Ref: {p.externalReference}</Text>
                 )}
-                {isBrand && p.status !== 'PAID' && (
-                  <VButton
-                    title="Record Manual External Payment"
-                    variant="outline"
-                    onPress={() => setExtModal(p)}
-                    style={{ height: 36 }}
-                  />
+                {Number(p.refundedAmount || 0) > 0 && (
+                  <Text style={{ fontSize: 11, color: theme.danger }}>
+                    Refunded / Requested: {formatCurrencyInr(Number(p.refundedAmount || 0))} {p.refundReason ? `(${p.refundReason})` : ''}
+                  </Text>
                 )}
-                {!isBrand && p.status !== 'PAID' && p.status !== 'DISPUTED' && (
-                  <VButton
-                    title="Dispute Payment"
-                    variant="outline"
-                    onPress={async () => {
-                      await userApi.sponsorships.updatePaymentRecord(p.id, {
-                        status: 'DISPUTED',
-                        note: 'Creator flagged payment delay for admin review.',
-                        disputeReason: 'Settlement delay',
-                      });
-                      await load();
-                    }}
-                    style={{ height: 36 }}
-                  />
-                )}
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {isBrand && p.status !== 'PAID' && p.status !== 'REFUNDED' && (
+                    <VButton
+                      title="Record Manual External Payment"
+                      variant="outline"
+                      onPress={() => setExtModal(p)}
+                      style={{ flex: 1, height: 36 }}
+                    />
+                  )}
+                  {isBrand && ['PAID', 'PROCESSING', 'PENDING'].includes(p.status) && (
+                    <VButton
+                      title="Request Refund"
+                      variant="outline"
+                      onPress={() => {
+                        setRefundTarget(p);
+                        setRefundAmt(String(p.agreedAmount));
+                        setRefundReason('');
+                      }}
+                      style={{ height: 36, paddingHorizontal: 10 }}
+                    />
+                  )}
+                  {!isBrand && p.status !== 'PAID' && p.status !== 'DISPUTED' && p.status !== 'REFUNDED' && (
+                    <VButton
+                      title="Dispute Payment"
+                      variant="outline"
+                      onPress={async () => {
+                        await userApi.sponsorships.updatePaymentRecord(p.id, {
+                          status: 'DISPUTED',
+                          note: 'Creator flagged payment delay for admin review.',
+                          disputeReason: 'Settlement delay',
+                        });
+                        await load();
+                      }}
+                      style={{ flex: 1, height: 36 }}
+                    />
+                  )}
+                </View>
               </VCard>
             );
           })
         )}
       </ScrollView>
+
+      <Modal visible={Boolean(refundTarget)} transparent animationType="slide" onRequestClose={() => setRefundTarget(null)}>
+        <View style={styles.modalBackdrop}>
+          <VCard style={{ width: '90%', gap: 10 }}>
+            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>Request Sponsorship Refund</Text>
+            <VInput label="Refund Amount (INR)" keyboardType="numeric" value={refundAmt} onChangeText={setRefundAmt} />
+            <VInput label="Reason *" value={refundReason} onChangeText={setRefundReason} placeholder="Explain cancellation or deliverable issue..." />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <VButton title="Cancel" variant="outline" onPress={() => setRefundTarget(null)} style={{ flex: 1 }} />
+              <VButton
+                title="Submit Request"
+                onPress={async () => {
+                  if (!refundTarget || refundReason.trim().length < 5) {
+                    showToast('Reason Required', 'Enter at least 5 characters explaining the refund request.', 'warning');
+                    return;
+                  }
+                  await userApi.sponsorships.requestPaymentRefund(refundTarget.id, {
+                    refundAmountInr: Number(refundAmt) || undefined,
+                    reason: refundReason.trim(),
+                  });
+                  setRefundTarget(null);
+                  await load();
+                }}
+                style={{ flex: 1 }}
+              />
+            </View>
+          </VCard>
+        </View>
+      </Modal>
 
       <Modal visible={Boolean(extModal)} transparent animationType="slide" onRequestClose={() => setExtModal(null)}>
         <View style={styles.modalBackdrop}>
@@ -720,7 +879,8 @@ const styles = StyleSheet.create({
   },
   wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1 },
-  metricLine: { fontSize: 13, color: '#334155' },
+  kpiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  kpiBox: { width: '48%', gap: 4 },
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(20, 33, 61, 0.55)',

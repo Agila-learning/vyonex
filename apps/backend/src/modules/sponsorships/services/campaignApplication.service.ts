@@ -43,10 +43,11 @@ const ACTIVE_APP_STATUSES: CampaignApplicationStatus[] = [
 ];
 
 const BRAND_TRANSITIONS: Record<CampaignApplicationStatus, CampaignApplicationStatus[]> = {
-  SUBMITTED: ['UNDER_REVIEW', 'SHORTLISTED', 'NEGOTIATION', 'ACCEPTED', 'REJECTED'],
-  UNDER_REVIEW: ['SHORTLISTED', 'NEGOTIATION', 'ACCEPTED', 'REJECTED'],
-  SHORTLISTED: ['NEGOTIATION', 'ACCEPTED', 'REJECTED'],
-  NEGOTIATION: ['ACCEPTED', 'REJECTED'],
+  SUBMITTED: ['UNDER_REVIEW', 'SHORTLISTED', 'NEGOTIATION', 'OFFER_SENT', 'ACCEPTED', 'REJECTED'],
+  UNDER_REVIEW: ['SHORTLISTED', 'NEGOTIATION', 'OFFER_SENT', 'ACCEPTED', 'REJECTED'],
+  SHORTLISTED: ['NEGOTIATION', 'OFFER_SENT', 'ACCEPTED', 'REJECTED'],
+  NEGOTIATION: ['OFFER_SENT', 'ACCEPTED', 'REJECTED'],
+  OFFER_SENT: ['ACCEPTED', 'REJECTED'],
   ACCEPTED: [],
   REJECTED: [],
   WITHDRAWN: [],
@@ -194,6 +195,7 @@ function toAgreementDTO(doc: CampaignAgreementDocument): CampaignAgreementItem {
     brandCompanyName: doc.brandCompanyName,
     creatorUserId: doc.creatorUserId.toString(),
     creatorDisplayName: doc.creatorDisplayName,
+    agreementVersion: doc.agreementVersion ?? 1,
     finalCompensation: doc.finalCompensation,
     currency: doc.currency,
     compensationType: doc.compensationType,
@@ -201,11 +203,13 @@ function toAgreementDTO(doc: CampaignAgreementDocument): CampaignAgreementItem {
     startDate: doc.startDate?.toISOString(),
     endDate: doc.endDate?.toISOString(),
     contentRequirements: doc.contentRequirements,
+    ownershipAndUsageRights: doc.ownershipAndUsageRights,
     approvalRequirements: doc.approvalRequirements,
     cancellationTerms: doc.cancellationTerms,
     disclaimerNote: doc.disclaimerNote,
     brandAcceptedAt: doc.brandAcceptedAt.toISOString(),
-    creatorAcceptedAt: doc.creatorAcceptedAt.toISOString(),
+    creatorAcceptedAt: doc.creatorAcceptedAt?.toISOString(),
+    isFullyAccepted: Boolean(doc.brandAcceptedAt && doc.creatorAcceptedAt),
     createdAt: doc.createdAt.toISOString(),
   };
 }
@@ -229,9 +233,13 @@ async function provisionCollaborationAndPayment(params: {
   if (existing) return existing;
 
   const config = await getOrCreateSponsorshipConfig();
-  const commissionAmount =
-    Math.round(params.agreedCompensation * (config.platformCommissionPercent / 100) * 100) / 100;
-  const netCreatorAmount = Math.max(0, Math.round((params.agreedCompensation - commissionAmount) * 100) / 100);
+  const agreedAmountPaise = Math.max(0, Math.round(params.agreedCompensation * 100));
+  const platformCommissionPaise = Math.round(
+    (agreedAmountPaise * Math.round(config.platformCommissionPercent * 100)) / 10000,
+  );
+  const netCreatorAmountPaise = Math.max(0, agreedAmountPaise - platformCommissionPaise);
+  const commissionAmount = platformCommissionPaise / 100;
+  const netCreatorAmount = netCreatorAmountPaise / 100;
 
   const collab = await CampaignCollaborationModel.create({
     campaignId: params.campaignId,
@@ -275,6 +283,9 @@ async function provisionCollaborationAndPayment(params: {
     agreedAmount: params.agreedCompensation,
     platformCommissionAmount: commissionAmount,
     netCreatorAmount,
+    agreedAmountPaise,
+    platformCommissionPaise,
+    netCreatorAmountPaise,
     currency: params.currency,
     status: 'NOT_INITIATED',
     paymentProvider: 'NONE',
@@ -486,6 +497,20 @@ export const campaignApplicationService = {
       );
     }
 
+    // DEF-S5-03: Direct sponsor acceptance MUST NOT skip creator explicit agreement confirmation
+    if (input.status === 'ACCEPTED') {
+      const existingNeg = await CampaignNegotiationModel.findOne({ applicationId: appDoc._id });
+      const existingAg = existingNeg
+        ? await CampaignAgreementModel.findOne({ negotiationId: existingNeg._id })
+        : null;
+      if (!existingNeg?.creatorAcceptedTerms || !existingAg?.creatorAcceptedAt) {
+        throw new BadRequestError(
+          'Explicit creator agreement acceptance is required before finalizing ACCEPTED status. Send an offer (OFFER_SENT) or complete negotiation.',
+          'CREATOR_ACCEPTANCE_REQUIRED',
+        );
+      }
+    }
+
     appDoc.status = input.status;
     if (input.brandNotes !== undefined) appDoc.brandNotes = input.brandNotes;
     if (input.rejectionReason !== undefined) appDoc.rejectionReason = input.rejectionReason;
@@ -501,10 +526,11 @@ export const campaignApplicationService = {
     });
     await appDoc.save();
 
-    if (input.status === 'NEGOTIATION' || input.status === 'ACCEPTED') {
-      const existingNeg = await CampaignNegotiationModel.findOne({ applicationId: appDoc._id });
-      if (!existingNeg) {
-        const neg = await CampaignNegotiationModel.create({
+    if (input.status === 'NEGOTIATION' || input.status === 'OFFER_SENT') {
+      const now = new Date();
+      let neg = await CampaignNegotiationModel.findOne({ applicationId: appDoc._id });
+      if (!neg) {
+        neg = await CampaignNegotiationModel.create({
           campaignId: campaign._id,
           applicationId: appDoc._id,
           brandUserId: campaign.brandUserId,
@@ -513,50 +539,47 @@ export const campaignApplicationService = {
           currency: appDoc.currency,
           currentDeliverables: appDoc.expectedDeliverables,
           currentDeadline: campaign.endDate,
-          status: input.status === 'ACCEPTED' ? 'AGREED' : 'OPEN',
-          brandAcceptedTerms: input.status === 'ACCEPTED',
-          creatorAcceptedTerms: input.status === 'ACCEPTED',
-          brandAcceptedAt: input.status === 'ACCEPTED' ? new Date() : undefined,
-          creatorAcceptedAt: input.status === 'ACCEPTED' ? new Date() : undefined,
+          status: 'OPEN',
+          brandAcceptedTerms: input.status === 'OFFER_SENT',
+          creatorAcceptedTerms: false,
+          brandAcceptedAt: input.status === 'OFFER_SENT' ? now : undefined,
           revisions: [],
         });
+      } else if (input.status === 'OFFER_SENT' && neg.status === 'OPEN') {
+        neg.brandAcceptedTerms = true;
+        neg.brandAcceptedAt = neg.brandAcceptedAt ?? now;
+        await neg.save();
+      }
 
-        if (input.status === 'ACCEPTED') {
-          const [brandProfile, creatorUser, creatorProfile] = await Promise.all([
-            BrandProfileModel.findOne({ userId: campaign.brandUserId }).lean(),
-            UserModel.findById(appDoc.creatorUserId).select('fullName').lean(),
-            CreatorProfileModel.findOne({ userId: appDoc.creatorUserId }).lean(),
-          ]);
-          const agreement = await CampaignAgreementModel.create({
+      if (input.status === 'OFFER_SENT') {
+        const [brandProfile, brandUser, creatorUser, creatorProfile] = await Promise.all([
+          BrandProfileModel.findOne({ userId: campaign.brandUserId }).lean(),
+          UserModel.findById(campaign.brandUserId).select('fullName businessName').lean(),
+          UserModel.findById(appDoc.creatorUserId).select('fullName').lean(),
+          CreatorProfileModel.findOne({ userId: appDoc.creatorUserId }).lean(),
+        ]);
+
+        const existingAg = await CampaignAgreementModel.findOne({ negotiationId: neg._id });
+        if (!existingAg) {
+          await CampaignAgreementModel.create({
             campaignId: campaign._id,
             negotiationId: neg._id,
             brandUserId: campaign.brandUserId,
-            brandCompanyName: brandProfile?.companyName ?? 'Brand Sponsor',
+            brandCompanyName:
+              brandProfile?.companyName ?? brandUser?.businessName ?? brandUser?.fullName ?? 'Brand Sponsor',
             creatorUserId: appDoc.creatorUserId,
             creatorDisplayName:
               creatorProfile?.displayName ?? creatorUser?.fullName ?? 'Creator',
-            finalCompensation: appDoc.proposedPrice,
-            currency: appDoc.currency,
+            agreementVersion: 1,
+            finalCompensation: neg.currentProposedPrice,
+            currency: neg.currency,
             compensationType: campaign.compensationType,
-            deliverables: appDoc.expectedDeliverables,
+            deliverables: neg.currentDeliverables,
             startDate: campaign.startDate,
-            endDate: campaign.endDate,
+            endDate: neg.currentDeadline ?? campaign.endDate,
             contentRequirements: campaign.guidelines,
-            brandAcceptedAt: new Date(),
-            creatorAcceptedAt: new Date(),
-          });
-
-          await provisionCollaborationAndPayment({
-            campaignId: campaign._id,
-            applicationId: appDoc._id,
-            agreementId: agreement._id,
-            brandUserId: campaign.brandUserId,
-            creatorUserId: appDoc.creatorUserId,
-            agreedCompensation: appDoc.proposedPrice,
-            currency: appDoc.currency,
-            deliverables: appDoc.expectedDeliverables,
-            platform: campaign.platformRequirements[0] ?? 'YOUTUBE',
-            dueDate: campaign.endDate,
+            ownershipAndUsageRights: campaign.ownershipAndUsageRights,
+            brandAcceptedAt: now,
           });
         }
       }
@@ -566,14 +589,149 @@ export const campaignApplicationService = {
       recipientId: appDoc.creatorUserId.toString(),
       actorId: brandUserId,
       type: 'CAMPAIGN_APPLICATION_STATUS',
-      title: `Application Update: ${input.status}`,
-      message: `Your application for "${campaign.title}" is now ${input.status}.`,
+      title: input.status === 'OFFER_SENT' ? 'Formal Sponsorship Offer Received' : `Application Update: ${input.status}`,
+      message:
+        input.status === 'OFFER_SENT'
+          ? `Sponsor extended a formal offer on "${campaign.title}". Review and explicitly accept the agreement to begin.`
+          : `Your application for "${campaign.title}" is now ${input.status}.`,
       entityType: 'CAMPAIGN_APPLICATION',
       entityId: appDoc._id.toString(),
     });
 
     const [hydrated] = await hydrateApplications([appDoc]);
     return hydrated;
+  },
+
+  async respondToDirectOffer(
+    applicationId: string,
+    creatorUserId: string,
+    accept: boolean,
+    note?: string,
+  ): Promise<{
+    application: CampaignApplicationItem;
+    agreement?: CampaignAgreementItem;
+    collaborationId?: string;
+  }> {
+    const appDoc = await CampaignApplicationModel.findById(applicationId);
+    if (!appDoc) throw new NotFoundError('Application not found', 'APPLICATION_NOT_FOUND');
+    if (appDoc.creatorUserId.toString() !== creatorUserId) {
+      throw new ForbiddenError('Only the applicant creator can respond to this offer', 'FORBIDDEN');
+    }
+    if (!['OFFER_SENT', 'NEGOTIATION'].includes(appDoc.status)) {
+      throw new BadRequestError(
+        'No pending sponsorship offer found to accept or decline',
+        'INVALID_OFFER_STATE',
+      );
+    }
+
+    const neg = await CampaignNegotiationModel.findOne({ applicationId: appDoc._id });
+    if (!neg || !neg.brandAcceptedTerms) {
+      throw new BadRequestError(
+        'Brand sponsor has not finalized or accepted offer terms yet',
+        'BRAND_TERMS_NOT_FINALIZED',
+      );
+    }
+
+    const campaign = await SponsorshipCampaignModel.findById(appDoc.campaignId);
+    if (!campaign) throw new NotFoundError('Campaign not found', 'CAMPAIGN_NOT_FOUND');
+
+    const now = new Date();
+    if (!accept) {
+      neg.status = 'DECLINED';
+      await neg.save();
+      appDoc.status = 'REJECTED';
+      appDoc.rejectionReason = note || 'Creator declined sponsorship offer';
+      appDoc.statusHistory.push({
+        status: 'REJECTED',
+        note: appDoc.rejectionReason,
+        changedBy: new mongoose.Types.ObjectId(creatorUserId),
+        changedAt: now,
+      });
+      await appDoc.save();
+      const [hydrated] = await hydrateApplications([appDoc]);
+      return { application: hydrated };
+    }
+
+    neg.creatorAcceptedTerms = true;
+    neg.creatorAcceptedAt = now;
+    neg.status = 'AGREED';
+    await neg.save();
+
+    const [brandProfile, brandUser, creatorUser, creatorProfile] = await Promise.all([
+      BrandProfileModel.findOne({ userId: campaign.brandUserId }).lean(),
+      UserModel.findById(campaign.brandUserId).select('fullName businessName').lean(),
+      UserModel.findById(creatorUserId).select('fullName').lean(),
+      CreatorProfileModel.findOne({ userId: creatorUserId }).lean(),
+    ]);
+
+    let agreement = await CampaignAgreementModel.findOne({ negotiationId: neg._id });
+    if (!agreement) {
+      agreement = await CampaignAgreementModel.create({
+        campaignId: campaign._id,
+        negotiationId: neg._id,
+        brandUserId: campaign.brandUserId,
+        brandCompanyName:
+          brandProfile?.companyName ?? brandUser?.businessName ?? brandUser?.fullName ?? 'Brand',
+        creatorUserId: appDoc.creatorUserId,
+        creatorDisplayName: creatorProfile?.displayName ?? creatorUser?.fullName ?? 'Creator',
+        agreementVersion: 1,
+        finalCompensation: neg.currentProposedPrice,
+        currency: neg.currency,
+        compensationType: campaign.compensationType,
+        deliverables: neg.currentDeliverables,
+        startDate: campaign.startDate,
+        endDate: neg.currentDeadline ?? campaign.endDate,
+        contentRequirements: campaign.guidelines,
+        ownershipAndUsageRights: campaign.ownershipAndUsageRights,
+        brandAcceptedAt: neg.brandAcceptedAt ?? now,
+        creatorAcceptedAt: now,
+      });
+    } else {
+      agreement.agreementVersion = agreement.agreementVersion ?? 1;
+      agreement.finalCompensation = neg.currentProposedPrice;
+      agreement.deliverables = neg.currentDeliverables;
+      agreement.creatorAcceptedAt = now;
+      await agreement.save();
+    }
+
+    appDoc.status = 'ACCEPTED';
+    appDoc.statusHistory.push({
+      status: 'ACCEPTED',
+      note: note || 'Creator explicitly accepted campaign agreement',
+      changedBy: new mongoose.Types.ObjectId(creatorUserId),
+      changedAt: now,
+    });
+    await appDoc.save();
+
+    const collab = await provisionCollaborationAndPayment({
+      campaignId: campaign._id,
+      applicationId: appDoc._id,
+      agreementId: agreement._id,
+      brandUserId: campaign.brandUserId,
+      creatorUserId: appDoc.creatorUserId,
+      agreedCompensation: agreement.finalCompensation,
+      currency: agreement.currency,
+      deliverables: agreement.deliverables,
+      platform: campaign.platformRequirements[0] ?? 'YOUTUBE',
+      dueDate: agreement.endDate,
+    });
+
+    await notificationService.notify({
+      recipientId: campaign.brandUserId.toString(),
+      actorId: creatorUserId,
+      type: 'CAMPAIGN_AGREEMENT_ACCEPTED',
+      title: 'Creator Accepted Sponsorship Agreement',
+      message: `${creatorProfile?.displayName ?? 'Creator'} accepted your offer for "${campaign.title}".`,
+      entityType: 'CAMPAIGN',
+      entityId: campaign._id.toString(),
+    });
+
+    const [hydrated] = await hydrateApplications([appDoc]);
+    return {
+      application: hydrated,
+      agreement: toAgreementDTO(agreement),
+      collaborationId: collab._id.toString(),
+    };
   },
 
   async sendInvitation(
@@ -878,6 +1036,7 @@ export const campaignApplicationService = {
           brandProfile?.companyName ?? brandUser?.businessName ?? brandUser?.fullName ?? 'Brand',
         creatorUserId: neg.creatorUserId,
         creatorDisplayName: creatorProfile?.displayName ?? creatorUser?.fullName ?? 'Creator',
+        agreementVersion: 1,
         finalCompensation: neg.currentProposedPrice,
         currency: neg.currency,
         compensationType: campaign.compensationType,
@@ -885,6 +1044,7 @@ export const campaignApplicationService = {
         startDate: campaign.startDate,
         endDate: neg.currentDeadline ?? campaign.endDate,
         contentRequirements: input.contentRequirements ?? campaign.guidelines,
+        ownershipAndUsageRights: campaign.ownershipAndUsageRights,
         approvalRequirements:
           input.approvalRequirements ??
           'All deliverables must be submitted and approved inside the collaboration workspace.',

@@ -8,7 +8,11 @@ import {
   TranslationLanguageCode,
 } from '@vyonex/shared-types';
 import { AppError } from '../../common/errors/AppError';
-import { getLocalStorageAdapter, getStorageAdapter } from '../../common/storage/storage.factory';
+import {
+  getLocalStorageAdapter,
+  getStorageAdapter,
+  getStorageAdapterForProvider,
+} from '../../common/storage/storage.factory';
 import { getEnv } from '../../config/env';
 import { logger } from '../../config/logger';
 import { notificationService } from '../notifications/notification.service';
@@ -85,6 +89,21 @@ async function resolveVideoToTempFile(
     }
     // Stream copy or direct reference; copy to temp workspace avoids locking source
     await fs.promises.copyFile(absPath, tempVideoPath);
+    return tempVideoPath;
+  }
+
+  if (video.storageProvider === 'cloudinary') {
+    const readUrl = await getStorageAdapterForProvider('cloudinary').getReadUrl(video.storageKey);
+    const res = await fetch(readUrl);
+    if (!res.ok) {
+      throw new AppError({
+        message: `Original video unavailable on Cloudinary (HTTP ${res.status})`,
+        statusCode: 502,
+        code: 'CLOUDINARY_STREAM_UNAVAILABLE',
+      });
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    await fs.promises.writeFile(tempVideoPath, buf);
     return tempVideoPath;
   }
 

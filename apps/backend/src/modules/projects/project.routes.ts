@@ -3,13 +3,16 @@ import multer from 'multer';
 import { z } from 'zod';
 import { PERMISSIONS } from '@vyonex/shared-types';
 import {
+  acceptCommissionAgreementSchema,
   createInvitationSchema,
   createMilestoneSchema,
   createProjectReportSchema,
   createProjectSchema,
   createProjectUpdateSchema,
   createTaskSchema,
+  initiateMilestonePaymentSchema,
   projectDiscoveryQuerySchema,
+  requestMilestoneRefundSchema,
   respondInvitationSchema,
   submitApplicationSchema,
   updateApplicationSchema,
@@ -18,8 +21,14 @@ import {
   updateMilestoneSchema,
   updateProjectSchema,
   updateTaskSchema,
+  verifyMilestonePaymentSchema,
 } from '@vyonex/validation';
+import path from 'path';
 import { BadRequestError } from '../../common/errors/AppError';
+import {
+  ALLOWED_PROJECT_ATTACHMENT_EXTENSIONS,
+  ALLOWED_PROJECT_ATTACHMENT_MIME_TYPES,
+} from '../../common/utils/fileValidation';
 import { validateRequest } from '../../common/middleware/validateRequest';
 import { authenticate, optionalAuthenticate } from '../auth/auth.middleware';
 import { requirePermissions } from '../roles/role.middleware';
@@ -45,25 +54,25 @@ const milestoneParam = z.object({
   milestoneId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid milestone ID'),
 });
 
-const ALLOWED_ATTACHMENT_MIME = new Set([
-  'application/pdf',
-  'text/plain',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-]);
-
 const uploadAttachment = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    if (!ALLOWED_ATTACHMENT_MIME.has(file.mimetype)) {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (!ALLOWED_PROJECT_ATTACHMENT_MIME_TYPES.has(file.mimetype.toLowerCase())) {
       cb(
         new BadRequestError(
           'Unsupported attachment type. Upload PDF, DOC, DOCX, TXT, JPEG, PNG, or WEBP.',
           'INVALID_ATTACHMENT_TYPE',
+        ),
+      );
+      return;
+    }
+    if (!ext || !ALLOWED_PROJECT_ATTACHMENT_EXTENSIONS.has(ext)) {
+      cb(
+        new BadRequestError(
+          `Unsupported file extension "${ext || 'none'}" for project attachments.`,
+          'UNSUPPORTED_EXTENSION',
         ),
       );
       return;
@@ -233,4 +242,48 @@ projectRouter.post(
   authenticate,
   validateRequest({ params: idParam, body: createProjectUpdateSchema }),
   projectController.postUpdate,
+);
+
+// Phase 2 Commission Disclosure, Agreements & Verified Milestone Payments
+projectRouter.get(
+  '/:id/commission-disclosure',
+  authenticate,
+  validateRequest({ params: idParam }),
+  projectController.getCommissionDisclosure,
+);
+projectRouter.post(
+  '/:id/commission-agreement',
+  authenticate,
+  validateRequest({ params: idParam, body: acceptCommissionAgreementSchema }),
+  projectController.acceptCommissionAgreement,
+);
+projectRouter.get(
+  '/:id/commission-agreements',
+  authenticate,
+  validateRequest({ params: idParam }),
+  projectController.listCommissionAgreements,
+);
+projectRouter.get(
+  '/:id/financials',
+  authenticate,
+  validateRequest({ params: idParam }),
+  projectController.getFinancials,
+);
+projectRouter.post(
+  '/:id/milestones/:milestoneId/payments/initiate',
+  authenticate,
+  validateRequest({ params: milestoneParam, body: initiateMilestonePaymentSchema }),
+  projectController.initiateMilestonePayment,
+);
+projectRouter.post(
+  '/:id/milestones/:milestoneId/payments/verify',
+  authenticate,
+  validateRequest({ params: milestoneParam, body: verifyMilestonePaymentSchema }),
+  projectController.verifyMilestonePayment,
+);
+projectRouter.post(
+  '/:id/milestones/:milestoneId/refunds',
+  authenticate,
+  validateRequest({ params: milestoneParam, body: requestMilestoneRefundSchema }),
+  projectController.requestMilestoneRefund,
 );

@@ -1,14 +1,10 @@
-import {
-  acquireDistributedLease,
-  recordWorkerHeartbeat,
-  runMediaCleanupSweep,
-} from './common/workers/workerCoordinator';
+import { runScheduledHousekeeping } from './common/workers/housekeeping.service';
+import { recordWorkerHeartbeat } from './common/workers/workerCoordinator';
 import { connectDatabase, disconnectDatabase } from './config/database';
 import { getEnv } from './config/env';
 import { logger } from './config/logger';
 import { roleService } from './modules/roles/role.service';
 import { ensureDefaultRewardEcosystem } from './modules/rewards/services/rewardSeeds.service';
-import { runRewardExpirySweep } from './modules/rewards/workers/rewardWorker';
 import { entitlementService } from './modules/subscriptions/entitlement.service';
 import { subscriptionService } from './modules/subscriptions/subscription.service';
 import { ensureDefaultTranslationConfig } from './modules/videoTranslations/translationConfig.service';
@@ -21,52 +17,6 @@ import {
 let housekeepingTimer: NodeJS.Timeout | null = null;
 let heartbeatTimer: NodeJS.Timeout | null = null;
 let shuttingDown = false;
-
-async function runScheduledHousekeeping(): Promise<void> {
-  if (shuttingDown) return;
-
-  // Distributed lease guarantees only one worker instance runs scheduled sweeps simultaneously
-  const rewardLease = await acquireDistributedLease('reward_expiry_sweep', 10 * 60_000);
-  if (rewardLease) {
-    try {
-      const res = await runRewardExpirySweep();
-      await recordWorkerHeartbeat({
-        workerKey: 'reward_expiry_worker',
-        status: 'RUNNING',
-        incrementProcessed:
-          res.expiredPointBatches + res.expiredReservations + res.expiredCoupons,
-        metadata: res,
-      });
-    } catch (err) {
-      await recordWorkerHeartbeat({
-        workerKey: 'reward_expiry_worker',
-        status: 'DEGRADED',
-        incrementFailed: 1,
-        lastErrorMessage: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-
-  const mediaLease = await acquireDistributedLease('media_cleanup_sweep', 15 * 60_000);
-  if (mediaLease) {
-    try {
-      const cleanup = await runMediaCleanupSweep();
-      await recordWorkerHeartbeat({
-        workerKey: 'media_cleanup_worker',
-        status: 'RUNNING',
-        incrementProcessed: cleanup.staleDraftsArchived + cleanup.tempDirsCleaned,
-        metadata: cleanup,
-      });
-    } catch (err) {
-      await recordWorkerHeartbeat({
-        workerKey: 'media_cleanup_worker',
-        status: 'DEGRADED',
-        incrementFailed: 1,
-        lastErrorMessage: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-}
 
 async function startWorkerRuntime(): Promise<void> {
   const env = getEnv();
@@ -83,9 +33,9 @@ async function startWorkerRuntime(): Promise<void> {
   startTranslationWorkerLoop();
   await recordWorkerHeartbeat({ workerKey: 'translation_worker', status: 'RUNNING' });
 
-  await runScheduledHousekeeping();
+  await runScheduledHousekeeping({ isShuttingDown: () => shuttingDown });
   housekeepingTimer = setInterval(() => {
-    void runScheduledHousekeeping();
+    void runScheduledHousekeeping({ isShuttingDown: () => shuttingDown });
   }, 60 * 60 * 1000);
   housekeepingTimer.unref?.();
 

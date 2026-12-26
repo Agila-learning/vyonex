@@ -4,6 +4,8 @@ import { BadRequestError } from '../../common/errors/AppError';
 import { sendSuccess } from '../../common/utils/apiResponse';
 import { asyncHandler } from '../../common/utils/asyncHandler';
 import { projectService } from './services/project.service';
+import { projectCommissionService } from './services/projectCommission.service';
+import { projectPaymentService } from './services/projectPayment.service';
 import { projectProposalService } from './services/projectProposal.service';
 import { projectWorkspaceService } from './services/projectWorkspace.service';
 
@@ -155,6 +157,9 @@ export const projectController = {
       status: req.body.status,
       ownerNotes: req.body.ownerNotes,
       requestedInfoMessage: req.body.requestedInfoMessage,
+      acceptCommissionAgreement: req.body.acceptCommissionAgreement,
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
     });
     return sendSuccess(res, updated, 'Application status updated');
   }),
@@ -256,5 +261,78 @@ export const projectController = {
       req.body,
     );
     return sendSuccess(res, update, 'Project update posted', 201);
+  }),
+
+  // --- Phase 2 Commission Agreements & Verified Milestone Payments ---
+  getCommissionDisclosure: asyncHandler(async (req: Request, res: Response) => {
+    const disclosure = await projectCommissionService.getProjectCommissionDisclosure(
+      String(req.params.id),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, disclosure, 'Project commission disclosure retrieved');
+  }),
+
+  acceptCommissionAgreement: asyncHandler(async (req: Request, res: Response) => {
+    const agreement = await projectCommissionService.acceptCommissionAgreement({
+      projectId: String(req.params.id),
+      acceptingUserId: req.auth!.userId,
+      applicationId: req.body.applicationId,
+      participatingUserIds: req.body.participatingUserIds,
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    return sendSuccess(res, agreement, 'Project commission agreement accepted', 201);
+  }),
+
+  listCommissionAgreements: asyncHandler(async (req: Request, res: Response) => {
+    const agreements = await projectCommissionService.listProjectAgreements(
+      String(req.params.id),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, agreements, 'Project commission agreements retrieved');
+  }),
+
+  getFinancials: asyncHandler(async (req: Request, res: Response) => {
+    const summary = await projectPaymentService.getProjectFinancialSummary(
+      String(req.params.id),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, summary, 'Project financial summary retrieved');
+  }),
+
+  initiateMilestonePayment: asyncHandler(async (req: Request, res: Response) => {
+    const result = await projectPaymentService.initiateMilestonePayment({
+      projectId: String(req.params.id),
+      milestoneId: String(req.params.milestoneId),
+      payerUserId: req.auth!.userId,
+      idempotencyKey: req.body.idempotencyKey,
+    });
+    return sendSuccess(res, result, 'Milestone payment initiated', 201);
+  }),
+
+  verifyMilestonePayment: asyncHandler(async (req: Request, res: Response) => {
+    const result = await projectPaymentService.verifyMilestonePaymentCheckout({
+      projectId: String(req.params.id),
+      milestoneId: String(req.params.milestoneId),
+      payerUserId: req.auth!.userId,
+      paymentTransactionId: req.body.paymentTransactionId,
+      razorpayOrderId: req.body.razorpayOrderId,
+      razorpayPaymentId: req.body.razorpayPaymentId,
+      razorpaySignature: req.body.razorpaySignature,
+    });
+    return sendSuccess(res, result, 'Milestone payment verified and commission ledger recorded');
+  }),
+
+  requestMilestoneRefund: asyncHandler(async (req: Request, res: Response) => {
+    const refund = await projectPaymentService.requestRefund({
+      projectId: String(req.params.id),
+      milestoneId: String(req.params.milestoneId),
+      requesterUserId: req.auth!.userId,
+      paymentTransactionId: req.body.paymentTransactionId,
+      refundAmountPaise: req.body.refundAmountPaise,
+      reason: req.body.reason,
+      idempotencyKey: req.body.idempotencyKey,
+    });
+    return sendSuccess(res, refund, 'Milestone refund request submitted', 201);
   }),
 };

@@ -1,25 +1,49 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, RefreshControl, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { NotificationItem } from '@vyonex/shared-types';
-import { VBadge, VButton, VCard, VEmptyState, VHeader } from '../components/ui';
+import { NotificationItem, NotificationPreferences } from '@vyonex/shared-types';
+import { VBadge, VButton, VCard, VCardSkeleton, VEmptyState, VHeader, useVToast } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
 
 export const NotificationsScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const { theme } = useTheme();
+  const { showToast } = useVToast();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const res = await userApi.notifications.list(1, 30);
-      setItems(res.data.items);
+      const [listRes, prefRes] = await Promise.all([
+        userApi.notifications.list(1, 30),
+        userApi.notifications.getPreferences().catch(() => null),
+      ]);
+      setItems(listRes.data.items);
+      if (prefRes) setPrefs(prefRes.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load notifications');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const togglePref = async (key: keyof NotificationPreferences, val: boolean) => {
+    if (!prefs) return;
+    const optimistic = { ...prefs, [key]: val };
+    setPrefs(optimistic);
+    try {
+      const res = await userApi.notifications.updatePreferences({ [key]: val });
+      setPrefs(res.data);
+    } catch (err) {
+      setPrefs(prefs);
+      showToast('Update Failed', err instanceof Error ? err.message : 'Unable to save preference', 'error');
+    }
+  };
 
   useEffect(() => {
     void load();
@@ -33,6 +57,7 @@ export const NotificationsScreen: React.FC<{ onBack: () => void }> = ({ onBack }
   const markAllRead = async () => {
     await userApi.notifications.markAllRead();
     setItems((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    showToast('All Read', 'All notifications marked as read.', 'success');
   };
 
   return (
@@ -46,16 +71,36 @@ export const NotificationsScreen: React.FC<{ onBack: () => void }> = ({ onBack }
           subtitle="Social interactions & moderation updates"
           onBack={onBack}
           rightElement={
-            <VButton
-              title="Mark All Read"
-              variant="outline"
-              onPress={() => void markAllRead()}
-              style={{ height: 34, paddingHorizontal: 10 }}
-            />
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <VButton
+                title="Prefs"
+                variant="outline"
+                onPress={() => setPrefsOpen(true)}
+                style={{ height: 34, paddingHorizontal: 10 }}
+              />
+              <VButton
+                title="Mark All Read"
+                variant="outline"
+                onPress={() => void markAllRead()}
+                style={{ height: 34, paddingHorizontal: 10 }}
+              />
+            </View>
           }
         />
 
-        {items.length === 0 && !loading ? (
+        {error && (
+          <VCard style={{ borderColor: theme.danger, gap: 8 }}>
+            <Text style={{ color: theme.danger, fontSize: 13 }}>{error}</Text>
+            <VButton title="Retry" variant="outline" onPress={() => void load()} />
+          </VCard>
+        )}
+
+        {loading && items.length === 0 ? (
+          <View style={{ gap: 10 }}>
+            <VCardSkeleton />
+            <VCardSkeleton />
+          </View>
+        ) : items.length === 0 && !loading ? (
           <VEmptyState
             icon="notifications-outline"
             title="You are all caught up"
@@ -84,6 +129,46 @@ export const NotificationsScreen: React.FC<{ onBack: () => void }> = ({ onBack }
           ))
         )}
       </ScrollView>
+
+      <Modal visible={prefsOpen} transparent animationType="fade" onRequestClose={() => setPrefsOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <VCard style={{ width: '100%', gap: 10 }}>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: theme.textPrimary }}>
+              Notification Preferences
+            </Text>
+            {prefs ? (
+              <View style={{ gap: 8 }}>
+                {(
+                  [
+                    ['socialInteractions', 'Social & Messages'],
+                    ['projectUpdates', 'Projects & Milestones'],
+                    ['leadAlerts', 'Business CRM & Enquiries'],
+                    ['sponsorshipUpdates', 'Campaigns & Sponsorships'],
+                    ['translationUpdates', 'AI Translation & Dubbing'],
+                    ['rewardUpdates', 'Rewards & Loyalty'],
+                    ['marketingEmails', 'Platform Digest Emails'],
+                  ] as Array<[keyof NotificationPreferences, string]>
+                ).map(([key, label]) => (
+                  <View key={key} style={styles.rowBetween}>
+                    <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>
+                      {label}
+                    </Text>
+                    <Switch value={prefs[key]} onValueChange={(v) => void togglePref(key, v)} />
+                  </View>
+                ))}
+                <Text style={{ color: theme.textMuted, fontSize: 11 }}>
+                  Billing, moderation, and security notifications always remain enabled.
+                </Text>
+              </View>
+            ) : (
+              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                Loading notification preferences...
+              </Text>
+            )}
+            <VButton title="Done" onPress={() => setPrefsOpen(false)} />
+          </VCard>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -93,4 +178,10 @@ const styles = StyleSheet.create({
   scroll: { padding: 16, gap: 10 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   title: { fontSize: 14, fontWeight: '700', flex: 1 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    padding: 20,
+  },
 });

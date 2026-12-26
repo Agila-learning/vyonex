@@ -38,14 +38,45 @@ export function hasAnyPermission(
 
 export function formatLocation(location?: {
   city?: string;
+  district?: string;
   state?: string;
   country?: string;
+  pinCode?: string;
 }): string {
   if (!location) return 'Location not set';
-  const parts = [location.city, location.state, location.country].filter(
+  const parts = [location.city, location.district, location.state, location.country].filter(
     (part): part is string => Boolean(part && part.trim().length > 0),
   );
-  return parts.length > 0 ? parts.join(', ') : 'Location not set';
+  const base = parts.length > 0 ? parts.join(', ') : 'Location not set';
+  return location.pinCode ? `${base} - ${location.pinCode}` : base;
+}
+
+export function isValidIndianPinCode(pinCode?: string): boolean {
+  if (!pinCode) return false;
+  return /^[1-9]\d{5}$/.test(pinCode.trim());
+}
+
+export function isValidIndianPhoneNumber(phone?: string): boolean {
+  if (!phone) return false;
+  return /^(?:\+91|91|0)?[6-9]\d{9}$/.test(phone.replace(/[\s()-]/g, ''));
+}
+
+export function normalizeIndianPhoneNumber(phone: string): string {
+  const digits = phone.replace(/[\s()-]/g, '');
+  if (/^\+91[6-9]\d{9}$/.test(digits)) return digits;
+  if (/^91[6-9]\d{9}$/.test(digits)) return `+${digits}`;
+  if (/^0[6-9]\d{9}$/.test(digits)) return `+91${digits.slice(1)}`;
+  if (/^[6-9]\d{9}$/.test(digits)) return `+91${digits}`;
+  return phone.trim();
+}
+
+export function slugifyBusinessCategory(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, 'and')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 }
 
 export function getInitials(fullName: string): string {
@@ -94,4 +125,71 @@ export function formatDurationSeconds(seconds: number): string {
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+export function rupeesToPaise(amountInr: number): number {
+  if (!Number.isFinite(amountInr) || amountInr < 0) return 0;
+  return Math.round(amountInr * 100);
+}
+
+export function formatPaiseInr(amountPaise: number): string {
+  const safePaise = Math.round(amountPaise);
+  const rupees = safePaise / 100;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: safePaise % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(rupees);
+}
+
+export function calculateProjectCommissionPaise(
+  grossEligibleAmountPaise: number,
+  commissionRateBps: number,
+): {
+  grossPaise: number;
+  commissionBps: number;
+  commissionPaise: number;
+  netOwnerPaise: number;
+} {
+  const grossPaise = Math.max(0, Math.round(grossEligibleAmountPaise));
+  const commissionBps = Math.max(0, Math.min(10000, Math.round(commissionRateBps)));
+  const commissionPaise = Math.round((grossPaise * commissionBps) / 10000);
+  const netOwnerPaise = Math.max(0, grossPaise - commissionPaise);
+  return { grossPaise, commissionBps, commissionPaise, netOwnerPaise };
+}
+
+export function calculateRefundCommissionAdjustmentPaise(params: {
+  originalGrossPaise: number;
+  originalCommissionPaise: number;
+  previouslyRefundedPaise: number;
+  previouslyReversedCommissionPaise: number;
+  refundAmountPaise: number;
+  commissionBps: number;
+}): {
+  refundAmountPaise: number;
+  commissionAdjustmentPaise: number;
+  netOwnerAdjustmentPaise: number;
+  isFullRefund: boolean;
+} {
+  const remainingGross = Math.max(0, params.originalGrossPaise - params.previouslyRefundedPaise);
+  const boundedRefund = Math.min(remainingGross, Math.max(0, Math.round(params.refundAmountPaise)));
+  const remainingCommission = Math.max(
+    0,
+    params.originalCommissionPaise - params.previouslyReversedCommissionPaise,
+  );
+  const isFullRefund = boundedRefund >= remainingGross;
+  const proportionalCommission = isFullRefund
+    ? remainingCommission
+    : Math.min(
+        remainingCommission,
+        Math.round((boundedRefund * Math.max(0, Math.round(params.commissionBps))) / 10000),
+      );
+  const netOwnerAdjustmentPaise = Math.max(0, boundedRefund - proportionalCommission);
+  return {
+    refundAmountPaise: boundedRefund,
+    commissionAdjustmentPaise: proportionalCommission,
+    netOwnerAdjustmentPaise,
+    isFullRefund,
+  };
 }

@@ -22,9 +22,11 @@ import {
   Button,
   Card,
   EmptyState,
+  FilterBar,
   Input,
   Modal,
   Select,
+  Skeleton,
   Table,
   TableColumn,
 } from '../components/ui';
@@ -363,26 +365,44 @@ export const ProjectsManagementPage: React.FC = () => {
 
         {tab === 'projects' && (
           <div className="space-y-4">
-            <div className="grid gap-3 md:grid-cols-3">
-              <div className="md:col-span-2">
-                <Input
-                  placeholder="Search projects by title, summary, or category..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+            <FilterBar
+              searchValue={search}
+              onSearchChange={setSearch}
+              searchPlaceholder="Search projects by title, summary, or category..."
+              quickChips={[
+                { label: 'All', value: '' },
+                { label: 'Published', value: 'PUBLISHED' },
+                { label: 'In Progress', value: 'IN_PROGRESS' },
+                { label: 'Paused', value: 'PAUSED' },
+                { label: 'Completed', value: 'COMPLETED' },
+              ]}
+              selectedQuickChip={statusFilter}
+              onSelectQuickChip={setStatusFilter}
+              activeFilterCount={statusFilter ? 1 : 0}
+              onClearAll={() => {
+                setSearch('');
+                setStatusFilter('');
+              }}
+              onReset={() => setStatusFilter('')}
+              advancedFilters={
+                <Select
+                  label="Project Status"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  options={[
+                    { label: 'All Statuses', value: '' },
+                    ...PROJECT_STATUSES.map((s) => ({ label: s, value: s })),
+                  ]}
                 />
-              </div>
-              <Select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                options={[
-                  { label: 'All Statuses', value: '' },
-                  ...PROJECT_STATUSES.map((s) => ({ label: s, value: s })),
-                ]}
-              />
-            </div>
+              }
+            />
 
             {loading ? (
-              <div className="py-10 text-center text-sm text-slate-500">Loading projects...</div>
+              <div className="space-y-3 py-4">
+                {[1, 2, 3].map((n) => (
+                  <Skeleton key={n} className="h-12 w-full" />
+                ))}
+              </div>
             ) : (
               <Table
                 columns={projectColumns}

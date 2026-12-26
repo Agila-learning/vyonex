@@ -30,4 +30,30 @@ export const notificationController = {
     const updatedCount = await notificationService.markAllAsRead(req.auth!.userId);
     return sendSuccess(res, { updatedCount }, 'All notifications marked as read');
   }),
+
+  getPreferences: asyncHandler(async (req: Request, res: Response) => {
+    const prefs = await notificationService.getPreferences(req.auth!.userId);
+    return sendSuccess(res, prefs, 'Notification preferences retrieved');
+  }),
+
+  updatePreferences: asyncHandler(async (req: Request, res: Response) => {
+    const prefs = await notificationService.updatePreferences(req.auth!.userId, req.body);
+    return sendSuccess(res, prefs, 'Notification preferences updated');
+  }),
+
+  listDevices: asyncHandler(async (req: Request, res: Response) => {
+    const devices = await notificationService.listUserDevices(req.auth!.userId);
+    return sendSuccess(res, devices, 'Registered push devices retrieved');
+  }),
+
+  registerDevice: asyncHandler(async (req: Request, res: Response) => {
+    const result = await notificationService.registerDeviceToken(req.auth!.userId, req.body);
+    return sendSuccess(res, result, 'Device registered for push notifications', 201);
+  }),
+
+  unregisterDevice: asyncHandler(async (req: Request, res: Response) => {
+    const token = String(req.body?.token ?? req.params?.token ?? '');
+    const result = await notificationService.unregisterDeviceToken(req.auth!.userId, token);
+    return sendSuccess(res, result, 'Device unregistered from push notifications');
+  }),
 };

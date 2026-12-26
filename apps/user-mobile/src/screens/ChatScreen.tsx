@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
+  Image,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   StyleSheet,
@@ -14,20 +15,22 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import {
   ConversationItem,
   MESSAGE_EDIT_WINDOW_MINUTES,
+  MessageAttachment,
   MessageItem,
   PREDEFINED_REACTIONS,
   PredefinedReaction,
   SOCKET_EVENTS,
   UserPresenceInfo,
 } from '@vyonex/shared-types';
-import { VBadge, VButton, VCard, VEmptyState, VInput } from '../components/ui';
+import { VBadge, VButton, VCard, VEmptyState, VInput, VTintedBand, useVToast } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { userApi } from '../lib/api';
+import { resolveMediaUrl, userApi } from '../lib/api';
 import { socketManager } from '../lib/socket';
 
 interface ChatScreenProps {
@@ -36,6 +39,7 @@ interface ChatScreenProps {
   onOpenInfo: (conversationId: string) => void;
   onOpenProfile: (userId: string) => void;
   onOpenProject?: (projectId: string) => void;
+  onOpenLead?: (leadId: string) => void;
 }
 
 export const ChatScreen: React.FC<ChatScreenProps> = ({
@@ -44,9 +48,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   onOpenInfo,
   onOpenProfile,
   onOpenProject,
+  onOpenLead,
 }) => {
   const { theme } = useTheme();
   const { user } = useAuth();
+  const { showToast } = useVToast();
   const listRef = useRef<FlatList<MessageItem>>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -61,6 +67,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
   // Composer & Message actions
   const [draft, setDraft] = useState('');
+  const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [replyTo, setReplyTo] = useState<MessageItem | null>(null);
   const [editingMsg, setEditingMsg] = useState<MessageItem | null>(null);
   const [selectedMsg, setSelectedMsg] = useState<MessageItem | null>(null);
@@ -205,6 +213,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       sock.on(SOCKET_EVENTS.NEW_MESSAGE, onNewMessage);
       sock.on(SOCKET_EVENTS.MESSAGE_UPDATED, onMessageUpdated);
       sock.on(SOCKET_EVENTS.MESSAGE_DELETED, onMessageUpdated);
+      sock.on(SOCKET_EVENTS.MESSAGE_PINNED, onMessageUpdated);
       sock.on(SOCKET_EVENTS.REACTION_UPDATED, onReactionUpdated);
       sock.on(SOCKET_EVENTS.READ_RECEIPT, onReadReceipt);
       sock.on(SOCKET_EVENTS.TYPING_STATUS, onTypingStatus);
@@ -218,6 +227,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         activeSocket.off(SOCKET_EVENTS.NEW_MESSAGE, onNewMessage);
         activeSocket.off(SOCKET_EVENTS.MESSAGE_UPDATED, onMessageUpdated);
         activeSocket.off(SOCKET_EVENTS.MESSAGE_DELETED, onMessageUpdated);
+        activeSocket.off(SOCKET_EVENTS.MESSAGE_PINNED, onMessageUpdated);
         activeSocket.off(SOCKET_EVENTS.REACTION_UPDATED, onReactionUpdated);
         activeSocket.off(SOCKET_EVENTS.READ_RECEIPT, onReadReceipt);
         activeSocket.off(SOCKET_EVENTS.TYPING_STATUS, onTypingStatus);
@@ -256,9 +266,75 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     }, 1800);
   };
 
+  const handlePickAttachment = async () => {
+    if (uploadingAttachment || user?.messagingSuspended) return;
+    try {
+      const webDocument = (
+        globalThis as unknown as {
+          document?: {
+            createElement: (tag: string) => {
+              type: string;
+              accept: string;
+              files?: ArrayLike<Blob>;
+              onchange: (() => Promise<void>) | null;
+              click: () => void;
+            };
+          };
+        }
+      ).document;
+      if (Platform.OS === 'web' && webDocument) {
+        const inputEl = webDocument.createElement('input');
+        inputEl.type = 'file';
+        inputEl.accept = 'image/jpeg,image/png,image/webp,application/pdf,.txt,.csv,.doc,.docx';
+        inputEl.onchange = async () => {
+          const file = inputEl.files?.[0];
+          if (!file) return;
+          setUploadingAttachment(true);
+          try {
+            const fd = new FormData();
+            fd.append('file', file);
+            const res = await userApi.messages.uploadAttachment(conversationId, fd);
+            setPendingAttachments((prev) => [...prev, res.data]);
+          } catch (err) {
+            showToast('Upload Failed', err instanceof Error ? err.message : 'Cannot attach file', 'error');
+          } finally {
+            setUploadingAttachment(false);
+          }
+        };
+        inputEl.click();
+        return;
+      }
+
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        showToast('Permission Needed', 'Media library permission is required.', 'warning');
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.85,
+      });
+      if (picked.canceled || !picked.assets[0]) return;
+      const asset = picked.assets[0];
+      setUploadingAttachment(true);
+      const fd = new FormData();
+      fd.append('file', {
+        uri: asset.uri,
+        name: asset.fileName || `chat-img-${Date.now()}.jpg`,
+        type: asset.mimeType || 'image/jpeg',
+      } as unknown as Blob);
+      const res = await userApi.messages.uploadAttachment(conversationId, fd);
+      setPendingAttachments((prev) => [...prev, res.data]);
+    } catch (err) {
+      showToast('Upload Failed', err instanceof Error ? err.message : 'Unable to upload attachment', 'error');
+    } finally {
+      setUploadingAttachment(false);
+    }
+  };
+
   const handleSendOrEdit = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || sending) return;
+    if ((!trimmed && pendingAttachments.length === 0) || sending) return;
 
     setSending(true);
     setError(null);
@@ -279,6 +355,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         type: 'TEXT' as const,
         replyToMessageId: replyTo?.id,
         clientMessageId,
+        attachments: pendingAttachments,
       };
 
       socketManager.getSocket()?.emit(SOCKET_EVENTS.TYPING_STOP, { conversationId });
@@ -299,6 +376,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           content: trimmed,
           replyToMessageId: replyTo?.id,
           clientMessageId,
+          attachments: pendingAttachments,
         });
         sentMessage = restRes.data;
       }
@@ -308,6 +386,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         return [...prev, sentMessage!];
       });
       setDraft('');
+      setPendingAttachments([]);
       setReplyTo(null);
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
     } catch (err) {
@@ -332,13 +411,32 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     setSelectedMsg(null);
   };
 
+  const handleTogglePin = async (msg: MessageItem) => {
+    try {
+      const res = msg.isPinned
+        ? await userApi.messages.unpinMessage(msg.id)
+        : await userApi.messages.pinMessage(msg.id);
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? res.data : m)));
+      setSelectedMsg(null);
+      showToast(msg.isPinned ? 'Unpinned' : 'Pinned', 'Conversation pin updated', 'info');
+    } catch (err) {
+      showToast('Pin Failed', err instanceof Error ? err.message : 'Unable to pin message', 'error');
+    }
+  };
+
+  const pinnedBannerMsg = useMemo(() => {
+    const live = messages.filter((m) => m.isPinned && !m.isDeleted);
+    if (live.length > 0) return live[live.length - 1];
+    return conversation?.pinnedMessage ?? null;
+  }, [messages, conversation?.pinnedMessage]);
+
   const handleReportSubmit = async () => {
     if (!selectedMsg || reportReason.trim().length < 3) return;
     await userApi.messages.reportMessage(selectedMsg.id, reportReason.trim());
     setReportOpen(false);
     setReportReason('');
     setSelectedMsg(null);
-    Alert.alert('Report Submitted', 'Our moderation team will review this message.');
+    showToast('Report Submitted', 'Our moderation team will review this message.', 'success');
   };
 
   const canEditSelected = useMemo(() => {
@@ -402,6 +500,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
             </Text>
           </TouchableOpacity>
 
+          {conversation?.leadId && onOpenLead && (
+            <TouchableOpacity
+              onPress={() => onOpenLead(conversation.leadId!)}
+              style={{ padding: 4 }}
+            >
+              <Ionicons name="receipt-outline" size={20} color={theme.secondary} />
+            </TouchableOpacity>
+          )}
           {conversation?.projectId && onOpenProject && (
             <TouchableOpacity
               onPress={() => onOpenProject(conversation.projectId!)}
@@ -439,6 +545,69 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           <View style={[styles.errorBanner, { backgroundColor: '#FEE2E2' }]}>
             <Text style={{ color: '#991B1B', fontSize: 12 }}>{error}</Text>
           </View>
+        )}
+
+        {/* Stage 4 Safe CRM Lead / Project Context Banner */}
+        {conversation?.leadContext && (
+          <VTintedBand tone="blue" style={{ marginHorizontal: 12, marginTop: 8, paddingVertical: 8, gap: 4 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                <Ionicons name="receipt-outline" size={15} color="#356DF3" />
+                <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '800', color: theme.textPrimary, flex: 1 }}>
+                  {conversation.leadContext.referenceNumber} · {conversation.leadContext.businessName}
+                </Text>
+              </View>
+              <VBadge label={conversation.leadContext.status} tone="blue" />
+            </View>
+            {conversation.leadContext.productOrService && (
+              <Text numberOfLines={1} style={{ fontSize: 11, color: theme.textSecondary }}>
+                Enquiry: {conversation.leadContext.productOrService}
+              </Text>
+            )}
+          </VTintedBand>
+        )}
+
+        {conversation?.campaignContext && (
+          <VTintedBand tone="violet" style={{ marginHorizontal: 12, marginTop: 8, paddingVertical: 8, gap: 4 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                <Ionicons name="megaphone-outline" size={15} color="#8055E8" />
+                <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '800', color: theme.textPrimary, flex: 1 }}>
+                  Sponsorship: {conversation.campaignContext.campaignTitle}
+                </Text>
+              </View>
+              <VBadge label={conversation.campaignContext.status} tone="violet" />
+            </View>
+          </VTintedBand>
+        )}
+
+        {conversation?.projectContext && (
+          <VTintedBand tone="violet" style={{ marginHorizontal: 12, marginTop: 8, paddingVertical: 8, gap: 4 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                <Ionicons name="briefcase-outline" size={15} color="#8055E8" />
+                <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '800', color: theme.textPrimary, flex: 1 }}>
+                  {conversation.projectContext.title}
+                </Text>
+              </View>
+              <VBadge label={`${conversation.projectContext.progressPercent}%`} tone="violet" />
+            </View>
+            <Text style={{ fontSize: 11, color: theme.textSecondary }}>
+              Status: {conversation.projectContext.status} · {conversation.projectContext.openTasksCount} open tasks
+            </Text>
+          </VTintedBand>
+        )}
+
+        {pinnedBannerMsg && (
+          <VTintedBand tone="cyan" style={{ marginHorizontal: 12, marginTop: 8, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Ionicons name="pin" size={14} color="#0891B2" />
+            <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: theme.textPrimary, flex: 1 }}>
+              Pinned: {pinnedBannerMsg.content || pinnedBannerMsg.attachments?.[0]?.fileName || 'Attachment'}
+            </Text>
+            <TouchableOpacity onPress={() => void handleTogglePin(pinnedBannerMsg)} hitSlop={8}>
+              <Ionicons name="close-outline" size={18} color={theme.textSecondary} />
+            </TouchableOpacity>
+          </VTintedBand>
         )}
 
         {/* Messages List */}
@@ -546,15 +715,85 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                       </View>
                     )}
 
-                    <Text
-                      style={{
-                        fontSize: 14,
-                        fontStyle: item.isDeleted ? 'italic' : 'normal',
-                        color: isMe ? '#FFFFFF' : theme.textPrimary,
-                      }}
-                    >
-                      {item.isDeleted ? '[Message deleted]' : item.content}
-                    </Text>
+                    {!item.isDeleted && item.attachments?.length > 0 && (
+                      <View style={{ gap: 6, marginVertical: 4 }}>
+                        {item.attachments.map((att) => {
+                          const resolved = resolveMediaUrl(att.url) ?? att.url;
+                          return att.kind === 'IMAGE' ? (
+                            <TouchableOpacity
+                              key={att.id}
+                              activeOpacity={0.9}
+                              onPress={() => void Linking.openURL(resolved)}
+                            >
+                              <Image
+                                source={{ uri: resolved }}
+                                style={{ width: 200, height: 140, borderRadius: 10 }}
+                                resizeMode="cover"
+                              />
+                            </TouchableOpacity>
+                          ) : (
+                            <TouchableOpacity
+                              key={att.id}
+                              activeOpacity={0.85}
+                              onPress={() => void Linking.openURL(resolved)}
+                              style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                gap: 8,
+                                padding: 8,
+                                borderRadius: 10,
+                                backgroundColor: isMe
+                                  ? 'rgba(255,255,255,0.16)'
+                                  : theme.background,
+                              }}
+                            >
+                              <Ionicons
+                                name={att.kind === 'PDF' ? 'document-text-outline' : 'attach-outline'}
+                                size={18}
+                                color={isMe ? '#FFFFFF' : theme.secondary}
+                              />
+                              <View style={{ flex: 1 }}>
+                                <Text
+                                  numberOfLines={1}
+                                  style={{
+                                    fontSize: 12,
+                                    fontWeight: '700',
+                                    color: isMe ? '#FFFFFF' : theme.textPrimary,
+                                  }}
+                                >
+                                  {att.fileName}
+                                </Text>
+                                <Text
+                                  style={{
+                                    fontSize: 10,
+                                    color: isMe ? 'rgba(255,255,255,0.75)' : theme.textMuted,
+                                  }}
+                                >
+                                  {att.kind} · {Math.max(1, Math.round(att.sizeBytes / 1024))} KB
+                                </Text>
+                              </View>
+                              <Ionicons
+                                name="open-outline"
+                                size={15}
+                                color={isMe ? '#FFFFFF' : theme.secondary}
+                              />
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    )}
+
+                    {(item.content || item.isDeleted) && (
+                      <Text
+                        style={{
+                          fontSize: 14,
+                          fontStyle: item.isDeleted ? 'italic' : 'normal',
+                          color: isMe ? '#FFFFFF' : theme.textPrimary,
+                        }}
+                      >
+                        {item.isDeleted ? '[Message deleted]' : item.content}
+                      </Text>
+                    )}
 
                     <View style={styles.metaRow}>
                       <Text
@@ -563,6 +802,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                           color: isMe ? 'rgba(255,255,255,0.75)' : theme.textMuted,
                         }}
                       >
+                        {item.isPinned ? '📌 ' : ''}
                         {new Date(item.createdAt).toLocaleTimeString([], {
                           hour: '2-digit',
                           minute: '2-digit',
@@ -638,6 +878,41 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           </View>
         )}
 
+        {pendingAttachments.length > 0 && (
+          <View
+            style={[
+              styles.contextBanner,
+              { backgroundColor: theme.surface, borderTopColor: theme.border, flexWrap: 'wrap' },
+            ]}
+          >
+            {pendingAttachments.map((att) => (
+              <View
+                key={att.id}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  backgroundColor: theme.infoSoft,
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 999,
+                }}
+              >
+                <Text numberOfLines={1} style={{ fontSize: 11, fontWeight: '700', color: theme.secondary, maxWidth: 140 }}>
+                  {att.fileName}
+                </Text>
+                <TouchableOpacity
+                  onPress={() =>
+                    setPendingAttachments((prev) => prev.filter((a) => a.id !== att.id))
+                  }
+                >
+                  <Ionicons name="close-circle" size={16} color={theme.secondary} />
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        )}
+
         {/* Composer */}
         <View
           style={[
@@ -645,6 +920,17 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
             { backgroundColor: theme.surface, borderTopColor: theme.border },
           ]}
         >
+          <TouchableOpacity
+            onPress={() => void handlePickAttachment()}
+            disabled={uploadingAttachment || Boolean(user?.messagingSuspended)}
+            style={[styles.sendBtn, { backgroundColor: theme.surfaceSubtle, borderColor: theme.border, borderWidth: 1 }]}
+          >
+            {uploadingAttachment ? (
+              <ActivityIndicator size="small" color={theme.secondary} />
+            ) : (
+              <Ionicons name="attach-outline" size={20} color={theme.secondary} />
+            )}
+          </TouchableOpacity>
           <TextInput
             value={draft}
             onChangeText={handleDraftChange}
@@ -666,13 +952,19 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
             ]}
           />
           <TouchableOpacity
-            disabled={!draft.trim() || sending || Boolean(user?.messagingSuspended)}
+            disabled={
+              (!draft.trim() && pendingAttachments.length === 0) ||
+              sending ||
+              Boolean(user?.messagingSuspended)
+            }
             onPress={() => void handleSendOrEdit()}
             style={[
               styles.sendBtn,
               {
                 backgroundColor:
-                  draft.trim() && !user?.messagingSuspended ? theme.secondary : theme.border,
+                  (draft.trim() || pendingAttachments.length > 0) && !user?.messagingSuspended
+                    ? theme.secondary
+                    : theme.border,
               },
             ]}
           >
@@ -720,6 +1012,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                         setReplyTo(selectedMsg);
                         setSelectedMsg(null);
                       }}
+                    />
+                    <VButton
+                      title={selectedMsg.isPinned ? 'Unpin Message' : 'Pin Important Message'}
+                      variant="outline"
+                      onPress={() => void handleTogglePin(selectedMsg)}
                     />
                     <VButton
                       title="Copy Text"

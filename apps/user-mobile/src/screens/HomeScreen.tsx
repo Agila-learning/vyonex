@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -12,12 +13,22 @@ import {
   ViewToken,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { VYONEX_BRAND } from '@vyonex/design-tokens';
 import { SUPPORTED_LANGUAGES, VideoFeedTab, VideoItem } from '@vyonex/shared-types';
 import { getRoleLabel } from '@vyonex/shared-utils';
 import { CommentsModal } from '../components/CommentsModal';
-import { VButton, VCard, VEmptyState, VInput } from '../components/ui';
+import {
+  VAvatar,
+  VButton,
+  VCard,
+  VEmptyState,
+  VFeedSkeleton,
+  VInput,
+  VTintedBand,
+} from '../components/ui';
 import { VideoFeedCard } from '../components/VideoFeedCard';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -38,6 +49,9 @@ interface HomeScreenProps {
   onOpenMessages: () => void;
   onOpenCreatorProfile: (userId: string) => void;
   onOpenLanguagePrefs?: () => void;
+  onOpenDiscover?: () => void;
+  onOpenOpportunities?: () => void;
+  onOpenOwnProfile?: () => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
@@ -45,6 +59,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenMessages,
   onOpenCreatorProfile,
   onOpenLanguagePrefs,
+  onOpenDiscover,
+  onOpenOpportunities,
+  onOpenOwnProfile,
 }) => {
   const { user, switchRole } = useAuth();
   const { theme } = useTheme();
@@ -56,6 +73,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [feedError, setFeedError] = useState<string | null>(null);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
 
@@ -66,8 +84,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const loadFeed = useCallback(
     async (reset = true, nextCursor?: string | null) => {
-      if (reset) setLoading(true);
-      else setLoadingMore(true);
+      if (reset) {
+        setLoading(true);
+        setFeedError(null);
+      } else {
+        setLoadingMore(true);
+      }
 
       try {
         const [feedRes, unreadRes] = await Promise.all([
@@ -89,6 +111,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         setCursor(feedRes.data.nextCursor);
         setHasMore(feedRes.data.hasMore);
         if (unreadRes) setUnreadCount(unreadRes.data.unreadCount);
+      } catch (err) {
+        setFeedError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load feed. Check your network connection and retry.',
+        );
       } finally {
         setLoading(false);
         setLoadingMore(false);
@@ -100,6 +128,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   useEffect(() => {
     void loadFeed(true);
   }, [loadFeed]);
+
+  useFocusEffect(
+    useCallback(() => {
+      userApi.notifications
+        .unreadCount()
+        .then((res) => setUnreadCount(res.data.unreadCount))
+        .catch(() => undefined);
+    }, []),
+  );
 
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: ViewToken[] }) => {
@@ -158,21 +195,53 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
       {/* Top Bar */}
       <View style={[styles.topBar, { borderBottomColor: theme.border, backgroundColor: theme.surface }]}>
-        <View>
-          <Text style={[styles.brand, { color: theme.primary }]}>{VYONEX_BRAND.name}</Text>
-          <Text style={[styles.roleText, { color: theme.secondary }]}>
-            {getRoleLabel(user?.activeRole ?? 'FREELANCER')}
-          </Text>
-        </View>
+        <TouchableOpacity
+          onPress={onOpenOwnProfile}
+          activeOpacity={0.85}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}
+        >
+          <VAvatar
+            name={user?.fullName ?? 'VY'}
+            imageUrl={user?.avatarUrl}
+            size="sm"
+            storyRing
+            verified={user?.isVerified}
+          />
+          <View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              <Text style={[styles.brand, { color: theme.primary }]}>{VYONEX_BRAND.name}</Text>
+              <LinearGradient
+                colors={['#356DF3', '#8055E8']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6 }}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '700' }}>PRO</Text>
+              </LinearGradient>
+            </View>
+            <Text style={[styles.roleText, { color: theme.secondary }]}>
+              {getRoleLabel(user?.activeRole ?? 'FREELANCER')}
+            </Text>
+          </View>
+        </TouchableOpacity>
 
         <View style={styles.topRight}>
+          {onOpenDiscover && (
+            <TouchableOpacity
+              onPress={onOpenDiscover}
+              accessibilityLabel="Search VYONEX"
+              style={styles.bellBtn}
+            >
+              <Ionicons name="search-outline" size={21} color={theme.textPrimary} />
+            </TouchableOpacity>
+          )}
           <TouchableOpacity
             onPress={() => setLangPickerOpen(true)}
-            style={[styles.switchPill, { backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border }]}
+            style={[styles.switchPill, { backgroundColor: theme.surfaceSubtle, borderWidth: 1, borderColor: theme.border }]}
           >
             <Ionicons name="globe-outline" size={14} color={theme.secondary} />
             <Text style={{ fontSize: 11, fontWeight: '700', color: theme.textPrimary }}>
-              {selectedLang ?? 'All Langs'}
+              {selectedLang ?? 'All'}
             </Text>
           </TouchableOpacity>
           {(user?.roles ?? []).length > 1 && (
@@ -185,16 +254,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               style={[styles.switchPill, { backgroundColor: theme.infoSoft }]}
             >
               <Ionicons name="swap-horizontal" size={14} color={theme.secondary} />
-              <Text style={{ fontSize: 11, fontWeight: '700', color: theme.secondary }}>
-                Switch Role
-              </Text>
             </TouchableOpacity>
           )}
           <TouchableOpacity onPress={onOpenMessages} style={styles.bellBtn}>
-            <Ionicons name="chatbubbles-outline" size={22} color={theme.textPrimary} />
+            <Ionicons name="chatbubbles-outline" size={21} color={theme.textPrimary} />
           </TouchableOpacity>
           <TouchableOpacity onPress={onOpenNotifications} style={styles.bellBtn}>
-            <Ionicons name="notifications-outline" size={22} color={theme.textPrimary} />
+            <Ionicons name="notifications-outline" size={21} color={theme.textPrimary} />
             {unreadCount > 0 && (
               <View style={styles.badgeDot}>
                 <Text style={styles.badgeDotText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
@@ -253,6 +319,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         data={videos}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
+        ListHeaderComponent={
+          onOpenOpportunities ? (
+            <TouchableOpacity
+              activeOpacity={0.9}
+              onPress={onOpenOpportunities}
+              style={{ marginBottom: 14 }}
+            >
+              <VTintedBand tone="blue" style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: '#356DF3', alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="briefcase-outline" size={19} color="#FFFFFF" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+                    Active Business &amp; Sponsorship Deals
+                  </Text>
+                  <Text style={{ fontSize: 11, color: theme.textSecondary }}>
+                    Tap to browse open projects, co-founder roles &amp; creator campaigns
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={theme.secondary} />
+              </VTintedBand>
+            </TouchableOpacity>
+          ) : null
+        }
         refreshControl={
           <RefreshControl refreshing={loading} onRefresh={() => void loadFeed(true)} />
         }
@@ -276,13 +366,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           />
         )}
         ListEmptyComponent={
-          !loading ? (
+          loading ? (
+            <View style={{ gap: 14 }}>
+              <VFeedSkeleton />
+              <VFeedSkeleton />
+            </View>
+          ) : feedError ? (
+            <VCard style={{ borderColor: theme.danger, gap: 10 }}>
+              <Text style={{ color: theme.danger, fontSize: 13, fontWeight: '600' }}>
+                {feedError}
+              </Text>
+              <VButton
+                title="Retry Feed"
+                variant="outline"
+                onPress={() => void loadFeed(true)}
+              />
+            </VCard>
+          ) : (
             <VEmptyState
               icon="videocam-outline"
               title="No published videos in this feed yet"
               description="Upload a business video from the Create tab and approve it in Super Admin to see it stream here."
             />
-          ) : null
+          )
         }
         ListFooterComponent={
           loadingMore ? <ActivityIndicator style={{ marginVertical: 16 }} color={theme.secondary} /> : null
@@ -295,7 +401,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         onCommentCountChanged={handleCommentCountChanged}
       />
 
-      <Modal visible={Boolean(reportTarget)} transparent animationType="fade">
+      <Modal
+        visible={Boolean(reportTarget)}
+        transparent
+        animationType={Platform.OS === 'web' ? 'none' : 'fade'}
+      >
         <View style={styles.modalBackdrop}>
           <VCard style={{ width: '100%', gap: 12 }}>
             <Text style={{ fontSize: 16, fontWeight: '700', color: theme.textPrimary }}>
@@ -324,7 +434,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </VCard>
         </View>
       </Modal>
-      <Modal visible={langPickerOpen} transparent animationType="fade" onRequestClose={() => setLangPickerOpen(false)}>
+      <Modal
+        visible={langPickerOpen}
+        transparent
+        animationType={Platform.OS === 'web' ? 'none' : 'fade'}
+        onRequestClose={() => setLangPickerOpen(false)}
+      >
         <View style={styles.modalBackdrop}>
           <VCard style={{ width: '100%', gap: 12 }}>
             <Text style={{ fontSize: 16, fontWeight: '800', color: theme.textPrimary }}>

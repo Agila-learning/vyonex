@@ -1,9 +1,14 @@
 import {
+  AccountDeletionResponse,
   AccountRole,
   AccountStatus,
   AdminAuditLogEntry,
   AdminDashboardSummary,
+  AdminLeadAnalyticsSummary,
+  AdminLeadSummaryItem,
   AdminMessagingAnalyticsSummary,
+  AdminMfaSetupResponse,
+  AdminOperationsHealthResponse,
   AdminProjectAnalyticsSummary,
   AdminRewardAnalyticsSummary,
   AdminSponsorshipAnalyticsSummary,
@@ -18,9 +23,16 @@ import {
   ApplicationStatus,
   AuthSessionResponse,
   AuthTokens,
+  BlockedUserItem,
   BrandAnalyticsDashboard,
   BrandProfileItem,
+  BusinessCategoryItem,
+  BusinessLeadItem,
+  BusinessProfileType,
+  BusinessTeamMemberItem,
+  BusinessVerificationStatus,
   CampaignAgreementItem,
+  CampaignAnalyticsDetail,
   CampaignApplicationItem,
   CampaignApplicationStatus,
   CampaignAttachment,
@@ -36,16 +48,21 @@ import {
   CampaignStatus,
   CampaignSubmissionItem,
   CampaignWorkMode,
+  ChunkedUploadChunkResponse,
+  ChunkedUploadInitResponse,
+  CommissionPaymentType,
   CommissionStatus,
   CompensationType,
   ContentReportItem,
   ContentReportStatus,
   ContentReportTargetType,
   ConversationItem,
+  CreateEnquiryPayload,
   CreateSubscriptionCheckoutResult,
   CreatorAnalyticsDashboard,
   CreatorProfileItem,
   CursorPaginatedResponse,
+  CustomerEnquiryItem,
   DeliverableStatus,
   DiscoverResponse,
   ExperienceLevel,
@@ -54,30 +71,56 @@ import {
   FollowUserItem,
   FraudCaseStatus,
   HealthCheckResponse,
+  IndiaEligibilityStatus,
+  IndiaLocationItem,
+  InitiateMilestonePaymentResult,
   LanguagePreferenceItem,
+  LeadActivityItem,
+  LeadAnalyticsOverviewResponse,
+  LeadDetailResponse,
+  LeadEnquirySettingsItem,
+  LeadFollowUpType,
+  LeadPriority,
+  LeadReportItem,
+  LeadSource,
+  LeadStatus,
+  MessageAttachment,
   MessageItem,
   MessageReportItem,
   MessageType,
   MilestoneStatus,
   ModerationHistoryEntry,
   NotificationItem,
+  NotificationPreferences,
   PaginatedResponse,
   PaymentMethodCategory,
   PermissionDefinition,
   PermissionKey,
+  PlatformPoliciesConfig,
+  PlatformPoliciesSummary,
   PlatformVideoAnalyticsSummary,
   PredefinedReaction,
+  PrivacyConsentRecord,
   ProfessionalProfile,
   ProjectApplicationItem,
   ProjectAttachment,
   ProjectCollaboratorItem,
+  ProjectCommissionAgreementItem,
+  ProjectCommissionConfigItem,
+  ProjectCommissionDisclosureResponse,
+  ProjectCommissionLedgerItem,
   ProjectDetailResponse,
   ProjectDiscoverySection,
+  ProjectFinancialSummaryResponse,
   ProjectInvitationItem,
   ProjectItem,
   ProjectMilestoneItem,
   ProjectParticipationRole,
+  ProjectPaymentRefundItem,
+  ProjectPaymentStatus,
+  ProjectPaymentTransactionItem,
   ProjectPlatformConfig,
+  ProjectRefundStatus,
   ProjectReportItem,
   ProjectStatus,
   ProjectTaskItem,
@@ -213,6 +256,19 @@ export interface RegisterPayload {
 export interface LoginPayload {
   email: string;
   password: string;
+  mfaCode?: string;
+}
+
+export interface AdminRegisterPayload {
+  fullName: string;
+  email: string;
+  password: string;
+  inviteCode?: string;
+}
+
+export interface AdminBootstrapStatusResponse {
+  hasSuperAdmin: boolean;
+  inviteRequired: boolean;
 }
 
 export interface UpdateProfilePayload {
@@ -226,7 +282,9 @@ export interface UpdateProfilePayload {
   location?: {
     country?: string;
     state?: string;
+    district?: string;
     city?: string;
+    pinCode?: string;
   };
   interests?: string[];
   skills?: string[];
@@ -256,6 +314,9 @@ export interface CreateVideoPayload {
   hashtags?: string[];
   originalLanguage?: string;
   durationSeconds?: number;
+  trimStartSeconds?: number;
+  trimEndSeconds?: number;
+  enquiriesEnabled?: boolean;
 }
 
 export interface UpdateVideoPayload {
@@ -264,7 +325,10 @@ export interface UpdateVideoPayload {
   category?: VideoCategory;
   hashtags?: string[];
   originalLanguage?: string;
+  trimStartSeconds?: number;
+  trimEndSeconds?: number;
   status?: 'ARCHIVED';
+  enquiriesEnabled?: boolean;
 }
 
 export interface VideoFeedQuery {
@@ -277,10 +341,18 @@ export interface VideoFeedQuery {
 
 export interface DiscoverQueryParams {
   q?: string;
-  type?: 'all' | 'videos' | 'users' | 'companies' | 'hashtags';
+  type?: 'all' | 'videos' | 'users' | 'companies' | 'businesses' | 'hashtags';
   category?: VideoCategory;
+  businessCategory?: string;
+  businessProfileType?: BusinessProfileType;
+  productOrService?: string;
   industry?: string;
   location?: string;
+  state?: string;
+  district?: string;
+  city?: string;
+  pinCode?: string;
+  indiaOnly?: boolean;
   language?: string;
   role?: AccountRole;
   limit?: number;
@@ -292,6 +364,9 @@ export interface ProjectDiscoveryQuery {
   category?: string;
   industry?: string;
   location?: string;
+  state?: string;
+  district?: string;
+  pinCode?: string;
   workMode?: WorkMode;
   compensationType?: CompensationType;
   experienceLevel?: ExperienceLevel;
@@ -312,7 +387,7 @@ export interface CreateProjectPayload {
   category: string;
   industry?: string;
   requiredSkills?: string[];
-  location?: { country?: string; state?: string; city?: string };
+  location?: { country?: string; state?: string; district?: string; city?: string; pinCode?: string };
   workMode?: WorkMode;
   budgetRange?: { min?: number; max?: number; currency?: string };
   compensationType?: CompensationType;
@@ -326,6 +401,7 @@ export interface CreateProjectPayload {
   visibility?: 'PUBLIC' | 'INVITE_ONLY' | 'PRIVATE';
   status?: 'DRAFT' | 'PUBLISHED';
   allowMultipleApplicationsPerUser?: boolean;
+  commissionRequiredForAcceptance?: boolean;
 }
 
 export interface SubmitProjectApplicationPayload {
@@ -651,6 +727,20 @@ export class VyonexApiClient {
     getMyProfile: () => this.request<UserProfile>('/users/me'),
     updateMyProfile: (payload: UpdateProfilePayload) =>
       this.request<UserProfile>('/users/me', { method: 'PATCH', body: payload }),
+    getPolicies: () =>
+      this.request<PlatformPoliciesSummary>('/users/policies', { auth: false }),
+    acceptConsent: (version: string) =>
+      this.request<PrivacyConsentRecord>('/users/me/consent', {
+        method: 'POST',
+        body: { version },
+      }),
+    exportMyData: () =>
+      this.request<Record<string, unknown>>('/users/me/export'),
+    deleteMyAccount: (reason?: string) =>
+      this.request<AccountDeletionResponse>('/users/me/delete-account', {
+        method: 'POST',
+        body: reason ? { reason } : {},
+      }),
   };
 
   public readonly profiles = {
@@ -665,6 +755,25 @@ export class VyonexApiClient {
       this.request<{ username: string; available: boolean }>(
         `/profiles/check-username?username=${encodeURIComponent(username)}`,
       ),
+    requestBusinessVerification: (notes?: string) =>
+      this.request<ProfessionalProfile>('/profiles/me/request-verification', {
+        method: 'POST',
+        body: notes ? { notes } : {},
+      }),
+  };
+
+  public readonly platform = {
+    getIndiaLocations: (state?: string) => {
+      const qs = state ? `?state=${encodeURIComponent(state)}` : '';
+      return this.request<IndiaLocationItem[]>(`/platform/india-locations${qs}`, { auth: false });
+    },
+    getBusinessCategories: (q?: string) => {
+      const qs = q ? `?q=${encodeURIComponent(q)}` : '';
+      return this.request<BusinessCategoryItem[]>(`/platform/business-categories${qs}`, {
+        auth: false,
+      });
+    },
+    getPolicies: () => this.request<PlatformPoliciesConfig>('/platform/policies', { auth: false }),
   };
 
   public readonly roles = {
@@ -690,6 +799,55 @@ export class VyonexApiClient {
       formData: FormData,
       onProgress?: (percent: number) => void,
     ) => this.uploadFormData<VideoItem>(`/videos/${videoId}/upload`, formData, onProgress),
+    initChunkUpload: (
+      videoId: string,
+      payload: {
+        originalName: string;
+        mimeType: string;
+        totalSizeBytes: number;
+        chunkSizeBytes?: number;
+      },
+    ) =>
+      this.request<ChunkedUploadInitResponse>(`/videos/${videoId}/upload-chunks/init`, {
+        method: 'POST',
+        body: payload,
+      }),
+    uploadChunkPart: (
+      sessionId: string,
+      chunkIndex: number,
+      formData: FormData,
+      sha256?: string,
+    ) =>
+      this.uploadFormData<ChunkedUploadChunkResponse>(
+        `/videos/upload-chunks/${sessionId}/part?chunkIndex=${chunkIndex}${sha256 ? `&sha256=${encodeURIComponent(sha256)}` : ''}`,
+        formData,
+        undefined,
+      ),
+    completeChunkUpload: (
+      sessionId: string,
+      payload: {
+        submitForReview?: boolean;
+        trimStartSeconds?: number;
+        trimEndSeconds?: number;
+        applyServerTrim?: boolean;
+      } = {},
+    ) =>
+      this.request<VideoItem>(`/videos/upload-chunks/${sessionId}/complete`, {
+        method: 'POST',
+        body: payload,
+      }),
+    abortChunkUpload: (sessionId: string) =>
+      this.request<{ aborted: boolean }>(`/videos/upload-chunks/${sessionId}`, {
+        method: 'DELETE',
+      }),
+    retryProcessing: (
+      videoId: string,
+      payload: { trimStartSeconds?: number; trimEndSeconds?: number; submitForReview?: boolean } = {},
+    ) =>
+      this.request<VideoItem>(`/videos/${videoId}/retry-processing`, {
+        method: 'POST',
+        body: payload,
+      }),
     submitForReview: (videoId: string) =>
       this.request<VideoItem>(`/videos/${videoId}/submit`, { method: 'POST' }),
     appeal: (videoId: string, appealMessage: string) =>
@@ -798,6 +956,19 @@ export class VyonexApiClient {
       this.request<PaginatedResponse<FollowUserItem>>(
         `/users/${userId}/following?page=${page}&limit=${limit}`,
       ),
+    block: (userId: string, reason?: string) =>
+      this.request<{ blocked: boolean; blockedUserId: string }>(`/users/${userId}/block`, {
+        method: 'POST',
+        body: reason ? { reason } : {},
+      }),
+    unblock: (userId: string) =>
+      this.request<{ blocked: boolean; blockedUserId: string }>(`/users/${userId}/block`, {
+        method: 'DELETE',
+      }),
+    getBlockedUsers: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<BlockedUserItem>>(
+        `/users/me/blocked?page=${page}&limit=${limit}`,
+      ),
   };
 
   public readonly discover = {
@@ -806,8 +977,16 @@ export class VyonexApiClient {
       if (query.q) params.set('q', query.q);
       if (query.type) params.set('type', query.type);
       if (query.category) params.set('category', query.category);
+      if (query.businessCategory) params.set('businessCategory', query.businessCategory);
+      if (query.businessProfileType) params.set('businessProfileType', query.businessProfileType);
+      if (query.productOrService) params.set('productOrService', query.productOrService);
       if (query.industry) params.set('industry', query.industry);
       if (query.location) params.set('location', query.location);
+      if (query.state) params.set('state', query.state);
+      if (query.district) params.set('district', query.district);
+      if (query.city) params.set('city', query.city);
+      if (query.pinCode) params.set('pinCode', query.pinCode);
+      if (query.indiaOnly !== undefined) params.set('indiaOnly', String(query.indiaOnly));
       if (query.language) params.set('language', query.language);
       if (query.role) params.set('role', query.role);
       if (query.limit) params.set('limit', String(query.limit));
@@ -835,9 +1014,56 @@ export class VyonexApiClient {
       this.request<NotificationItem>(`/notifications/${notificationId}/read`, { method: 'PATCH' }),
     markAllRead: () =>
       this.request<{ updatedCount: number }>('/notifications/read-all', { method: 'PATCH' }),
+    getPreferences: () =>
+      this.request<NotificationPreferences>('/notifications/preferences'),
+    updatePreferences: (payload: Partial<NotificationPreferences>) =>
+      this.request<NotificationPreferences>('/notifications/preferences', {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listDevices: () =>
+      this.request<
+        Array<{
+          id: string;
+          platform: 'ANDROID' | 'IOS' | 'WEB';
+          appTarget: 'USER_MOBILE' | 'ADMIN_MOBILE' | 'ADMIN_WEB';
+          provider: 'FCM' | 'EXPO';
+          isActive: boolean;
+          lastSeenAt: string;
+        }>
+      >('/notifications/devices'),
+    registerDevice: (payload: {
+      token: string;
+      platform: 'ANDROID' | 'IOS' | 'WEB';
+      appTarget: 'USER_MOBILE' | 'ADMIN_MOBILE' | 'ADMIN_WEB';
+      provider?: 'FCM' | 'EXPO';
+      deviceName?: string;
+    }) =>
+      this.request<{ id: string; registered: boolean }>('/notifications/devices', {
+        method: 'POST',
+        body: payload,
+      }),
+    unregisterDevice: (token: string) =>
+      this.request<{ unregistered: boolean }>('/notifications/devices/unregister', {
+        method: 'POST',
+        body: { token },
+      }),
   };
 
   public readonly admin = {
+    getBootstrapStatus: () =>
+      this.request<AdminBootstrapStatusResponse>('/admin/auth/bootstrap-status', {
+        auth: false,
+      }),
+    register: async (payload: AdminRegisterPayload) => {
+      const res = await this.request<AuthSessionResponse>('/admin/auth/register', {
+        method: 'POST',
+        body: payload,
+        auth: false,
+      });
+      await this.tokenStorage.setTokens(res.data.tokens);
+      return res;
+    },
     login: async (payload: LoginPayload) => {
       const res = await this.request<AuthSessionResponse>('/admin/auth/login', {
         method: 'POST',
@@ -969,9 +1195,9 @@ export class VyonexApiClient {
         `/admin/messages/reports?${params.toString()}`,
       );
     },
-    inspectReportedConversation: (reportId: string) =>
+    inspectReportedConversation: (reportId: string, reason?: string) =>
       this.request<{ report: MessageReportItem; contextMessages: MessageItem[] }>(
-        `/admin/messages/reports/${reportId}/context`,
+        `/admin/messages/reports/${reportId}/context${reason ? `?reason=${encodeURIComponent(reason)}` : ''}`,
       ),
     resolveMessageReport: (
       reportId: string,
@@ -1091,6 +1317,39 @@ export class VyonexApiClient {
       this.request<CampaignReportItem>(`/admin/sponsorships/reports/${reportId}`, {
         method: 'PATCH',
         body: { status, resolutionNotes },
+      }),
+    listAdminSubmissions: (page = 1, limit = 25, status?: 'PENDING' | 'APPROVED' | 'FLAGGED' | 'REMOVED') => {
+      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (status) params.set('status', status);
+      return this.request<PaginatedResponse<CampaignSubmissionItem>>(
+        `/admin/sponsorships/submissions?${params.toString()}`,
+      );
+    },
+    moderateSubmission: (
+      submissionId: string,
+      payload: { adminModerationStatus: 'APPROVED' | 'FLAGGED' | 'REMOVED'; adminNotes: string },
+    ) =>
+      this.request<CampaignSubmissionItem>(`/admin/sponsorships/submissions/${submissionId}/moderate`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    reconcileCampaignRefund: (
+      paymentId: string,
+      payload: {
+        status: CampaignPaymentStatus;
+        refundedAmount?: number;
+        refundReason?: string;
+        externalReference?: string;
+        note: string;
+      },
+    ) =>
+      this.request<CampaignPaymentItem>(`/admin/sponsorships/payments/${paymentId}`, {
+        method: 'PATCH',
+        body: {
+          ...payload,
+          paymentProvider: 'MANUAL_EXTERNAL',
+          verificationSource: 'ADMIN_RECONCILED',
+        },
       }),
     setCampaignPublishingPrivilege: (userId: string, suspended: boolean, reason?: string) =>
       this.request<UserProfile>(`/admin/users/${userId}/campaign-privileges`, {
@@ -1395,6 +1654,225 @@ export class VyonexApiClient {
       }),
     exportRewardReport: () =>
       this.request<{ csv: string }>('/admin/rewards/reports'),
+    listBusinessCategories: (q?: string) => {
+      const qs = q ? `?q=${encodeURIComponent(q)}` : '';
+      return this.request<BusinessCategoryItem[]>(`/admin/platform/business-categories${qs}`);
+    },
+    createBusinessCategory: (payload: {
+      name: string;
+      slug?: string;
+      description?: string;
+      icon?: string;
+      subcategories?: string[];
+      sortOrder?: number;
+      isActive?: boolean;
+    }) =>
+      this.request<BusinessCategoryItem>('/admin/platform/business-categories', {
+        method: 'POST',
+        body: payload,
+      }),
+    updateBusinessCategory: (
+      categoryId: string,
+      payload: Partial<{
+        name: string;
+        description: string;
+        icon: string;
+        subcategories: string[];
+        sortOrder: number;
+        isActive: boolean;
+      }>,
+    ) =>
+      this.request<BusinessCategoryItem>(`/admin/platform/business-categories/${categoryId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    reorderBusinessCategories: (orderedIds: string[]) =>
+      this.request<BusinessCategoryItem[]>('/admin/platform/business-categories/reorder', {
+        method: 'PATCH',
+        body: { orderedIds },
+      }),
+    listIndiaLocations: (state?: string) => {
+      const qs = state ? `?state=${encodeURIComponent(state)}` : '';
+      return this.request<IndiaLocationItem[]>(`/admin/platform/india-locations${qs}`);
+    },
+    updateIndiaLocation: (
+      locationId: string,
+      payload: { districts?: string[]; majorCities?: string[]; isActive?: boolean },
+    ) =>
+      this.request<IndiaLocationItem>(`/admin/platform/india-locations/${locationId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    getPlatformPolicies: () =>
+      this.request<PlatformPoliciesConfig>('/admin/platform/policies'),
+    updatePlatformPolicies: (payload: Partial<PlatformPoliciesConfig>) =>
+      this.request<PlatformPoliciesConfig>('/admin/platform/policies', {
+        method: 'PATCH',
+        body: payload,
+      }),
+    verifyBusinessProfile: (
+      userId: string,
+      payload: {
+        status: BusinessVerificationStatus;
+        indiaEligibilityStatus?: IndiaEligibilityStatus;
+        notes?: string;
+      },
+    ) =>
+      this.request<{
+        userId: string;
+        businessVerificationStatus: BusinessVerificationStatus;
+        indiaEligibilityStatus: IndiaEligibilityStatus;
+        isVerified: boolean;
+      }>(`/admin/platform/businesses/${userId}/verify`, {
+        method: 'POST',
+        body: payload,
+      }),
+    getProjectCommissionConfig: () =>
+      this.request<ProjectCommissionConfigItem>('/admin/projects/commission-config'),
+    updateProjectCommissionConfig: (payload: {
+      defaultRatePercent?: number;
+      defaultRateBps?: number;
+      enabled?: boolean;
+      effectiveStartDate?: string;
+      effectiveEndDate?: string | null;
+      applicableCategories?: string[];
+      applicablePaymentTypes?: CommissionPaymentType[];
+      requireAgreementBeforeAcceptance?: boolean;
+      termsSummary?: string;
+      changeNote: string;
+    }) =>
+      this.request<ProjectCommissionConfigItem>('/admin/projects/commission-config', {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listAdminProjectCommissionLedger: (query: {
+      page?: number;
+      limit?: number;
+      projectId?: string;
+    } = {}) => {
+      const params = new URLSearchParams();
+      if (query.page) params.set('page', String(query.page));
+      if (query.limit) params.set('limit', String(query.limit));
+      if (query.projectId) params.set('projectId', query.projectId);
+      const qs = params.toString();
+      return this.request<PaginatedResponse<ProjectCommissionLedgerItem>>(
+        `/admin/projects/commission-ledger${qs ? `?${qs}` : ''}`,
+      );
+    },
+    listAdminProjectPayments: (query: {
+      page?: number;
+      limit?: number;
+      projectId?: string;
+      status?: ProjectPaymentStatus;
+    } = {}) => {
+      const params = new URLSearchParams();
+      if (query.page) params.set('page', String(query.page));
+      if (query.limit) params.set('limit', String(query.limit));
+      if (query.projectId) params.set('projectId', query.projectId);
+      if (query.status) params.set('status', query.status);
+      const qs = params.toString();
+      return this.request<PaginatedResponse<ProjectPaymentTransactionItem>>(
+        `/admin/projects/payments${qs ? `?${qs}` : ''}`,
+      );
+    },
+    listAdminProjectAgreements: (query: { page?: number; limit?: number; projectId?: string } = {}) => {
+      const params = new URLSearchParams();
+      if (query.page) params.set('page', String(query.page));
+      if (query.limit) params.set('limit', String(query.limit));
+      if (query.projectId) params.set('projectId', query.projectId);
+      const qs = params.toString();
+      return this.request<PaginatedResponse<ProjectCommissionAgreementItem>>(
+        `/admin/projects/agreements${qs ? `?${qs}` : ''}`,
+      );
+    },
+    listAdminProjectRefunds: (query: { page?: number; limit?: number; status?: ProjectRefundStatus } = {}) => {
+      const params = new URLSearchParams();
+      if (query.page) params.set('page', String(query.page));
+      if (query.limit) params.set('limit', String(query.limit));
+      if (query.status) params.set('status', query.status);
+      const qs = params.toString();
+      return this.request<PaginatedResponse<ProjectPaymentRefundItem>>(
+        `/admin/projects/refunds${qs ? `?${qs}` : ''}`,
+      );
+    },
+    reviewProjectRefund: (
+      refundId: string,
+      payload: { action: 'APPROVE' | 'REJECT'; adminNotes: string },
+    ) =>
+      this.request<ProjectPaymentRefundItem>(`/admin/projects/refunds/${refundId}/review`, {
+        method: 'POST',
+        body: payload,
+      }),
+    reconcileRewards: () =>
+      this.request<{
+        checkedAt: string;
+        walletsChecked: number;
+        discrepanciesFound: number;
+        reconciledCleanly: boolean;
+      }>('/admin/rewards/reconcile', { method: 'POST' }),
+    getLeadAnalytics: () =>
+      this.request<AdminLeadAnalyticsSummary>('/admin/leads/analytics'),
+    listAdminLeads: (
+      query: {
+        page?: number;
+        limit?: number;
+        status?: LeadStatus;
+        source?: LeadSource;
+        state?: string;
+        q?: string;
+      } = {},
+    ) => {
+      const params = new URLSearchParams();
+      Object.entries(query).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') params.set(k, String(v));
+      });
+      const qs = params.toString();
+      return this.request<PaginatedResponse<AdminLeadSummaryItem>>(
+        `/admin/leads${qs ? `?${qs}` : ''}`,
+      );
+    },
+    getAdminLeadById: (leadId: string) =>
+      this.request<AdminLeadSummaryItem>(`/admin/leads/${leadId}`),
+    revealAdminLeadContact: (leadId: string, reason: string) =>
+      this.request<{
+        leadId: string;
+        customerName: string;
+        customerPhone: string;
+        customerEmail?: string;
+      }>(`/admin/leads/${leadId}/reveal-contact`, {
+        method: 'POST',
+        body: { reason },
+      }),
+    listLeadReports: (status?: string, page = 1, limit = 25) =>
+      this.request<PaginatedResponse<LeadReportItem>>(
+        `/admin/leads/reports?page=${page}&limit=${limit}${status ? `&status=${encodeURIComponent(status)}` : ''}`,
+      ),
+    resolveLeadReport: (
+      reportId: string,
+      payload: {
+        status: 'REVIEWED' | 'DISMISSED' | 'ACTION_TAKEN';
+        resolutionNotes: string;
+        markLeadAsSpam?: boolean;
+      },
+    ) =>
+      this.request<LeadReportItem>(`/admin/leads/reports/${reportId}/resolve`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    setupMfa: () =>
+      this.request<AdminMfaSetupResponse>('/admin/auth/mfa/setup', { method: 'POST' }),
+    enableMfa: (code: string) =>
+      this.request<{ enabled: boolean }>('/admin/auth/mfa/enable', {
+        method: 'POST',
+        body: { code },
+      }),
+    disableMfa: (code: string) =>
+      this.request<{ enabled: boolean }>('/admin/auth/mfa/disable', {
+        method: 'POST',
+        body: { code },
+      }),
+    getOperationsHealth: () =>
+      this.request<AdminOperationsHealthResponse>('/admin/operations/health'),
   };
 
   public readonly projects = {
@@ -1459,10 +1937,11 @@ export class VyonexApiClient {
       status: ApplicationStatus,
       ownerNotes?: string,
       requestedInfoMessage?: string,
+      acceptCommissionAgreement?: boolean,
     ) =>
       this.request<ProjectApplicationItem>(`/projects/applications/${applicationId}/status`, {
         method: 'PATCH',
-        body: { status, ownerNotes, requestedInfoMessage },
+        body: { status, ownerNotes, requestedInfoMessage, acceptCommissionAgreement },
       }),
     sendInvitation: (
       projectId: string,
@@ -1472,10 +1951,14 @@ export class VyonexApiClient {
         method: 'POST',
         body: payload,
       }),
-    respondInvitation: (invitationId: string, accept: boolean) =>
+    respondInvitation: (
+      invitationId: string,
+      accept: boolean,
+      acceptCommissionAgreement?: boolean,
+    ) =>
       this.request<ProjectInvitationItem>(`/projects/invitations/${invitationId}/respond`, {
         method: 'POST',
-        body: { accept },
+        body: { accept, acceptCommissionAgreement },
       }),
     getWorkspace: (projectId: string) =>
       this.request<ProjectWorkspaceResponse>(`/projects/${projectId}/workspace`),
@@ -1550,7 +2033,7 @@ export class VyonexApiClient {
         status: MilestoneStatus;
         approvalNotes: string;
         paymentProvider: 'NONE' | 'MANUAL_RECORD' | 'RAZORPAY';
-        paymentTrackingStatus: 'NOT_APPLICABLE' | 'PENDING_CONFIRMATION' | 'CONFIRMED_EXTERNALLY';
+        paymentTrackingStatus: ProjectMilestoneItem['paymentTrackingStatus'];
         externalPaymentRef: string;
       }>,
     ) =>
@@ -1558,6 +2041,61 @@ export class VyonexApiClient {
         method: 'PATCH',
         body: payload,
       }),
+    getCommissionDisclosure: (projectId: string) =>
+      this.request<ProjectCommissionDisclosureResponse>(
+        `/projects/${projectId}/commission-disclosure`,
+      ),
+    acceptCommissionAgreement: (
+      projectId: string,
+      payload: { accepted: true; applicationId?: string; participatingUserIds?: string[] },
+    ) =>
+      this.request<ProjectCommissionAgreementItem>(`/projects/${projectId}/commission-agreement`, {
+        method: 'POST',
+        body: payload,
+      }),
+    listCommissionAgreements: (projectId: string) =>
+      this.request<ProjectCommissionAgreementItem[]>(
+        `/projects/${projectId}/commission-agreements`,
+      ),
+    getFinancials: (projectId: string) =>
+      this.request<ProjectFinancialSummaryResponse>(`/projects/${projectId}/financials`),
+    initiateMilestonePayment: (projectId: string, milestoneId: string, idempotencyKey: string) =>
+      this.request<InitiateMilestonePaymentResult>(
+        `/projects/${projectId}/milestones/${milestoneId}/payments/initiate`,
+        { method: 'POST', body: { idempotencyKey } },
+      ),
+    verifyMilestonePayment: (
+      projectId: string,
+      milestoneId: string,
+      payload: {
+        paymentTransactionId: string;
+        razorpayOrderId: string;
+        razorpayPaymentId: string;
+        razorpaySignature: string;
+      },
+    ) =>
+      this.request<{
+        transaction: ProjectPaymentTransactionItem;
+        ledgerEntry: ProjectCommissionLedgerItem;
+        milestone: ProjectMilestoneItem;
+      }>(`/projects/${projectId}/milestones/${milestoneId}/payments/verify`, {
+        method: 'POST',
+        body: payload,
+      }),
+    requestMilestoneRefund: (
+      projectId: string,
+      milestoneId: string,
+      payload: {
+        paymentTransactionId: string;
+        refundAmountPaise: number;
+        reason: string;
+        idempotencyKey?: string;
+      },
+    ) =>
+      this.request<ProjectPaymentRefundItem>(
+        `/projects/${projectId}/milestones/${milestoneId}/refunds`,
+        { method: 'POST', body: payload },
+      ),
     postUpdate: (
       projectId: string,
       payload: { title: string; content: string; attachments?: ProjectAttachment[] },
@@ -1580,10 +2118,10 @@ export class VyonexApiClient {
         `/messages/conversations${qs ? `?${qs}` : ''}`,
       );
     },
-    createOrGetDirectConversation: (participantId: string) =>
+    createOrGetDirectConversation: (participantId: string, leadId?: string) =>
       this.request<ConversationItem>('/messages/conversations', {
         method: 'POST',
-        body: { participantId },
+        body: { participantId, ...(leadId ? { leadId } : {}) },
       }),
     getConversation: (conversationId: string) =>
       this.request<ConversationItem>(`/messages/conversations/${conversationId}`),
@@ -1599,6 +2137,31 @@ export class VyonexApiClient {
       this.request<{ readCount: number }>(`/messages/conversations/${conversationId}/read`, {
         method: 'POST',
       }),
+    markAllRead: () =>
+      this.request<{ conversationsCleared: number; messagesMarkedRead: number }>(
+        '/messages/read-all',
+        { method: 'POST' },
+      ),
+    uploadAttachment: (
+      conversationId: string,
+      formData: FormData,
+      onProgress?: (percent: number) => void,
+    ) =>
+      this.uploadFormData<MessageAttachment>(
+        `/messages/conversations/${conversationId}/attachments`,
+        formData,
+        onProgress,
+      ),
+    listAttachments: (conversationId: string, page = 1, limit = 30) =>
+      this.request<
+        PaginatedResponse<{
+          messageId: string;
+          senderId?: string;
+          senderName: string;
+          createdAt: string;
+          attachment: MessageAttachment;
+        }>
+      >(`/messages/conversations/${conversationId}/attachments?page=${page}&limit=${limit}`),
     archiveConversation: (conversationId: string, archived = true) =>
       this.request<ConversationItem>(`/messages/conversations/${conversationId}/archive`, {
         method: 'POST',
@@ -1633,12 +2196,17 @@ export class VyonexApiClient {
         type?: MessageType;
         replyToMessageId?: string;
         clientMessageId?: string;
+        attachments?: MessageAttachment[];
       },
     ) =>
       this.request<MessageItem>(`/messages/conversations/${conversationId}/messages`, {
         method: 'POST',
         body: payload,
       }),
+    pinMessage: (messageId: string) =>
+      this.request<MessageItem>(`/messages/${messageId}/pin`, { method: 'POST' }),
+    unpinMessage: (messageId: string) =>
+      this.request<MessageItem>(`/messages/${messageId}/pin`, { method: 'DELETE' }),
     editMessage: (messageId: string, content: string) =>
       this.request<MessageItem>(`/messages/${messageId}`, {
         method: 'PATCH',
@@ -1734,6 +2302,8 @@ export class VyonexApiClient {
       this.request<CreatorAnalyticsDashboard>('/sponsorships/analytics/creator'),
     getBrandAnalytics: () =>
       this.request<BrandAnalyticsDashboard>('/sponsorships/analytics/brand'),
+    getCampaignAnalytics: (campaignId: string) =>
+      this.request<CampaignAnalyticsDetail>(`/sponsorships/campaigns/${campaignId}/analytics`),
 
     discoverCampaigns: (query: {
       section?: CampaignDiscoverySection;
@@ -1783,6 +2353,21 @@ export class VyonexApiClient {
         method: 'PATCH',
         body: payload,
       }),
+    pauseCampaign: (campaignId: string, note?: string) =>
+      this.request<SponsorshipCampaignItem>(`/sponsorships/campaigns/${campaignId}/pause`, {
+        method: 'POST',
+        body: { note },
+      }),
+    resumeCampaign: (campaignId: string, note?: string) =>
+      this.request<SponsorshipCampaignItem>(`/sponsorships/campaigns/${campaignId}/resume`, {
+        method: 'POST',
+        body: { note },
+      }),
+    closeCampaign: (campaignId: string, note?: string) =>
+      this.request<SponsorshipCampaignItem>(`/sponsorships/campaigns/${campaignId}/close`, {
+        method: 'POST',
+        body: { note },
+      }),
 
     submitApplication: (
       campaignId: string,
@@ -1827,6 +2412,18 @@ export class VyonexApiClient {
         `/sponsorships/applications/${applicationId}/status`,
         { method: 'PATCH', body: payload },
       ),
+    respondToDirectOffer: (
+      applicationId: string,
+      payload: { accept: boolean; note?: string },
+    ) =>
+      this.request<{
+        application: CampaignApplicationItem;
+        agreement?: CampaignAgreementItem;
+        collaborationId?: string;
+      }>(`/sponsorships/applications/${applicationId}/accept-offer`, {
+        method: 'POST',
+        body: payload,
+      }),
     sendInvitation: (
       campaignId: string,
       payload: {
@@ -1937,6 +2534,7 @@ export class VyonexApiClient {
         deliverableId: string;
         submissionType: 'VIDEO' | 'IMAGE' | 'DOCUMENT' | 'EXTERNAL_LINK';
         mediaUrl: string;
+        linkedVideoId?: string;
         caption?: string;
         notes?: string;
       },
@@ -1945,6 +2543,14 @@ export class VyonexApiClient {
         `/sponsorships/collaborations/${collaborationId}/submissions`,
         { method: 'POST', body: payload },
       ),
+    publishSubmissionToPlatform: (submissionId: string) =>
+      this.request<CampaignSubmissionItem>(`/sponsorships/submissions/${submissionId}/publish`, {
+        method: 'POST',
+      }),
+    openCollaborationChat: (collaborationId: string) =>
+      this.request<ConversationItem>(`/sponsorships/collaborations/${collaborationId}/chat`, {
+        method: 'POST',
+      }),
     reviewSubmission: (
       submissionId: string,
       payload: {
@@ -1980,6 +2586,14 @@ export class VyonexApiClient {
 
     listMyPayments: () =>
       this.request<CampaignPaymentItem[]>('/sponsorships/payments/mine'),
+    requestPaymentRefund: (
+      paymentId: string,
+      payload: { refundAmountInr?: number; reason: string },
+    ) =>
+      this.request<CampaignPaymentItem>(`/sponsorships/payments/${paymentId}/refund-request`, {
+        method: 'POST',
+        body: payload,
+      }),
     updatePaymentRecord: (
       paymentId: string,
       payload: {
@@ -2332,6 +2946,186 @@ export class VyonexApiClient {
       this.request<RewardWallet>('/rewards/preferences', {
         method: 'PATCH',
         body: { achievementsVisibleOnProfile },
+      }),
+  };
+
+  public readonly leads = {
+    submitEnquiry: (payload: CreateEnquiryPayload) =>
+      this.request<CustomerEnquiryItem>('/leads/enquiries', {
+        method: 'POST',
+        body: payload,
+      }),
+    getMyEnquiries: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<CustomerEnquiryItem>>(
+        `/leads/enquiries/mine?page=${page}&limit=${limit}`,
+      ),
+    getEnquiryByReference: (referenceNumber: string, lookupToken?: string) =>
+      this.request<CustomerEnquiryItem>(
+        `/leads/enquiries/reference/${encodeURIComponent(referenceNumber)}${lookupToken ? `?token=${encodeURIComponent(lookupToken)}` : ''}`,
+        { auth: !lookupToken },
+      ),
+    listLeads: (
+      query: {
+        businessUserId?: string;
+        status?: LeadStatus;
+        source?: LeadSource;
+        priority?: LeadPriority;
+        assignedTo?: string;
+        state?: string;
+        productOrService?: string;
+        followUpOverdue?: boolean;
+        q?: string;
+        sort?: 'recent' | 'priority' | 'follow_up' | 'value';
+        page?: number;
+        limit?: number;
+      } = {},
+    ) => {
+      const params = new URLSearchParams();
+      Object.entries(query).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') params.set(k, String(v));
+      });
+      const qs = params.toString();
+      return this.request<PaginatedResponse<BusinessLeadItem>>(
+        `/leads${qs ? `?${qs}` : ''}`,
+      );
+    },
+    getLeadById: (leadId: string) =>
+      this.request<LeadDetailResponse>(`/leads/${leadId}`),
+    updateLead: (
+      leadId: string,
+      payload: {
+        enquiryTitle?: string;
+        enquiryCategory?: string;
+        productOrService?: string;
+        budgetRange?: string;
+        estimatedDealValuePaise?: number;
+        nextFollowUpAt?: string | null;
+        internalNotes?: string;
+        customerVisibleResponse?: string;
+        linkedProjectId?: string;
+        linkedPaymentReference?: string;
+      },
+    ) =>
+      this.request<BusinessLeadItem>(`/leads/${leadId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    updateLeadStatus: (
+      leadId: string,
+      payload: {
+        status: LeadStatus;
+        reason?: string;
+        lostReason?: string;
+        customerVisibleResponse?: string;
+        actualConvertedValuePaise?: number;
+      },
+    ) =>
+      this.request<BusinessLeadItem>(`/leads/${leadId}/status`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    updateLeadPriority: (leadId: string, priority: LeadPriority) =>
+      this.request<BusinessLeadItem>(`/leads/${leadId}/priority`, {
+        method: 'PATCH',
+        body: { priority },
+      }),
+    assignLead: (
+      leadId: string,
+      payload: { assignedToUserId: string | null; note?: string },
+    ) =>
+      this.request<BusinessLeadItem>(`/leads/${leadId}/assign`, {
+        method: 'POST',
+        body: payload,
+      }),
+    addActivity: (
+      leadId: string,
+      payload: {
+        activityType: LeadFollowUpType;
+        description: string;
+        outcome?: string;
+        scheduledAt?: string;
+        isCompleted?: boolean;
+      },
+    ) =>
+      this.request<LeadActivityItem>(`/leads/${leadId}/activities`, {
+        method: 'POST',
+        body: payload,
+      }),
+    updateFollowUp: (
+      leadId: string,
+      activityId: string,
+      payload: { isCompleted: boolean; outcome?: string; nextFollowUpAt?: string | null },
+    ) =>
+      this.request<LeadActivityItem>(
+        `/leads/${leadId}/follow-ups/${activityId}`,
+        { method: 'PATCH', body: payload },
+      ),
+    convertLead: (
+      leadId: string,
+      payload: {
+        actualConvertedValuePaise: number;
+        customerVisibleResponse?: string;
+        linkedProjectId?: string;
+        linkedPaymentReference?: string;
+        note?: string;
+      },
+    ) =>
+      this.request<BusinessLeadItem>(`/leads/${leadId}/convert`, {
+        method: 'POST',
+        body: payload,
+      }),
+    openLeadChat: (leadId: string) =>
+      this.request<ConversationItem>(`/leads/${leadId}/chat`, {
+        method: 'POST',
+      }),
+    getAnalyticsOverview: (period: '7d' | '30d' | '90d' | 'all' = '30d', businessUserId?: string) =>
+      this.request<LeadAnalyticsOverviewResponse>(
+        `/leads/analytics/overview?period=${period}${businessUserId ? `&businessUserId=${encodeURIComponent(businessUserId)}` : ''}`,
+      ),
+    getAnalyticsBySource: (period: '7d' | '30d' | '90d' | 'all' = '30d', businessUserId?: string) =>
+      this.request<LeadAnalyticsOverviewResponse['bySource']>(
+        `/leads/analytics/sources?period=${period}${businessUserId ? `&businessUserId=${encodeURIComponent(businessUserId)}` : ''}`,
+      ),
+    getSettings: () =>
+      this.request<LeadEnquirySettingsItem>('/leads/settings'),
+    updateSettings: (payload: {
+      enquiriesEnabled?: boolean;
+      allowVideoEnquiriesByDefault?: boolean;
+      duplicateWindowHours?: number;
+      maxEnquiriesPerSenderPerDay?: number;
+      responseWindowNote?: string;
+      autoNotifyTeamOnNewLead?: boolean;
+    }) =>
+      this.request<LeadEnquirySettingsItem>('/leads/settings', {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listTeamMembers: () =>
+      this.request<BusinessTeamMemberItem[]>('/leads/team'),
+    addTeamMember: (payload: {
+      memberUserId?: string;
+      memberEmail?: string;
+      memberRoleTitle?: string;
+      canViewAllLeads?: boolean;
+      canEditAssignedLeads?: boolean;
+      canAssignLeads?: boolean;
+      canViewAnalytics?: boolean;
+    }) =>
+      this.request<BusinessTeamMemberItem>('/leads/team', {
+        method: 'POST',
+        body: payload,
+      }),
+    revokeTeamMember: (memberUserId: string) =>
+      this.request<{ revoked: boolean }>(`/leads/team/${memberUserId}`, {
+        method: 'DELETE',
+      }),
+    reportLead: (
+      leadId: string,
+      payload: { reason: string; details?: string },
+    ) =>
+      this.request<LeadReportItem>(`/leads/${leadId}/report`, {
+        method: 'POST',
+        body: payload,
       }),
   };
 }

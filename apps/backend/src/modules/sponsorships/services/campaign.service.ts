@@ -1,7 +1,10 @@
 import crypto from 'crypto';
+import path from 'path';
+import mongoose from 'mongoose';
 import {
   CampaignAttachment,
   CampaignDiscoverySection,
+  CampaignStatus,
   PaginatedResponse,
   SponsorshipCampaignItem,
   SponsorshipPlatformConfigItem,
@@ -12,7 +15,9 @@ import {
   NotFoundError,
 } from '../../../common/errors/AppError';
 import { getStorageAdapter } from '../../../common/storage/storage.factory';
+import { verifySafeMediaMagicBytes } from '../../../common/utils/fileValidation';
 import { UserModel } from '../../users/user.model';
+import { VideoModel } from '../../videos/video.model';
 import {
   CampaignApplicationModel,
 } from '../models/applicationNegotiation.model';
@@ -24,6 +29,42 @@ import {
 import { BrandProfileModel, CreatorProfileModel } from '../models/profiles.model';
 
 const PUBLIC_CAMPAIGN_STATUSES = ['APPROVED', 'ACTIVE', 'COMPLETED'] as const;
+
+const CAMPAIGN_TRANSITIONS: Record<CampaignStatus, CampaignStatus[]> = {
+  DRAFT: ['DRAFT', 'PENDING_REVIEW', 'CANCELLED'],
+  PENDING_REVIEW: ['PENDING_REVIEW', 'DRAFT', 'CANCELLED'],
+  REJECTED: ['REJECTED', 'DRAFT', 'PENDING_REVIEW', 'CANCELLED'],
+  APPROVED: ['APPROVED', 'ACTIVE', 'PAUSED', 'CANCELLED'],
+  ACTIVE: ['ACTIVE', 'PAUSED', 'COMPLETED', 'CANCELLED'],
+  PAUSED: ['PAUSED', 'ACTIVE', 'COMPLETED', 'CANCELLED'],
+  COMPLETED: ['COMPLETED'],
+  CANCELLED: ['CANCELLED'],
+};
+
+const ALLOWED_ATTACHMENT_EXT = new Set([
+  '.pdf',
+  '.txt',
+  '.doc',
+  '.docx',
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.mp4',
+  '.mov',
+  '.webm',
+  '.m4v',
+]);
+
+function inferExpectedKind(mimetype: string, ext: string): 'image' | 'video' | 'document' {
+  if (mimetype.startsWith('image/') || ['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
+    return 'image';
+  }
+  if (mimetype.startsWith('video/') || ['.mp4', '.mov', '.webm', '.m4v'].includes(ext)) {
+    return 'video';
+  }
+  return 'document';
+}
 
 export async function getOrCreateSponsorshipConfig(): Promise<SponsorshipPlatformConfigItem> {
   const doc = await SponsorshipPlatformConfigModel.findOneAndUpdate(
@@ -107,12 +148,25 @@ export async function hydrateCampaigns(
       contentFormats: doc.contentFormats ?? [],
       platformRequirements: doc.platformRequirements ?? [],
       guidelines: doc.guidelines,
+      objectives: doc.objectives ?? [],
+      promotedProductOrService: doc.promotedProductOrService,
+      promotedVideoId: doc.promotedVideoId?.toString(),
+      indiaTargets: doc.indiaTargets,
+      ownershipAndUsageRights: doc.ownershipAndUsageRights,
       attachments: doc.attachments ?? [],
       isFeatured: Boolean(doc.isFeatured),
       status: doc.status,
+      statusHistory: (doc.statusHistory ?? []).map((h) => ({
+        status: h.status,
+        note: h.note,
+        changedBy: h.changedBy.toString(),
+        changedAt: h.changedAt.toISOString(),
+      })),
       moderationReason: doc.moderationReason,
       approvedAt: doc.approvedAt?.toISOString(),
       publishedAt: doc.publishedAt?.toISOString(),
+      pausedAt: doc.pausedAt?.toISOString(),
+      closedAt: doc.closedAt?.toISOString(),
       hasApplied: viewerUserId ? appliedSet.has(doc._id.toString()) : undefined,
       createdAt: doc.createdAt.toISOString(),
       updatedAt: doc.updatedAt.toISOString(),
@@ -159,7 +213,22 @@ export const campaignService = {
     );
 
     // Brands can only save DRAFT or submit to PENDING_REVIEW; direct publication without Super Admin approval is blocked.
-    const initialStatus = submitForReview ? 'PENDING_REVIEW' : 'DRAFT';
+    const initialStatus: CampaignStatus = submitForReview ? 'PENDING_REVIEW' : 'DRAFT';
+
+    let validatedPromotedVideoId: mongoose.Types.ObjectId | undefined;
+    if (input.promotedVideoId) {
+      const video = await VideoModel.findById(String(input.promotedVideoId)).select('creatorId status').lean();
+      if (!video) {
+        throw new NotFoundError('Referenced promoted video was not found', 'PROMOTED_VIDEO_NOT_FOUND');
+      }
+      if (video.creatorId.toString() !== brandUserId && video.status !== 'APPROVED') {
+        throw new ForbiddenError(
+          'Promoted video must belong to your account or be an approved public video',
+          'FORBIDDEN',
+        );
+      }
+      validatedPromotedVideoId = new mongoose.Types.ObjectId(String(input.promotedVideoId));
+    }
 
     const doc = await SponsorshipCampaignModel.create({
       brandUserId,
@@ -189,6 +258,11 @@ export const campaignService = {
       contentFormats: input.contentFormats ?? [],
       platformRequirements: input.platformRequirements ?? [],
       guidelines: input.guidelines,
+      objectives: input.objectives ?? [],
+      promotedProductOrService: input.promotedProductOrService,
+      promotedVideoId: validatedPromotedVideoId,
+      indiaTargets: input.indiaTargets,
+      ownershipAndUsageRights: input.ownershipAndUsageRights,
       attachments: Array.isArray(input.attachments)
         ? (input.attachments as Array<Record<string, unknown>>).map((a) => ({
             id: String(a.id ?? crypto.randomUUID()),
@@ -199,6 +273,14 @@ export const campaignService = {
           }))
         : [],
       status: initialStatus,
+      statusHistory: [
+        {
+          status: initialStatus,
+          note: submitForReview ? 'Submitted for Super Admin approval' : 'Campaign draft created',
+          changedBy: new mongoose.Types.ObjectId(brandUserId),
+          changedAt: new Date(),
+        },
+      ],
     });
 
     const [hydrated] = await hydrateCampaigns([doc], brandUserId);
@@ -215,6 +297,16 @@ export const campaignService = {
     if (campaign.brandUserId.toString() !== userId) {
       throw new ForbiddenError('Only the campaign owner can upload attachments', 'FORBIDDEN');
     }
+
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (!ALLOWED_ATTACHMENT_EXT.has(ext)) {
+      throw new BadRequestError(
+        `Unsupported file extension "${ext || 'none'}" for campaign attachments`,
+        'UNSUPPORTED_EXTENSION',
+      );
+    }
+    const expectedKind = inferExpectedKind(file.mimetype, ext);
+    verifySafeMediaMagicBytes(file.buffer, expectedKind);
 
     const storage = getStorageAdapter();
     const stored = await storage.saveFile({
@@ -248,9 +340,22 @@ export const campaignService = {
       throw new ForbiddenError('Only the campaign owner can update this campaign', 'FORBIDDEN');
     }
 
-    const requestedStatus = input.status as string | undefined;
+    if (['COMPLETED', 'CANCELLED'].includes(campaign.status)) {
+      throw new BadRequestError(
+        `Closed or cancelled campaigns (${campaign.status}) cannot be modified`,
+        'CAMPAIGN_CLOSED',
+      );
+    }
+
+    const config = await getOrCreateSponsorshipConfig();
+    const effectiveBudget =
+      input.budgetAmount !== undefined ? Number(input.budgetAmount) : campaign.budgetAmount;
+    const effectiveCompType =
+      (input.compensationType as string | undefined) ?? campaign.compensationType;
+
+    const requestedStatus = input.status as CampaignStatus | undefined;
     if (requestedStatus) {
-      // Prevent bypassing Super Admin moderation!
+      // DEF-S5-01: Prevent bypassing Super Admin moderation or invalid transitions!
       if (requestedStatus === 'APPROVED') {
         throw new ForbiddenError(
           'Campaign approval requires Super Admin review',
@@ -263,7 +368,73 @@ export const campaignService = {
           'APPROVAL_REQUIRED',
         );
       }
-      campaign.status = requestedStatus as SponsorshipCampaignDocument['status'];
+
+      const allowedNext = CAMPAIGN_TRANSITIONS[campaign.status] ?? [];
+      if (!allowedNext.includes(requestedStatus)) {
+        throw new BadRequestError(
+          `Invalid campaign status transition from ${campaign.status} to ${requestedStatus}`,
+          'INVALID_CAMPAIGN_TRANSITION',
+        );
+      }
+
+      if (requestedStatus === 'PENDING_REVIEW' || requestedStatus === 'ACTIVE') {
+        const [user, brandProfile] = await Promise.all([
+          UserModel.findById(brandUserId).select('isVerified campaignPublishingSuspended').lean(),
+          BrandProfileModel.findOne({ userId: brandUserId }).lean(),
+        ]);
+        if (user?.campaignPublishingSuspended) {
+          throw new ForbiddenError(
+            'Your campaign publishing privileges are currently suspended',
+            'CAMPAIGN_PUBLISHING_SUSPENDED',
+          );
+        }
+        if (effectiveBudget < config.minCampaignBudgetInr && effectiveCompType !== 'PRODUCT_EXCHANGE') {
+          throw new BadRequestError(
+            `Campaign budget must be at least ${config.minCampaignBudgetInr} INR to submit for review`,
+            'BUDGET_BELOW_MINIMUM',
+          );
+        }
+        if (config.requireBrandVerificationToPublish && !brandProfile?.isVerified && !user?.isVerified) {
+          throw new ForbiddenError(
+            'Verified brand profile is required before submitting campaigns',
+            'BRAND_VERIFICATION_REQUIRED',
+          );
+        }
+      }
+
+      if (requestedStatus !== campaign.status) {
+        const now = new Date();
+        if (requestedStatus === 'PAUSED') campaign.pausedAt = now;
+        if (requestedStatus === 'COMPLETED' || requestedStatus === 'CANCELLED') {
+          campaign.closedAt = now;
+        }
+        campaign.statusHistory = campaign.statusHistory ?? [];
+        campaign.statusHistory.push({
+          status: requestedStatus,
+          note: typeof input.note === 'string' ? input.note : `Transitioned to ${requestedStatus}`,
+          changedBy: new mongoose.Types.ObjectId(brandUserId),
+          changedAt: now,
+        });
+      }
+      campaign.status = requestedStatus;
+    }
+
+    if (input.promotedVideoId !== undefined) {
+      if (input.promotedVideoId) {
+        const video = await VideoModel.findById(String(input.promotedVideoId)).select('creatorId status').lean();
+        if (!video) {
+          throw new NotFoundError('Referenced promoted video was not found', 'PROMOTED_VIDEO_NOT_FOUND');
+        }
+        if (video.creatorId.toString() !== brandUserId && video.status !== 'APPROVED') {
+          throw new ForbiddenError(
+            'Promoted video must belong to your account or be an approved public video',
+            'FORBIDDEN',
+          );
+        }
+        campaign.promotedVideoId = new mongoose.Types.ObjectId(String(input.promotedVideoId));
+      } else {
+        campaign.promotedVideoId = undefined;
+      }
     }
 
     const mutableFields = [
@@ -287,6 +458,10 @@ export const campaignService = {
       'contentFormats',
       'platformRequirements',
       'guidelines',
+      'objectives',
+      'promotedProductOrService',
+      'indiaTargets',
+      'ownershipAndUsageRights',
     ] as const;
 
     for (const field of mutableFields) {
@@ -310,6 +485,44 @@ export const campaignService = {
     await campaign.save();
     const [hydrated] = await hydrateCampaigns([campaign], brandUserId);
     return hydrated;
+  },
+
+  async pauseCampaign(
+    campaignId: string,
+    brandUserId: string,
+    note?: string,
+  ): Promise<SponsorshipCampaignItem> {
+    return this.updateCampaign(campaignId, brandUserId, {
+      status: 'PAUSED',
+      note: note || 'Campaign paused by sponsor',
+    });
+  },
+
+  async resumeCampaign(
+    campaignId: string,
+    brandUserId: string,
+    note?: string,
+  ): Promise<SponsorshipCampaignItem> {
+    const existing = await SponsorshipCampaignModel.findById(campaignId).select('status').lean();
+    if (!existing) throw new NotFoundError('Campaign not found', 'CAMPAIGN_NOT_FOUND');
+    if (existing.status !== 'PAUSED') {
+      throw new BadRequestError('Only paused campaigns can be resumed', 'INVALID_CAMPAIGN_TRANSITION');
+    }
+    return this.updateCampaign(campaignId, brandUserId, {
+      status: 'ACTIVE',
+      note: note || 'Campaign resumed by sponsor',
+    });
+  },
+
+  async closeCampaign(
+    campaignId: string,
+    brandUserId: string,
+    note?: string,
+  ): Promise<SponsorshipCampaignItem> {
+    return this.updateCampaign(campaignId, brandUserId, {
+      status: 'COMPLETED',
+      note: note || 'Campaign closed by sponsor',
+    });
   },
 
   async getCampaignById(campaignId: string, viewerUserId?: string): Promise<SponsorshipCampaignItem> {
@@ -396,12 +609,28 @@ export const campaignService = {
     }
 
     if (query.location) {
-      filter.targetLocations = new RegExp(query.location.trim(), 'i');
+      const locRx = new RegExp(query.location.trim(), 'i');
+      filter.$and = [
+        ...(Array.isArray(filter.$and) ? filter.$and : []),
+        {
+          $or: [
+            { targetLocations: locRx },
+            { 'indiaTargets.panIndia': true },
+            { 'indiaTargets.state': locRx },
+            { 'indiaTargets.district': locRx },
+            { 'indiaTargets.city': locRx },
+            { 'indiaTargets.pinCode': query.location.trim() },
+          ],
+        },
+      ];
     }
 
     if (query.q?.trim()) {
       const rx = new RegExp(query.q.trim(), 'i');
-      filter.$or = [{ title: rx }, { description: rx }, { category: rx }, { industry: rx }];
+      filter.$and = [
+        ...(Array.isArray(filter.$and) ? filter.$and : []),
+        { $or: [{ title: rx }, { description: rx }, { category: rx }, { industry: rx }] },
+      ];
     }
 
     // Section personalization using actual creator profile & user attributes

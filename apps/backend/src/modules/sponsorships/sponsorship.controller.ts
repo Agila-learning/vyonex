@@ -139,6 +139,41 @@ export const sponsorshipController = {
     return sendSuccess(res, campaign, 'Campaign details retrieved');
   }),
 
+  pauseCampaign: asyncHandler(async (req: Request, res: Response) => {
+    const campaign = await campaignService.pauseCampaign(
+      String(req.params.id),
+      req.auth!.userId,
+      req.body?.note,
+    );
+    return sendSuccess(res, campaign, 'Campaign paused');
+  }),
+
+  resumeCampaign: asyncHandler(async (req: Request, res: Response) => {
+    const campaign = await campaignService.resumeCampaign(
+      String(req.params.id),
+      req.auth!.userId,
+      req.body?.note,
+    );
+    return sendSuccess(res, campaign, 'Campaign resumed');
+  }),
+
+  closeCampaign: asyncHandler(async (req: Request, res: Response) => {
+    const campaign = await campaignService.closeCampaign(
+      String(req.params.id),
+      req.auth!.userId,
+      req.body?.note,
+    );
+    return sendSuccess(res, campaign, 'Campaign closed');
+  }),
+
+  getCampaignAnalytics: asyncHandler(async (req: Request, res: Response) => {
+    const analytics = await campaignPaymentAffiliateService.getCampaignAnalytics(
+      String(req.params.id),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, analytics, 'Campaign analytics retrieved');
+  }),
+
   // --- Applications & Invitations ---
   submitApplication: asyncHandler(async (req: Request, res: Response) => {
     const app = await campaignApplicationService.submitApplication(
@@ -187,6 +222,16 @@ export const sponsorshipController = {
       req.body,
     );
     return sendSuccess(res, app, 'Application status updated');
+  }),
+
+  respondToDirectOffer: asyncHandler(async (req: Request, res: Response) => {
+    const result = await campaignApplicationService.respondToDirectOffer(
+      String(req.params.applicationId),
+      req.auth!.userId,
+      Boolean(req.body.accept),
+      req.body.note,
+    );
+    return sendSuccess(res, result, 'Sponsorship offer decision recorded');
   }),
 
   sendInvitation: asyncHandler(async (req: Request, res: Response) => {
@@ -299,6 +344,22 @@ export const sponsorshipController = {
     return sendSuccess(res, sub, 'Submission review recorded');
   }),
 
+  publishSubmissionToPlatform: asyncHandler(async (req: Request, res: Response) => {
+    const sub = await campaignCollaborationService.publishSubmissionToPlatform(
+      String(req.params.submissionId),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, sub, 'Sponsored submission verified and marked published');
+  }),
+
+  openCollaborationChat: asyncHandler(async (req: Request, res: Response) => {
+    const conv = await campaignCollaborationService.openCollaborationChat(
+      String(req.params.collaborationId),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, conv, 'Campaign collaboration chat ready');
+  }),
+
   addOrToggleTask: asyncHandler(async (req: Request, res: Response) => {
     const collab = await campaignCollaborationService.addTaskOrToggle(
       String(req.params.collaborationId),
@@ -332,6 +393,15 @@ export const sponsorshipController = {
   listMyPayments: asyncHandler(async (req: Request, res: Response) => {
     const payments = await campaignPaymentAffiliateService.listMyPayments(req.auth!.userId);
     return sendSuccess(res, payments, 'Campaign payments retrieved');
+  }),
+
+  requestPaymentRefund: asyncHandler(async (req: Request, res: Response) => {
+    const payment = await campaignPaymentAffiliateService.requestPaymentRefund(
+      String(req.params.paymentId),
+      req.auth!.userId,
+      req.body,
+    );
+    return sendSuccess(res, payment, 'Campaign refund request recorded');
   }),
 
   updatePaymentRecord: asyncHandler(async (req: Request, res: Response) => {

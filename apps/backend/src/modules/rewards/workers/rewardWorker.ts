@@ -1,3 +1,4 @@
+import { acquireDistributedLease } from '../../../common/workers/workerCoordinator';
 import { logger } from '../../../config/logger';
 import { notificationService } from '../../notifications/notification.service';
 import {
@@ -126,7 +127,11 @@ export async function runRewardExpirySweep(): Promise<{
 export function startRewardWorkerLoop(): void {
   if (rewardWorkerTimer) return;
   rewardWorkerTimer = setInterval(() => {
-    void runRewardExpirySweep().catch((err) => {
+    void (async () => {
+      const lease = await acquireDistributedLease('reward_expiry_sweep', 10 * 60_000);
+      if (!lease) return;
+      await runRewardExpirySweep();
+    })().catch((err) => {
       logger.error('Reward expiry worker failed', {
         error: err instanceof Error ? err.message : String(err),
       });

@@ -13,6 +13,8 @@ import {
   CampaignSubmissionModel,
 } from '../sponsorships/models/collaboration.model';
 import { SponsorshipCampaignModel } from '../sponsorships/models/campaign.model';
+import { messagingService } from '../messaging/messaging.service';
+import { MessageModel } from '../messaging/models/message.model';
 import { VideoModel } from '../videos/video.model';
 import {
   VideoDubbedAudioAssetModel,
@@ -36,6 +38,7 @@ const MIME_MAP: Record<string, string> = {
   '.wav': 'audio/wav',
   '.doc': 'application/msword',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.csv': 'text/csv',
 };
 
 const VALID_FOLDERS = new Set([
@@ -45,6 +48,7 @@ const VALID_FOLDERS = new Set([
   'covers',
   'projects',
   'campaigns',
+  'messages',
   'subtitles',
   'dubbed-audio',
 ]);
@@ -280,6 +284,46 @@ async function authorizeMediaAccess(
       code: 'MEDIA_FORBIDDEN',
       message: 'Unpublished campaign attachment requires brand owner or admin authorization',
     };
+  }
+
+  // Stage 4: Business & collaboration chat attachments (strict participant + DEF-019 verification)
+  if (folder === 'messages') {
+    const msg = await MessageModel.findOne({
+      'attachments.storageKey': key,
+      isDeleted: false,
+    })
+      .select('conversationId')
+      .lean();
+
+    if (!msg) {
+      return {
+        allowed: false,
+        statusCode: 404,
+        code: 'MEDIA_NOT_FOUND',
+        message: 'Conversation attachment unavailable',
+      };
+    }
+
+    if (!callerUserId) {
+      return {
+        allowed: false,
+        statusCode: 401,
+        code: 'MEDIA_UNAUTHORIZED',
+        message: 'Authentication or signed token required for conversation attachments',
+      };
+    }
+
+    try {
+      await messagingService.assertConversationAccess(msg.conversationId.toString(), callerUserId);
+      return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
+    } catch {
+      return {
+        allowed: false,
+        statusCode: 403,
+        code: 'MEDIA_FORBIDDEN',
+        message: 'Access denied: only active conversation participants may view attachments',
+      };
+    }
   }
 
   return {

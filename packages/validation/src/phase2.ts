@@ -3,7 +3,14 @@ import {
   SUPPORTED_LANGUAGES,
   VIDEO_CATEGORIES,
 } from '@vyonex/shared-types';
+import {
+  businessOperatingAddressSchema,
+  businessProfileTypeEnumSchema,
+  businessServiceAreasSchema,
+  indianPinCodeSchema,
+} from './phase1India';
 import { allRoleSchema } from './roles';
+import { optionalHttpUrlSchema } from './url';
 
 export const usernameSchema = z
   .string()
@@ -13,13 +20,7 @@ export const usernameSchema = z
   .max(30, 'Username must not exceed 30 characters')
   .regex(/^[a-z0-9._]+$/, 'Username may contain only lowercase letters, numbers, dots, and underscores');
 
-const optionalUrlSchema = z
-  .string()
-  .trim()
-  .url('Enter a valid URL starting with http:// or https://')
-  .optional()
-  .or(z.literal(''))
-  .transform((v) => (v ? v : undefined));
+const optionalUrlSchema = optionalHttpUrlSchema();
 
 export const portfolioItemSchema = z.object({
   id: z.string().trim().min(1).max(60).optional(),
@@ -41,10 +42,24 @@ export const upsertProfessionalProfileSchema = z.object({
     .object({
       country: z.string().trim().max(80).optional(),
       state: z.string().trim().max(80).optional(),
+      district: z.string().trim().max(80).optional(),
       city: z.string().trim().max(80).optional(),
+      pinCode: indianPinCodeSchema.optional().or(z.literal('')).transform((v) => (v ? v : undefined)),
     })
     .optional(),
   professionalCategory: z.string().trim().max(80).optional(),
+  businessProfileType: businessProfileTypeEnumSchema.optional(),
+  businessCategorySlug: z.string().trim().max(100).optional(),
+  businessSubcategory: z.string().trim().max(80).optional(),
+  productsAndServices: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
+  operatingAddress: businessOperatingAddressSchema.optional(),
+  serviceAreas: businessServiceAreasSchema.optional(),
+  businessIntroVideoId: z
+    .string()
+    .regex(/^[a-f\d]{24}$/i, 'Invalid intro video ID')
+    .optional()
+    .or(z.literal(''))
+    .transform((v) => (v ? v : undefined)),
   industry: z.string().trim().max(80).optional(),
   skills: z.array(z.string().trim().min(1).max(50)).max(30).optional(),
   companyDetails: z
@@ -85,6 +100,9 @@ export const createVideoSchema = z.object({
   hashtags: z.array(z.string().trim().min(1).max(40)).max(15).default([]),
   originalLanguage: z.string().trim().min(2).max(40).default(SUPPORTED_LANGUAGES[0]),
   durationSeconds: z.coerce.number().min(0).max(3600).default(0),
+  trimStartSeconds: z.coerce.number().min(0).max(3600).optional(),
+  trimEndSeconds: z.coerce.number().min(0).max(3600).optional(),
+  enquiriesEnabled: z.boolean().optional(),
 });
 
 export const updateVideoSchema = z.object({
@@ -93,7 +111,10 @@ export const updateVideoSchema = z.object({
   category: z.enum(VIDEO_CATEGORIES).optional(),
   hashtags: z.array(z.string().trim().min(1).max(40)).max(15).optional(),
   originalLanguage: z.string().trim().min(2).max(40).optional(),
+  trimStartSeconds: z.coerce.number().min(0).max(3600).optional(),
+  trimEndSeconds: z.coerce.number().min(0).max(3600).optional(),
   status: z.enum(['ARCHIVED']).optional(),
+  enquiriesEnabled: z.boolean().optional(),
 });
 
 export const appealVideoSchema = z.object({
@@ -161,11 +182,53 @@ export const resolveReportSchema = z.object({
 
 export const discoverQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
-  type: z.enum(['all', 'videos', 'users', 'companies', 'hashtags']).default('all'),
+  type: z.enum(['all', 'videos', 'users', 'companies', 'hashtags', 'businesses']).default('all'),
   category: z.enum(VIDEO_CATEGORIES).optional(),
+  businessCategory: z.string().trim().max(100).optional(),
+  businessProfileType: businessProfileTypeEnumSchema.optional(),
+  productOrService: z.string().trim().max(80).optional(),
   industry: z.string().trim().max(80).optional(),
   location: z.string().trim().max(80).optional(),
+  state: z.string().trim().max(80).optional(),
+  district: z.string().trim().max(80).optional(),
+  city: z.string().trim().max(80).optional(),
+  pinCode: z.string().trim().max(12).optional(),
+  indiaOnly: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => (typeof v === 'string' ? v === 'true' : v)),
   language: z.string().trim().max(40).optional(),
   role: allRoleSchema.optional(),
   limit: z.coerce.number().int().min(1).max(30).default(12),
+});
+
+export const retryVideoProcessingSchema = z.object({
+  trimStartSeconds: z.coerce.number().min(0).max(3600).optional(),
+  trimEndSeconds: z.coerce.number().min(0).max(3600).optional(),
+  submitForReview: z.boolean().default(true),
+});
+
+export const updateNotificationPreferencesSchema = z
+  .object({
+    socialInteractions: z.boolean().optional(),
+    projectUpdates: z.boolean().optional(),
+    leadAlerts: z.boolean().optional(),
+    sponsorshipUpdates: z.boolean().optional(),
+    translationUpdates: z.boolean().optional(),
+    rewardUpdates: z.boolean().optional(),
+    billingAndSecurity: z.boolean().optional(),
+    marketingEmails: z.boolean().optional(),
+  })
+  .strict();
+
+export const registerPushDeviceSchema = z.object({
+  token: z.string().trim().min(10).max(4096),
+  platform: z.enum(['ANDROID', 'IOS', 'WEB']),
+  appTarget: z.enum(['USER_MOBILE', 'ADMIN_MOBILE', 'ADMIN_WEB']),
+  provider: z.enum(['FCM', 'EXPO']).default('FCM'),
+  deviceName: z.string().trim().max(120).optional(),
+});
+
+export const unregisterPushDeviceSchema = z.object({
+  token: z.string().trim().min(10).max(4096),
 });

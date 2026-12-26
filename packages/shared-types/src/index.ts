@@ -119,10 +119,14 @@ export type AccountStatus = 'ACTIVE' | 'SUSPENDED' | 'BLOCKED' | 'PENDING_VERIFI
 export type AuthProviderType = 'EMAIL' | 'MOBILE_OTP' | 'GOOGLE' | 'APPLE';
 export type TokenScope = 'USER' | 'ADMIN';
 
+import type { IndiaEligibilityStatus } from './phase1India';
+
 export interface UserLocation {
   country?: string;
   state?: string;
+  district?: string;
   city?: string;
+  pinCode?: string;
 }
 
 export interface UserProfile {
@@ -146,9 +150,15 @@ export interface UserProfile {
   isEmailVerified: boolean;
   isPhoneVerified: boolean;
   onboardingCompleted: boolean;
+  indiaEligibilityStatus?: IndiaEligibilityStatus;
   projectPublishingSuspended?: boolean;
   campaignPublishingSuspended?: boolean;
   messagingSuspended?: boolean;
+  privacyConsentVersion?: string;
+  privacyConsentAcceptedAt?: string;
+  deletionRequestedAt?: string;
+  deletionScheduledAt?: string;
+  adminMfaEnabled?: boolean;
   authProviders: AuthProviderType[];
   lastLoginAt?: string;
   createdAt: string;
@@ -268,8 +278,92 @@ export interface AdminAuditLogEntry {
   createdAt: string;
 }
 
+export interface PlatformPoliciesSummary {
+  versions: {
+    privacyPolicy: string;
+    termsAndConditions: string;
+    communityGuidelines: string;
+    refundPolicy: string;
+    aiDisclosure: string;
+  };
+  legalReviewNotice: string;
+  subscriptionTerms: string;
+  aiDisclosure: string;
+  dataRetention: string;
+}
+
+export interface PrivacyConsentRecord {
+  privacyConsentVersion?: string;
+  privacyConsentAcceptedAt?: string;
+}
+
+export interface AccountDeletionResponse {
+  requested: boolean;
+  deletionRequestedAt: string;
+  deletionScheduledAt: string;
+  complianceNote: string;
+}
+
+export interface AdminMfaSetupResponse {
+  secret: string;
+  otpauthUrl: string;
+  enabled: boolean;
+}
+
+export interface AdminOperationsHealthResponse {
+  environment: string;
+  instanceId: string;
+  uptimeSeconds: number;
+  memoryMb: {
+    rss: number;
+    heapUsed: number;
+  };
+  database: {
+    status: string;
+    readyState: number;
+  };
+  storage?: {
+    driver: 'local' | 's3';
+    status: 'ok' | 'degraded';
+  };
+  monitoring: {
+    totalRequests: number;
+    total5xxErrors: number;
+    authFailuresLast15m: number;
+    paymentFailuresLast1h: number;
+    lastErrorAt?: string;
+  };
+  workers: Array<{
+    workerKey: string;
+    instanceId: string;
+    status: string;
+    lastHeartbeatAt: string;
+    processedCount: number;
+    failedCount: number;
+    lastErrorMessage?: string;
+  }>;
+  queues: {
+    translationQueued: number;
+    translationFailed: number;
+  };
+}
+
+export interface NotificationPreferences {
+  socialInteractions: boolean;
+  projectUpdates: boolean;
+  leadAlerts: boolean;
+  sponsorshipUpdates: boolean;
+  translationUpdates: boolean;
+  rewardUpdates: boolean;
+  billingAndSecurity: boolean;
+  marketingEmails: boolean;
+}
+
+export * from './phase1India';
 export * from './phase2';
+export * from './phase2Commission';
 export * from './phase3';
+export * from './phase3Crm';
 export * from './phase4';
 export * from './phase5';
 export * from './phase6a';

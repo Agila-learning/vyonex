@@ -1,5 +1,12 @@
 import mongoose, { Document, Schema } from 'mongoose';
 import {
+  BUSINESS_PROFILE_TYPES,
+  BUSINESS_SERVICE_SCOPES,
+  BUSINESS_VERIFICATION_STATUSES,
+  BusinessOperatingAddress,
+  BusinessProfileType,
+  BusinessServiceAreas,
+  BusinessVerificationStatus,
   CompanyDetails,
   PortfolioItem,
   ProfilePrivacySettings,
@@ -11,6 +18,16 @@ export interface ProfileDocument extends Document {
   username: string;
   coverImageUrl?: string;
   professionalCategory?: string;
+  businessProfileType?: BusinessProfileType;
+  businessCategorySlug?: string;
+  businessSubcategory?: string;
+  productsAndServices: string[];
+  operatingAddress?: BusinessOperatingAddress;
+  serviceAreas?: BusinessServiceAreas;
+  businessIntroVideoId?: mongoose.Types.ObjectId;
+  businessVerificationStatus: BusinessVerificationStatus;
+  businessVerificationNotes?: string;
+  verifiedAt?: Date;
   companyDetails?: CompanyDetails;
   socialLinks: SocialLinks;
   portfolio: PortfolioItem[];
@@ -55,6 +72,38 @@ const profileSchema = new Schema<ProfileDocument>(
     },
     coverImageUrl: { type: String, trim: true },
     professionalCategory: { type: String, trim: true, maxlength: 80, index: true },
+    businessProfileType: {
+      type: String,
+      enum: BUSINESS_PROFILE_TYPES,
+      default: 'INDIVIDUAL_PROFESSIONAL',
+      index: true,
+    },
+    businessCategorySlug: { type: String, trim: true, lowercase: true, maxlength: 100, index: true },
+    businessSubcategory: { type: String, trim: true, maxlength: 80 },
+    productsAndServices: { type: [String], default: [], index: true },
+    operatingAddress: {
+      addressLine: { type: String, trim: true, maxlength: 240 },
+      country: { type: String, trim: true, maxlength: 80, default: 'India' },
+      state: { type: String, trim: true, maxlength: 80 },
+      district: { type: String, trim: true, maxlength: 80 },
+      city: { type: String, trim: true, maxlength: 80 },
+      pinCode: { type: String, trim: true, maxlength: 10 },
+    },
+    serviceAreas: {
+      scope: { type: String, enum: BUSINESS_SERVICE_SCOPES, default: 'STATE' },
+      states: { type: [String], default: [] },
+      districts: { type: [String], default: [] },
+      cities: { type: [String], default: [] },
+    },
+    businessIntroVideoId: { type: Schema.Types.ObjectId, ref: 'Video' },
+    businessVerificationStatus: {
+      type: String,
+      enum: BUSINESS_VERIFICATION_STATUSES,
+      default: 'UNVERIFIED',
+      index: true,
+    },
+    businessVerificationNotes: { type: String, trim: true, maxlength: 500 },
+    verifiedAt: { type: Date },
     companyDetails: {
       companyName: { type: String, trim: true, maxlength: 120 },
       registrationType: { type: String, trim: true, maxlength: 60 },
@@ -96,5 +145,6 @@ const profileSchema = new Schema<ProfileDocument>(
 
 profileSchema.index({ followersCount: -1 });
 profileSchema.index({ createdAt: -1 });
+profileSchema.index({ 'operatingAddress.state': 1, 'operatingAddress.district': 1, 'operatingAddress.pinCode': 1 });
 
 export const ProfileModel = mongoose.model<ProfileDocument>('Profile', profileSchema);

@@ -16,13 +16,13 @@
 - **Recommended Fix:** Require signed HMAC time-limited media tokens (or optional JWT + DB ownership/moderation check against `VideoModel`) on `/api/v1/media/*`.
 - **Status:** FIXED (2026-12-23 — Stage 1 implemented [mediaAccessToken.ts](file:///c:/VYONEX/apps/backend/src/common/storage/mediaAccessToken.ts), DB ownership/moderation/collaborator authorization in [media.routes.ts](file:///c:/VYONEX/apps/backend/src/modules/media/media.routes.ts), and signed URL hydration in `video.service.ts` / `project.service.ts`; all 12 test scenarios verified in [stage1-security.integration.test.ts](file:///c:/VYONEX/apps/backend/tests/stage1-security.integration.test.ts)).
 
-### `DEF-002` — External Razorpay & OpenAI Provider Credentials Unconfigured / Live Integration Untested
-- **Affected Module:** [apps/backend/.env](file:///c:/VYONEX/apps/backend/.env), [razorpayClient.ts](file:///c:/VYONEX/apps/backend/src/modules/subscriptions/razorpayClient.ts), [openaiProviders.ts](file:///c:/VYONEX/apps/backend/src/modules/videoTranslations/providers/openaiProviders.ts)
+### `DEF-002` — External Razorpay, Razorpay Route & OpenAI Provider Credentials Unconfigured / Live Integration Untested
+- **Affected Module:** [apps/backend/.env](file:///c:/VYONEX/apps/backend/.env), [razorpayClient.ts](file:///c:/VYONEX/apps/backend/src/modules/subscriptions/razorpayClient.ts), [projectPayment.service.ts](file:///c:/VYONEX/apps/backend/src/modules/projects/services/projectPayment.service.ts), [openaiProviders.ts](file:///c:/VYONEX/apps/backend/src/modules/videoTranslations/providers/openaiProviders.ts)
 - **Severity:** `P0` / `CRITICAL`
-- **Reproduction Steps:** Run `pnpm --filter @vyonex/backend verify:integrations`.
-- **Expected Behaviour:** Real Razorpay sandbox checkout/webhooks and OpenAI Whisper/GPT/TTS calls verified end-to-end.
-- **Actual Behaviour:** Both return `BLOCKED_PENDING_CREDENTIALS` because `RAZORPAY_*` and `OPENAI_API_KEY` are absent; tests rely on mocks/HMAC simulation.
-- **Dependencies:** Merchant Razorpay account + OpenAI billing API key.
+- **Reproduction Steps:** Run `pnpm --filter @vyonex/backend verify:integrations` or call verified project milestone initiation without `RAZORPAY_*` keys.
+- **Expected Behaviour:** Real Razorpay sandbox checkout, webhooks, Razorpay Route split transfers (95% owner / 5% commission), and OpenAI Whisper/GPT/TTS calls verified end-to-end.
+- **Actual Behaviour:** `RAZORPAY_*` and `OPENAI_API_KEY` are absent in local env (`503 RAZORPAY_NOT_CONFIGURED` / `BLOCKED_PENDING_CREDENTIALS`), and automated split payouts require Razorpay Route activation & payee KYC; integration tests use deterministic `IRazorpayGateway` mocks. See [PAYMENT_PROVIDER_BLOCKERS.md](file:///c:/VYONEX/docs/phase-2/PAYMENT_PROVIDER_BLOCKERS.md).
+- **Dependencies:** Merchant Razorpay account + Razorpay Route approval + OpenAI billing API key.
 - **Status:** Open (External dependency).
 
 ### `DEF-003` — AWS Production Infrastructure & Atlas M10 Backup Restore Unprovisioned
@@ -52,7 +52,7 @@
 - **Expected Behaviour:** Prompt workflow requires verifying that after a successful upload (or user action), appropriate navigation feedback and feed/my-videos state update cleanly (`onUploadSuccess` -> redirect or explicit CTA to Home / refresh state).
 - **Actual Behaviour:** `UploadVideoScreen` receives only `onOpenTranslationManager`, resets fields, calls `loadMyVideos()`, and remains stationary on the Create tab without notifying `HomeScreen` to refresh or navigating cleanly.
 - **Recommended Fix:** Pass an optional navigation callback from `MainTabs` (`navigation.navigate('Home')` or toast action) plus tab-focus refresh (`useFocusEffect`) on `HomeScreen`.
-- **Status:** Open (Confirmed in Stage 1 Task 4).
+- **Status:** FIXED (2026-12-23 — Stage D/8 added `onUploadSuccess` tab navigation callback in [App.tsx](file:///c:/VYONEX/apps/user-mobile/src/App.tsx), `<VSuccessBanner>` + `"Return to Business Feed"` button + `useVToast()` in [UploadVideoScreen.tsx](file:///c:/VYONEX/apps/user-mobile/src/screens/UploadVideoScreen.tsx), and `useFocusEffect` refresh in [HomeScreen.tsx](file:///c:/VYONEX/apps/user-mobile/src/screens/HomeScreen.tsx)).
 
 ### `DEF-006` — Phase 7 Privacy, Admin MFA & Operational Health Endpoints Not Wired Into Clients/UI
 - **Affected Module:** [packages/api-client/src/index.ts](file:///c:/VYONEX/packages/api-client/src/index.ts), [SettingsScreen.tsx](file:///c:/VYONEX/apps/user-mobile/src/screens/SettingsScreen.tsx), [LoginPage.tsx](file:///c:/VYONEX/apps/admin-web/src/pages/LoginPage.tsx), [AdminLoginScreen.tsx](file:///c:/VYONEX/apps/admin-mobile/src/screens/AdminLoginScreen.tsx), [SettingsPage.tsx](file:///c:/VYONEX/apps/admin-web/src/pages/SettingsPage.tsx)
@@ -66,8 +66,8 @@
 - **Severity:** `P1`
 - **Expected Behaviour:** Original Master Prompt Section 5 Rule 8–9 requires restricting normal platform access after paid entitlement expires and showing a renewal screen.
 - **Actual Behaviour:** Currently only `ADVANCED_VIDEO_ANALYTICS`, `CREATOR_PRO_ANALYTICS`, `BRAND_CAMPAIGN_ANALYTICS`, `AFFILIATE_PRO_TOOLS`, `AI_AUDIO_DUBBING`, and opt-in reward items enforce paid entitlements (`isEnforced: true`). `VIDEO_FEED`, `PROJECT_MARKETPLACE`, `DIRECT_MESSAGING` default `isEnforced: false`.
-- **Recommended Fix:** Clarify business policy with product owner: if strict access gate is required post-trial, switch `DEFAULT_ENTITLEMENT_SEEDS` / attach `requireEntitlement` middleware to protected platform endpoints & display renewal screen in mobile on HTTP `402`.
-- **Status:** Open (Product policy decision).
+- **Recommended Fix:** Clarify business policy with product owner: strict `₹149` membership access gate will be implemented alongside commission & rewards in **Phase D (Monetization)** (`requireEntitlement` middleware + mobile renewal screen on HTTP `402`).
+- **Status:** Open (Scheduled for Phase D per approved roadmap).
 
 ### `DEF-008` — No Native Razorpay Checkout SDK or Google Play / Apple App Store In-App Purchase Strategy
 - **Affected Module:** [SubscriptionCheckoutScreens.tsx](file:///c:/VYONEX/apps/user-mobile/src/screens/subscriptions/SubscriptionCheckoutScreens.tsx)
@@ -106,12 +106,12 @@
 - **Severity:** `P2`
 - **Actual Behaviour:** `DashboardPage.tsx` subtitle still states *"Upcoming module charts remain explicit placeholders."*; unused placeholder files (`PlaceholderPage.tsx`, `ModulePlaceholderScreen.tsx`, `AdminApprovalsPlaceholderScreen`) remain in source tree (no longer routed).
 - **Recommended Fix:** Update subtitle copy cleanly and remove dead placeholder exports after verification.
-- **Status:** Open.
+- **Status:** PARTIAL (2026-12-23 — Stage E updated `DashboardPage.tsx` executive overview copy & added live role proportion charts; unused legacy placeholder exports remain unreferenced in tree).
 
 ### `DEF-013` — Notification Taps Do Not Deep-Link & Push Delivery Not Connected
 - **Affected Module:** [NotificationsScreen.tsx](file:///c:/VYONEX/apps/user-mobile/src/screens/NotificationsScreen.tsx), [notification.service.ts](file:///c:/VYONEX/apps/backend/src/modules/notifications/notification.service.ts)
 - **Severity:** `P2`
-- **Actual Behaviour:** Tapping a notification only marks `isRead = true` without navigating to the related video/project/campaign/chat/reward; Expo Push / FCM remote dispatch is not connected.
+- **Actual Behaviour:** Tapping a notification only marks `isRead = true` without navigating to the related video/project/campaign/chat/reward/lead; Expo Push / FCM remote dispatch and external WhatsApp/SMS/SMTP reminder gateways (relevant to Phase 3 lead follow-up notifications) are not connected.
 - **Status:** Open.
 
 ### `DEF-014` — Dependency Advisories in `pnpm audit` (`mongodb@6.20.0`, `tar`, `vite`)
@@ -125,10 +125,10 @@
 ## P3 – Minor Issues & Enhancements
 
 ### `DEF-015` — Profile Followers/Following Drill-Down Modal & Secondary Social URL SSRF Coverage
-- **Affected Module:** [ProfileScreen.tsx](file:///c:/VYONEX/apps/user-mobile/src/screens/ProfileScreen.tsx), [profile.service.ts](file:///c:/VYONEX/apps/backend/src/modules/profiles/profile.service.ts)
+- **Affected Module:** [ProfileScreen.tsx](file:///c:/VYONEX/apps/user-mobile/src/screens/ProfileScreen.tsx), [PublicProfileScreen.tsx](file:///c:/VYONEX/apps/user-mobile/src/screens/PublicProfileScreen.tsx), [FollowListModal.tsx](file:///c:/VYONEX/apps/user-mobile/src/components/FollowListModal.tsx), [profile.service.ts](file:///c:/VYONEX/apps/backend/src/modules/profiles/profile.service.ts)
 - **Severity:** `P3`
-- **Actual Behaviour:** `socialUserRouter` `/followers` and `/following` endpoints exist in backend and `@vyonex/api-client`, but `ProfileScreen.tsx` displays only integer counts without tapping to list followers/following. `assertSafeExternalUrl` protects `UserModel.website`, while `ProfileModel.socialLinks.*` only uses Zod `.url()`.
-- **Status:** Open.
+- **Actual Behaviour:** `FollowListModal` added and wired to tappable Followers/Following stats on `ProfileScreen` & `PublicProfileScreen` with tab switching, pagination, follow toggles, and profile navigation; blocked accounts are excluded from paginated lists; `socialLinks` validated via `isSafeHttpUrl` + `assertSafeExternalUrl`.
+- **Status:** FIXED (Stage 7 — verified in `stage7-hardening.integration.test.ts` and `stage7-mobile-contracts.test.ts`).
 
 ### `DEF-016` — Self-Follow / Self-Message UI Trigger & Safe-Area / Auth UX Fixes
 - **Affected Module:** [VideoFeedCard.tsx](file:///c:/VYONEX/apps/user-mobile/src/components/VideoFeedCard.tsx), [DiscoverScreen.tsx](file:///c:/VYONEX/apps/user-mobile/src/screens/DiscoverScreen.tsx), [PublicProfileScreen.tsx](file:///c:/VYONEX/apps/user-mobile/src/screens/PublicProfileScreen.tsx), [App.tsx](file:///c:/VYONEX/apps/user-mobile/src/App.tsx)
@@ -137,13 +137,52 @@
 - **Status:** FIXED in code; live browser/device visual walkthrough recommended.
 
 ### `DEF-017` — SSRF Guard IPv6 Bracket Normalization & Secondary Social Links Gap
-- **Affected Module:** [ssrfGuard.ts](file:///c:/VYONEX/apps/backend/src/common/utils/ssrfGuard.ts), [profile.service.ts](file:///c:/VYONEX/apps/backend/src/modules/profiles/profile.service.ts)
+- **Affected Module:** [ssrfGuard.ts](file:///c:/VYONEX/apps/backend/src/common/utils/ssrfGuard.ts), [profile.service.ts](file:///c:/VYONEX/apps/backend/src/modules/profiles/profile.service.ts), [url.ts](file:///c:/VYONEX/packages/validation/src/url.ts)
 - **Severity:** `P2`
-- **Actual Behaviour:** Discovered in Stage 1 Task 3 audit: `assertSafeExternalUrl` rejects `127.0.0.1`, `169.254.169.254`, `localhost`, and `file://`, but `URL.hostname` leaves brackets around IPv6 literals (`[::1]`), non-dotted IPv4 encodings are skipped, DNS resolution is not re-checked, and `ProfileModel.socialLinks` relies on Zod `.url()` only.
-- **Status:** Open.
+- **Actual Behaviour:** Added shared `httpUrlSchema`/`optionalHttpUrlSchema`/`isSafeHttpUrl` (`http:`/`https:` only) across validation packages, normalized `[::1]` brackets/zone indices & `::ffff:` private IPv4 mappings & decimal/hex hosts in `ssrfGuard.ts`, and enforced `assertSafeExternalUrl` on both `website` and `socialLinks` in `profileService.updateMyProfile`.
+- **Status:** FIXED (Stage 7 — verified in `stage7-validation.test.ts`, `stage1-security.integration.test.ts`, and `stage7-hardening.integration.test.ts`).
 
 ### `DEF-018` — Non-Video Upload Magic-Byte Check & TOTP Per-Step Replay Prevention
-- **Affected Module:** [profile.routes.ts](file:///c:/VYONEX/apps/backend/src/modules/profiles/profile.routes.ts), [project.routes.ts](file:///c:/VYONEX/apps/backend/src/modules/projects/project.routes.ts), [sponsorship.routes.ts](file:///c:/VYONEX/apps/backend/src/modules/sponsorships/sponsorship.routes.ts), [totp.ts](file:///c:/VYONEX/apps/backend/src/modules/auth/totp.ts), [auth.service.ts](file:///c:/VYONEX/apps/backend/src/modules/auth/auth.service.ts)
+- **Affected Module:** [profile.routes.ts](file:///c:/VYONEX/apps/backend/src/modules/profiles/profile.routes.ts), [profile.service.ts](file:///c:/VYONEX/apps/backend/src/modules/profiles/profile.service.ts), [project.routes.ts](file:///c:/VYONEX/apps/backend/src/modules/projects/project.routes.ts), [project.service.ts](file:///c:/VYONEX/apps/backend/src/modules/projects/services/project.service.ts), [fileValidation.ts](file:///c:/VYONEX/apps/backend/src/common/utils/fileValidation.ts), [totp.ts](file:///c:/VYONEX/apps/backend/src/modules/auth/totp.ts), [auth.service.ts](file:///c:/VYONEX/apps/backend/src/modules/auth/auth.service.ts), [user.model.ts](file:///c:/VYONEX/apps/backend/src/modules/users/user.model.ts)
 - **Severity:** `P2`
-- **Actual Behaviour:** Discovered in Stage 1 Task 3 audit: `verifySafeMediaMagicBytes` protects video & thumbnail uploads, whereas profile avatars/covers, project attachments, and sponsorship submission uploads validate only MIME headers; Admin TOTP accepts a `[-1, 0, +1]` step window without `lastMfaUsedStep` tracking or per-account MFA lockout counters.
-- **Status:** Open.
+- **Actual Behaviour:** Added `validateUploadedMediaFile` + extension/MIME/consistency + `verifySafeMediaMagicBytes` to profile and project uploads. Added persistent atomic `adminMfaLastUsedStep` tracking via `UserModel.findOneAndUpdate` across Admin login, MFA enablement, and MFA disablement, preventing sequential and concurrent TOTP step replays (`401 MFA_CODE_REPLAYED`).
+- **Status:** FIXED (Stage 7 — verified in `stage7-hardening.integration.test.ts` and `phase7-hardening.integration.test.ts`).
+
+### `DEF-019` — Revoked CRM Team Member Lead-Chat Retention, Expired-Owner Team Bypass & Follow-Up Dispatch Logging
+- **Affected Module:** [messaging.service.ts](file:///c:/VYONEX/apps/backend/src/modules/messaging/messaging.service.ts), [lead.service.ts](file:///c:/VYONEX/apps/backend/src/modules/leads/services/lead.service.ts)
+- **Severity:** `P1`
+- **Actual Behaviour:** Identified during Phase 3 Final Verification Audit (Audit C.5, C.6, F.4): previously opened `DIRECT` conversations linked via `leadId` remained readable after `revokeTeamMember`, team members with an active personal trial could access an expired owner's CRM, and `dispatchDueFollowUpReminders` lacked per-item failure isolation/logging.
+- **Status:** FIXED (2026-12-25 — Live `leadId` CRM team checks added to `assertConversationAccess` & `listConversations`, `revokeTeamMember` strips `ConversationMemberModel`, `resolveBusinessAccess` & `listBusinessLeads` enforce business owner entitlement, per-item `try/catch` + `logger.error` added to `dispatchDueFollowUpReminders`, and verified in [phase3-leads-crm.integration.test.ts](file:///c:/VYONEX/apps/backend/tests/phase3-leads-crm.integration.test.ts); Stage 4 attachment/download revocation additionally verified in [stage4-communication.integration.test.ts](file:///C:/VYONEX/apps/backend/tests/stage4-communication.integration.test.ts)).
+
+### `STAGE-4` Verification Note (2026-12-25)
+- **Stage 4 Communication & Collaboration Suite:** Passed all 6 integration suites (23 tests: `stage4-communication`, `phase3-leads-crm`, `phase4-messaging`, `phase6a-subscriptions`, `phase3-projects`, `phase6c-rewards`), `pnpm -r build`, `pnpm -r typecheck`, `pnpm -r lint`, and Android Expo bundles (`user-mobile` 1008 modules, `admin-mobile` 918 modules). External push/SMS dispatch (`DEF-013`) and host Chrome DevTools visual walkthrough remain external blockers.
+
+### `DEF-S5-01` – `DEF-S5-06` — Stage 5 Sponsorship, Influencer Marketing & Business Promotion Fixes (FIXED 2026-12-25)
+- **Affected Modules:** [campaign.service.ts](file:///C:/VYONEX/apps/backend/src/modules/sponsorships/services/campaign.service.ts), [campaignApplication.service.ts](file:///C:/VYONEX/apps/backend/src/modules/sponsorships/services/campaignApplication.service.ts), [campaignCollaboration.service.ts](file:///C:/VYONEX/apps/backend/src/modules/sponsorships/services/campaignCollaboration.service.ts), [campaignPaymentAffiliate.service.ts](file:///C:/VYONEX/apps/backend/src/modules/sponsorships/services/campaignPaymentAffiliate.service.ts), [sponsorshipAdmin.service.ts](file:///C:/VYONEX/apps/backend/src/modules/sponsorships/services/sponsorshipAdmin.service.ts), and sponsorship mobile/web UIs.
+- **Status:** FIXED (2026-12-25 — Budget & brand-verification re-validation + strict campaign transition matrix `DEF-S5-01`; `verifySafeMediaMagicBytes` on campaign attachments & collaboration media `DEF-S5-02`; explicit creator offer acceptance (`OFFER_SENT` + `accept-offer`) & agreement version tracking `DEF-S5-03`; separated verified vs manual expenditure & integer paise refunds `DEF-S5-04`; Pause/Resume/Close + India targeting + ownership rights + `VideoModel` moderation gate + Admin submission moderation `DEF-S5-05`; per-campaign CRM/affiliate/video analytics, contextual collaboration chat, `SPONSOR_CAMPAIGN_MANAGEMENT` 402 gating, and Creator Hub completed history & rewards shortcut `DEF-S5-06`). Verified across 8 integration suites (29/29 tests passing on `vyonex_test`), full build/typecheck/lint (`0` errors/`0` warnings), and Android Expo bundles (`1008`/`918` modules). External Razorpay Route payouts (`DEF-002`), OAuth metrics sync, and Push/SMS (`DEF-013`) remain external blockers.
+
+### `STAGE-6` Complete Platform Integration & Readiness Audit (2026-12-25)
+- **Full Audit Verdict:** **B. Mostly complete, with specific gaps requiring correction** ([STAGE_6_PLATFORM_AUDIT_REPORT.md](file:///C:/VYONEX/docs/stage-6/STAGE_6_PLATFORM_AUDIT_REPORT.md)).
+- **Confirmed Test Evidence:** All **14/14 backend suites (`51/51` tests)** passed cleanly on `vyonex_test`, workspace build/typecheck (`src/`)/lint exit `0`, Android Expo bundles (`1008`/`918` modules) passed.
+- **Confirmed Remaining Open Items:** `DEF-002` (Razorpay/OpenAI keys), `DEF-003` (AWS EC2/S3/CloudFront/M10), `DEF-004` (`501` OTP/Google/Apple auth), `DEF-006` (DPDP & Admin MFA/Ops UI wiring), `DEF-007`/`DEF-008` (Product policy approvals), `DEF-009` (Automated frontend tests), `DEF-010` (`blockUser`), `DEF-011` (Chunked video upload/trim), `DEF-013` (Push/SMS/SMTP/WhatsApp), `DEF-015` (Followers modal), `DEF-017` (`socialLinks` scheme hardening), `DEF-018` (`profile.routes.ts` & `project.routes.ts` magic-byte checks), and interactive Chrome DevTools visual walkthrough (`DevToolsActivePort ENOENT`). Note: [stage1-security.integration.test.ts](file:///C:/VYONEX/apps/backend/tests/stage1-security.integration.test.ts#L231) also exhibits an IDE TypeScript warning under un-scoped test checks while passing Vitest `3/3`.
+
+### `STAGE-7` Critical Gap Resolution & Platform Hardening (2026-12-25)
+- **Resolved in Code & Verified in Tests (`vyonex_test`):**
+  - `DEF-018` FIXED — Profile & project magic-byte + extension/MIME checks and persistent atomic `adminMfaLastUsedStep` TOTP replay prevention.
+  - `DEF-006` FIXED — User Mobile DPDP Privacy/Consent/Export/Deletion UI (`PrivacyComplianceCard` in `SettingsScreen`) and Super Admin Web & Mobile TOTP MFA + Operations Health UI (without secrets).
+  - `DEF-010` FIXED — `UserBlockModel`, `/users/:id/block`, `/users/me/blocked`, mutual follow severing, and block enforcement across follow/comments/DMs/enquiries/profiles/feed/discover.
+  - `DEF-015` FIXED — `FollowListModal` paginated followers/following drill-down and cross-profile navigation on `ProfileScreen` & `PublicProfileScreen`.
+  - `DEF-017` FIXED — Strict `http:`/`https:` scheme schemas + `[::1]` IPv6 bracket & `::ffff:` SSRF normalization on `ssrfGuard.ts` and `profileService`.
+  - `DEF-011` FIXED — Authenticated `ChunkUploadSessionModel` chunked video upload (`init`/`part`/`complete`/`abort`), duplicate idempotency, SHA-256 verification, non-public temp staging, final magic-byte gate, trim metadata (`trimStartSeconds`/`trimEndSeconds`), and expired session cleanup in `workerCoordinator.ts`.
+  - `DEF-009` FIXED — Automated Vitest suites for `@vyonex/validation` (`2/2`), `@vyonex/admin-web` (`3/3`), and `@vyonex/user-mobile` (`2/2`).
+- **Stage 7 Full Verification Run:** `pnpm -r build`/`typecheck`/`lint` (`0` errors/`0` warnings across all 9 packages), Android Expo bundles (`user-mobile` `1,011` modules / `3.88 MB`, `admin-mobile` `919` modules / `3.03 MB`), Frontend/Validation Vitest (`7/7` across 3 packages), and **15/15 `@vyonex/backend` Atlas integration suites (`56/56` tests passing on `vyonex_test`)**. See [STAGE_7_IMPLEMENTATION_REPORT.md](file:///C:/VYONEX/docs/stage-7/STAGE_7_IMPLEMENTATION_REPORT.md) and [STAGE_7_REMAINING_GAPS.md](file:///C:/VYONEX/docs/stage-7/STAGE_7_REMAINING_GAPS.md).
+- **Remaining External Blockers:** `DEF-002` (live Razorpay/OpenAI keys), `DEF-003` (AWS provisioning), `DEF-004` (`501` OTP/OAuth providers), `DEF-007`/`DEF-008` (legal sign-off), `DEF-013` (Push/SMS/SMTP/WhatsApp), Play/StoreKit store billing integration, and manual browser/device visual walkthrough.
+
+### `STAGE-8` Final Development Closure & Internal Gap Resolution (2026-12-25)
+- **Additional Internal Enhancements Verified in Stage 8:**
+  - Server-side `ffmpeg-static` MP4 clipping & recoverable `PROCESSING`/`FAILED` lifecycle (`POST /videos/:id/retry-processing`, `videoProcessing.service.ts`, `worker.ts` recovery sweep, `UploadVideoScreen.tsx` retry CTA).
+  - Persistent user `notificationPreferences` (`GET/PATCH /notifications/preferences`, opt-out enforcement in `notification.service.ts`, Preferences modal in `NotificationsScreen.tsx`).
+  - Scheduled DPDP overdue PII anonymization worker (`privacyService.processDueAccountDeletions()`) preserving statutory tax/payment ledgers.
+  - Explicit feed/saved/notification network error banners & retry buttons.
+- **Stage 8 Full Verification Run:** `pnpm -r build`/`typecheck`/`lint` (`0` errors/`0` warnings), Frontend/Validation Vitest (`7/7`), Android Expo bundles (`1,011`/`919` modules), and **16/16 `@vyonex/backend` Atlas suites (`58/58` tests passing on `vyonex_test`)**. Decision: **GO for Stage 9 E2E Testing** ([STAGE_8_PRODUCT_COMPLETION_DECISION.md](file:///C:/VYONEX/docs/stage-8/STAGE_8_PRODUCT_COMPLETION_DECISION.md)).
+- **Stage 9 E2E & Full Regression Run:** Closed Stage 9 test harness item `S9-TEST-001` (`RAZORPAY_PLAN_ID_MONTHLY` in [`stage9-e2e.integration.test.ts`](file:///C:/VYONEX/apps/backend/tests/stage9-e2e.integration.test.ts)). Re-verified cleanly post-edit: `pnpm -r build` (`exit 0`, Vite `1,660` modules), `pnpm -r typecheck` (`9/9`), `pnpm -r lint` (`9/9`), Frontend/Validation Vitest (`7/7`), Android Expo Hermes bundles (`1,011`/`919` modules), and **17/17 `@vyonex/backend` Atlas integration suites (`61/61` tests passing on `vyonex_test` in `1865.46s`, `0` skipped, `0` failed)**. Live Chrome DevTools QA blocked by host `DevToolsActivePort` `ENOENT`; physical mobile device QA not run in headless environment. Open Critical/High application defects: **0**. Acceptance: **Conditional Acceptance for Staging Deployment** ([STAGE_9_ACCEPTANCE_REPORT.md](file:///C:/VYONEX/docs/stage-9/STAGE_9_ACCEPTANCE_REPORT.md)).

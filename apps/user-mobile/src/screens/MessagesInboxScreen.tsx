@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Modal,
   RefreshControl,
   ScrollView,
@@ -19,8 +18,21 @@ import {
   SOCKET_EVENTS,
   UserPresenceInfo,
 } from '@vyonex/shared-types';
-import { getInitials, getRoleLabel } from '@vyonex/shared-utils';
-import { VBadge, VButton, VCard, VEmptyState, VHeader, VInput } from '../components/ui';
+import { getRoleLabel } from '@vyonex/shared-utils';
+import {
+  VAvatar,
+  VBadge,
+  VButton,
+  VCard,
+  VCardSkeleton,
+  VConfirmModal,
+  VEmptyState,
+  VHeader,
+  VHeroBanner,
+  VInput,
+  VSegmentedControl,
+  useVToast,
+} from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
@@ -54,7 +66,10 @@ export const MessagesInboxScreen: React.FC<MessagesInboxScreenProps> = ({
   const [searchingPeople, setSearchingPeople] = useState(false);
 
   // Quick action modal for a conversation
+  const { showToast } = useVToast();
   const [actionConv, setActionConv] = useState<ConversationItem | null>(null);
+  const [deleteTargetConv, setDeleteTargetConv] = useState<ConversationItem | null>(null);
+  const [deletingConv, setDeletingConv] = useState(false);
 
   const loadConversations = useCallback(async () => {
     setLoading(true);
@@ -177,9 +192,10 @@ export const MessagesInboxScreen: React.FC<MessagesInboxScreenProps> = ({
       await loadConversations();
       onOpenChat(res.data.id);
     } catch (err) {
-      Alert.alert(
+      showToast(
         'Cannot Start Chat',
         err instanceof Error ? err.message : 'Unable to start conversation',
+        'error',
       );
     }
   };
@@ -197,22 +213,21 @@ export const MessagesInboxScreen: React.FC<MessagesInboxScreenProps> = ({
   };
 
   const handleDeleteForMe = (conv: ConversationItem) => {
-    Alert.alert(
-      'Delete Conversation',
-      'Remove this conversation from your inbox? Other participants retain their copy.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            await userApi.messages.deleteConversationForMe(conv.id);
-            setActionConv(null);
-            await loadConversations();
-          },
-        },
-      ],
-    );
+    setActionConv(null);
+    setDeleteTargetConv(conv);
+  };
+
+  const confirmDeleteConversation = async () => {
+    if (!deleteTargetConv) return;
+    setDeletingConv(true);
+    try {
+      await userApi.messages.deleteConversationForMe(deleteTargetConv.id);
+      setDeleteTargetConv(null);
+      showToast('Conversation Removed', 'Removed from your personal inbox view.', 'info');
+      await loadConversations();
+    } finally {
+      setDeletingConv(false);
+    }
   };
 
   return (
@@ -221,16 +236,35 @@ export const MessagesInboxScreen: React.FC<MessagesInboxScreenProps> = ({
         contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadConversations} />}
       >
-        <VHeader
+        {onBack && <VHeader title="Inbox" onBack={onBack} />}
+        <VHeroBanner
+          tone="navy"
+          eyebrow={socketConnected ? 'LIVE REAL-TIME SYNC' : 'CONNECTING SYNC'}
           title="Business Messages"
-          subtitle={socketConnected ? 'Real-time Socket.IO connected' : 'Connecting real-time sync...'}
-          onBack={onBack}
-          rightElement={
-            <VButton
-              title="+ New Chat"
-              onPress={openNewChatModal}
-              style={{ height: 34, paddingHorizontal: 12 }}
-            />
+          subtitle="Direct partner DMs and collaboration project rooms."
+          icon="chatbubbles-outline"
+          rightBadge={
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <VButton
+                title="Read All"
+                variant="outline"
+                onPress={async () => {
+                  const res = await userApi.messages.markAllRead();
+                  showToast(
+                    'Inbox Updated',
+                    `Marked ${res.data.messagesMarkedRead} messages read`,
+                    'success',
+                  );
+                  await loadConversations();
+                }}
+                style={{ minHeight: 36, paddingHorizontal: 10, backgroundColor: 'rgba(255,255,255,0.12)' }}
+              />
+              <VButton
+                title="+ New"
+                onPress={openNewChatModal}
+                style={{ minHeight: 36, paddingHorizontal: 14 }}
+              />
+            </View>
           }
         />
 
@@ -247,52 +281,19 @@ export const MessagesInboxScreen: React.FC<MessagesInboxScreenProps> = ({
 
         <VInput
           placeholder="Search conversations, collaborators, or messages..."
+          leftIcon="search-outline"
           value={search}
           onChangeText={setSearch}
         />
 
-        <View style={styles.filterRow}>
-          <TouchableOpacity
-            onPress={() => setShowArchived(false)}
-            style={[
-              styles.chip,
-              {
-                backgroundColor: !showArchived ? theme.secondary : theme.surface,
-                borderColor: !showArchived ? theme.secondary : theme.border,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                fontSize: 12,
-                fontWeight: '700',
-                color: !showArchived ? '#FFFFFF' : theme.textSecondary,
-              }}
-            >
-              Active Inbox
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => setShowArchived(true)}
-            style={[
-              styles.chip,
-              {
-                backgroundColor: showArchived ? theme.secondary : theme.surface,
-                borderColor: showArchived ? theme.secondary : theme.border,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                fontSize: 12,
-                fontWeight: '700',
-                color: showArchived ? '#FFFFFF' : theme.textSecondary,
-              }}
-            >
-              Archived
-            </Text>
-          </TouchableOpacity>
-        </View>
+        <VSegmentedControl
+          options={[
+            { key: 'active', label: 'Active Inbox' },
+            { key: 'archived', label: 'Archived' },
+          ]}
+          selectedKey={showArchived ? 'archived' : 'active'}
+          onSelect={(key) => setShowArchived(key === 'archived')}
+        />
 
         {error && (
           <VCard style={{ borderColor: theme.danger, borderWidth: 1 }}>
@@ -301,8 +302,10 @@ export const MessagesInboxScreen: React.FC<MessagesInboxScreenProps> = ({
         )}
 
         {loading && conversations.length === 0 ? (
-          <View style={{ paddingVertical: 28, alignItems: 'center' }}>
-            <ActivityIndicator size="large" color={theme.secondary} />
+          <View style={{ gap: 10 }}>
+            <VCardSkeleton />
+            <VCardSkeleton />
+            <VCardSkeleton />
           </View>
         ) : conversations.length === 0 ? (
           <VEmptyState
@@ -331,26 +334,16 @@ export const MessagesInboxScreen: React.FC<MessagesInboxScreenProps> = ({
                   }}
                 >
                   <View style={styles.rowBetween}>
-                    <View style={styles.avatarWrap}>
-                      <View
-                        style={[
-                          styles.avatar,
-                          {
-                            backgroundColor:
-                              conv.type === 'PROJECT_GROUP' ? theme.accent : theme.primary,
-                          },
-                        ]}
-                      >
-                        <Text style={styles.avatarText}>
-                          {conv.type === 'PROJECT_GROUP'
-                            ? 'PRJ'
-                            : getInitials(conv.title || 'VY')}
-                        </Text>
-                      </View>
-                      {peer?.isOnline && <View style={styles.onlineDot} />}
-                    </View>
+                    <VAvatar
+                      name={conv.type === 'PROJECT_GROUP' ? 'PR' : conv.title || 'VY'}
+                      size="md"
+                      storyRing={conv.unreadCount > 0}
+                      online={Boolean(peer?.isOnline)}
+                      verified={Boolean(peer?.isVerified)}
+                      accentColor={conv.type === 'PROJECT_GROUP' ? theme.accent : undefined}
+                    />
 
-                    <View style={{ flex: 1, gap: 2 }}>
+                    <View style={{ flex: 1, gap: 3 }}>
                       <View style={styles.titleRow}>
                         <Text
                           numberOfLines={1}
@@ -363,6 +356,25 @@ export const MessagesInboxScreen: React.FC<MessagesInboxScreenProps> = ({
                         )}
                         {conv.isMuted && (
                           <Ionicons name="volume-mute" size={14} color={theme.textMuted} />
+                        )}
+                      </View>
+
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5 }}>
+                        {conv.leadContext ? (
+                          <VBadge label={`CRM · ${conv.leadContext.referenceNumber}`} tone="blue" />
+                        ) : conv.campaignContext ? (
+                          <VBadge label={`Campaign · ${conv.campaignContext.status}`} tone="violet" />
+                        ) : conv.type === 'PROJECT_GROUP' ? (
+                          <VBadge
+                            label={
+                              conv.projectContext
+                                ? `Project · ${conv.projectContext.progressPercent}%`
+                                : 'Project Room'
+                            }
+                            tone="violet"
+                          />
+                        ) : (
+                          <VBadge label="Business DM" tone="cyan" />
                         )}
                       </View>
 
@@ -521,6 +533,17 @@ export const MessagesInboxScreen: React.FC<MessagesInboxScreenProps> = ({
           </VCard>
         </TouchableOpacity>
       </Modal>
+
+      <VConfirmModal
+        visible={Boolean(deleteTargetConv)}
+        title="Delete Conversation"
+        description="Remove this conversation from your inbox? Other participants retain their copy."
+        confirmLabel="Remove"
+        destructive
+        loading={deletingConv}
+        onConfirm={() => void confirmDeleteConversation()}
+        onCancel={() => setDeleteTargetConv(null)}
+      />
     </SafeAreaView>
   );
 };

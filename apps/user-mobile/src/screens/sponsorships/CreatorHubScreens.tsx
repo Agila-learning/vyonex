@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
   Modal,
   RefreshControl,
   ScrollView,
@@ -24,7 +23,7 @@ import {
   SponsorshipCampaignItem,
 } from '@vyonex/shared-types';
 import { formatCompactCount, formatCurrencyInr, formatLocation } from '@vyonex/shared-utils';
-import { VBadge, VButton, VCard, VEmptyState, VHeader, VInput } from '../../components/ui';
+import { VBadge, VButton, VCard, VEmptyState, VHeader, VInput, useVToast } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { userApi } from '../../lib/api';
@@ -39,6 +38,7 @@ export const CreatorDashboardScreen: React.FC<{
   onOpenCampaigns: () => void;
   onOpenApplications: () => void;
   onOpenWorkspace: (collaborationId: string) => void;
+  onOpenRewards?: () => void;
 }> = ({
   onBack,
   onEditProfile,
@@ -48,11 +48,13 @@ export const CreatorDashboardScreen: React.FC<{
   onOpenCampaigns,
   onOpenApplications,
   onOpenWorkspace,
+  onOpenRewards,
 }) => {
   const { theme } = useTheme();
   const [profile, setProfile] = useState<CreatorProfileItem | null>(null);
   const [analytics, setAnalytics] = useState<CreatorAnalyticsDashboard | null>(null);
   const [collabs, setCollabs] = useState<Array<{ id: string; campaignTitle: string; status: string; agreedCompensation: number }>>([]);
+  const [collabFilter, setCollabFilter] = useState<'ACTIVE' | 'COMPLETED'>('ACTIVE');
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -137,19 +139,19 @@ export const CreatorDashboardScreen: React.FC<{
               <Text style={[styles.kpiVal, { color: theme.secondary }]}>
                 {analytics.activeCollaborations}
               </Text>
-              <Text style={styles.kpiLbl}>Active Collabs</Text>
-            </VCard>
-            <VCard style={styles.kpiCard}>
-              <Text style={[styles.kpiVal, { color: theme.accent }]}>
-                {analytics.applicationSuccessRate}%
-              </Text>
-              <Text style={styles.kpiLbl}>Acceptance Rate</Text>
+              <Text style={styles.kpiLbl}>Active · {analytics.completedCampaigns} Done</Text>
             </VCard>
             <VCard style={styles.kpiCard}>
               <Text style={[styles.kpiVal, { color: '#16A34A' }]}>
                 {formatCurrencyInr(analytics.verifiedPaidEarnings)}
               </Text>
               <Text style={styles.kpiLbl}>Verified Paid</Text>
+            </VCard>
+            <VCard style={styles.kpiCard}>
+              <Text style={[styles.kpiVal, { color: '#356DF3' }]}>
+                {formatCurrencyInr(analytics.recordedManualEarnings)}
+              </Text>
+              <Text style={styles.kpiLbl}>Manual Recorded</Text>
             </VCard>
             <VCard style={styles.kpiCard}>
               <Text style={[styles.kpiVal, { color: '#D97706' }]}>
@@ -188,30 +190,55 @@ export const CreatorDashboardScreen: React.FC<{
               style={{ flex: 1 }}
             />
           </View>
+          {onOpenRewards && (
+            <VButton
+              title="Phase 6C Rewards & Level Benefits"
+              variant="secondary"
+              onPress={onOpenRewards}
+            />
+          )}
         </VCard>
 
         {collabs.length > 0 && (
           <VCard style={{ gap: 8 }}>
-            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-              Active Workspaces
-            </Text>
-            {collabs.map((c) => (
-              <TouchableOpacity
-                key={c.id}
-                onPress={() => onOpenWorkspace(c.id)}
-                style={[styles.rowBetween, { paddingVertical: 8, borderBottomWidth: 1, borderColor: theme.border }]}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontWeight: '700', color: theme.textPrimary, fontSize: 13 }}>
-                    {c.campaignTitle}
-                  </Text>
-                  <Text style={{ color: theme.textSecondary, fontSize: 11 }}>
-                    {formatCurrencyInr(c.agreedCompensation)} · {c.status}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
-              </TouchableOpacity>
-            ))}
+            <View style={styles.rowBetween}>
+              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                Campaign Workspaces
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <VButton
+                  title="Active"
+                  variant={collabFilter === 'ACTIVE' ? 'primary' : 'outline'}
+                  onPress={() => setCollabFilter('ACTIVE')}
+                  style={{ height: 28, paddingHorizontal: 10 }}
+                />
+                <VButton
+                  title="Completed"
+                  variant={collabFilter === 'COMPLETED' ? 'primary' : 'outline'}
+                  onPress={() => setCollabFilter('COMPLETED')}
+                  style={{ height: 28, paddingHorizontal: 10 }}
+                />
+              </View>
+            </View>
+            {collabs
+              .filter((c) => (collabFilter === 'COMPLETED' ? c.status === 'COMPLETED' : c.status !== 'COMPLETED'))
+              .map((c) => (
+                <TouchableOpacity
+                  key={c.id}
+                  onPress={() => onOpenWorkspace(c.id)}
+                  style={[styles.rowBetween, { paddingVertical: 8, borderBottomWidth: 1, borderColor: theme.border }]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontWeight: '700', color: theme.textPrimary, fontSize: 13 }}>
+                      {c.campaignTitle}
+                    </Text>
+                    <Text style={{ color: theme.textSecondary, fontSize: 11 }}>
+                      {formatCurrencyInr(c.agreedCompensation)} · {c.status}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+                </TouchableOpacity>
+              ))}
           </VCard>
         )}
       </ScrollView>
@@ -571,6 +598,7 @@ export const CreatorProfilePreviewScreen: React.FC<{
   onOpenChat?: (conversationId: string) => void;
 }> = ({ creatorUserId, onBack, onOpenChat }) => {
   const { theme } = useTheme();
+  const { showToast } = useVToast();
   const [profile, setProfile] = useState<CreatorProfileItem | null>(null);
   const [myCampaigns, setMyCampaigns] = useState<SponsorshipCampaignItem[]>([]);
   const [inviteModal, setInviteModal] = useState(false);
@@ -609,7 +637,7 @@ export const CreatorProfilePreviewScreen: React.FC<{
       proposedCompensation: inviteBudget ? Number(inviteBudget) : undefined,
     });
     setInviteModal(false);
-    Alert.alert('Invitation Sent', 'The creator has been notified of your campaign invitation.');
+    showToast('Invitation Sent', 'The creator has been notified of your campaign invitation.', 'success');
   };
 
   return (

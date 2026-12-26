@@ -24,6 +24,7 @@ export const messagingAdminService = {
       totalConversations,
       directConversations,
       projectGroupConversations,
+      leadConversations,
       totalMessages,
       messagesLast24h,
       openMessageReports,
@@ -33,6 +34,7 @@ export const messagingAdminService = {
       ConversationModel.countDocuments(),
       ConversationModel.countDocuments({ type: 'DIRECT' }),
       ConversationModel.countDocuments({ type: 'PROJECT_GROUP' }),
+      ConversationModel.countDocuments({ leadId: { $exists: true, $ne: null } }),
       MessageModel.countDocuments(),
       MessageModel.countDocuments({ createdAt: { $gte: since24h } }),
       MessageReportModel.countDocuments({ status: 'OPEN' }),
@@ -44,6 +46,7 @@ export const messagingAdminService = {
       totalConversations,
       directConversations,
       projectGroupConversations,
+      leadConversations,
       totalMessages,
       messagesLast24h,
       openMessageReports,
@@ -100,6 +103,7 @@ export const messagingAdminService = {
   async inspectReportedContext(
     actor: AuditActor,
     reportId: string,
+    reason?: string,
   ): Promise<{ report: MessageReportItem; contextMessages: MessageItem[] }> {
     const report = await MessageReportModel.findById(reportId);
     if (!report) throw new NotFoundError('Message report not found', 'REPORT_NOT_FOUND');
@@ -134,6 +138,7 @@ export const messagingAdminService = {
         conversationId: report.conversationId.toString(),
         reportedMessageId: report.messageId.toString(),
         contextCount: contextDocs.length,
+        ...(reason?.trim() ? { moderationReason: reason.trim() } : {}),
       },
     });
 
@@ -144,10 +149,14 @@ export const messagingAdminService = {
       senderName: m.senderId ? senderMap.get(m.senderId.toString()) ?? 'User' : 'VYONEX System',
       type: m.type,
       content: m.isDeleted ? '[Message deleted]' : m.content,
+      attachments: [],
       reactions: [],
       deliveredToCount: m.deliveredToUserIds.length,
       readByCount: m.readByUserIds.length,
       isReadByMe: false,
+      isPinned: Boolean(m.isPinned),
+      pinnedBy: m.pinnedBy?.toString(),
+      pinnedAt: m.pinnedAt?.toISOString(),
       isEdited: m.isEdited,
       editedAt: m.editedAt?.toISOString(),
       isDeleted: m.isDeleted,

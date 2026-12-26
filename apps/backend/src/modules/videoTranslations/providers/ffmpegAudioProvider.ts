@@ -195,4 +195,77 @@ export class FfmpegAudioProcessingProvider implements IAudioProcessingProvider {
       sizeBytes: audioBuffer.length,
     };
   }
+
+  async clipVideoSegment(params: {
+    inputVideoPath: string;
+    outputVideoPath: string;
+    trimStartSeconds?: number;
+    trimEndSeconds?: number;
+    timeoutMs?: number;
+  }): Promise<{ durationSeconds: number; sizeBytes: number }> {
+    const start = Math.max(0, params.trimStartSeconds ?? 0);
+    const { stderr: probeStderr } = await runFfmpeg(
+      ['-i', params.inputVideoPath, '-f', 'null', '-'],
+      params.timeoutMs ?? 60_000,
+    );
+    const sourceDuration = parseDurationFromFfmpegStderr(probeStderr);
+    if (sourceDuration <= 0) {
+      throw new BadRequestError('Unable to inspect duration of uploaded video stream', 'CORRUPT_MEDIA_STREAM');
+    }
+
+    const end = params.trimEndSeconds ?? sourceDuration;
+    if (start < 0 || end <= start) {
+      throw new BadRequestError(
+        'trimEndSeconds must be strictly greater than trimStartSeconds',
+        'INVALID_TRIM_RANGE',
+      );
+    }
+    if (start >= sourceDuration || end > sourceDuration + 0.5) {
+      throw new BadRequestError(
+        `Trim window (${start}s - ${end}s) exceeds actual video duration (${sourceDuration.toFixed(1)}s)`,
+        'INVALID_TRIM_RANGE',
+      );
+    }
+
+    const boundedEnd = Math.min(end, sourceDuration);
+    await runFfmpeg(
+      [
+        '-y',
+        '-ss',
+        String(start),
+        '-to',
+        String(boundedEnd),
+        '-i',
+        params.inputVideoPath,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        '+faststart',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        params.outputVideoPath,
+      ],
+      params.timeoutMs ?? 180_000,
+    );
+
+    const stat = await fs.promises.stat(params.outputVideoPath);
+    if (!stat.size) {
+      throw new AppError({
+        message: 'Trimmed output video is empty',
+        statusCode: 422,
+        code: 'EMPTY_TRIM_OUTPUT',
+      });
+    }
+
+    return {
+      durationSeconds: Math.max(1, Math.round(boundedEnd - start)),
+      sizeBytes: stat.size,
+    };
+  }
 }

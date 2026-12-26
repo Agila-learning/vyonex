@@ -162,4 +162,56 @@ export const privacyService = {
         'All active login sessions were revoked. Payment receipts, tax invoices, and audit logs are retained where required by law.',
     };
   },
+
+  async processDueAccountDeletions(limit = 50): Promise<number> {
+    const now = new Date();
+    const dueUsers = await UserModel.find({
+      status: 'BLOCKED',
+      deletionScheduledAt: { $lte: now },
+      privacyAnonymizedAt: { $exists: false },
+    })
+      .select('_id')
+      .limit(limit);
+
+    let anonymizedCount = 0;
+    for (const u of dueUsers) {
+      const uid = u._id.toString();
+      await UserModel.updateOne(
+        { _id: u._id, privacyAnonymizedAt: { $exists: false } },
+        {
+          $set: {
+            fullName: 'Deleted VYONEX User',
+            email: `deleted-${uid}@anonymized.vyonex.local`,
+            bio: '[Anonymized after DPDP deletion period]',
+            skills: [],
+            interests: [],
+            privacyAnonymizedAt: now,
+          },
+          $unset: {
+            phoneNumber: 1,
+            avatarUrl: 1,
+            website: 1,
+            businessName: 1,
+          },
+        },
+      );
+      await ProfileModel.updateOne(
+        { userId: u._id },
+        {
+          $set: {
+            username: `deleted_${uid.slice(-10)}`,
+            companyDetails: {},
+            socialLinks: {},
+            portfolio: [],
+          },
+          $unset: {
+            coverImageUrl: 1,
+            operatingAddress: 1,
+          },
+        },
+      );
+      anonymizedCount += 1;
+    }
+    return anonymizedCount;
+  },
 };

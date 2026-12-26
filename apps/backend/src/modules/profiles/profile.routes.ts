@@ -1,13 +1,16 @@
+import path from 'path';
 import { Router } from 'express';
 import multer from 'multer';
 import { upsertProfessionalProfileSchema } from '@vyonex/validation';
 import { BadRequestError } from '../../common/errors/AppError';
 import { validateRequest } from '../../common/middleware/validateRequest';
 import { getEnv } from '../../config/env';
+import {
+  ALLOWED_IMAGE_EXTENSIONS,
+  ALLOWED_IMAGE_MIME_TYPES,
+} from '../../common/utils/fileValidation';
 import { authenticate, optionalAuthenticate } from '../auth/auth.middleware';
 import { profileController } from './profile.controller';
-
-const ALLOWED_IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 function createImageUploadMiddleware() {
   const maxBytes = (Number(process.env.MAX_IMAGE_SIZE_MB ?? 10) || 10) * 1024 * 1024;
@@ -15,8 +18,13 @@ function createImageUploadMiddleware() {
     storage: multer.memoryStorage(),
     limits: { fileSize: maxBytes },
     fileFilter: (_req, file, cb) => {
-      if (!ALLOWED_IMAGE_MIME.has(file.mimetype)) {
+      const ext = path.extname(file.originalname || '').toLowerCase();
+      if (!ALLOWED_IMAGE_MIME_TYPES.has(file.mimetype.toLowerCase())) {
         cb(new BadRequestError('Only JPEG, PNG, and WEBP images are allowed', 'INVALID_IMAGE_TYPE'));
+        return;
+      }
+      if (!ext || !ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
+        cb(new BadRequestError('Only .jpg, .jpeg, .png, and .webp image extensions are allowed', 'UNSUPPORTED_EXTENSION'));
         return;
       }
       cb(null, true);
@@ -44,6 +52,11 @@ profileRouter.post(
   profileController.uploadMedia,
 );
 profileRouter.get('/check-username', optionalAuthenticate, profileController.checkUsername);
+profileRouter.post(
+  '/me/request-verification',
+  authenticate,
+  profileController.requestBusinessVerification,
+);
 
 // Ensure getEnv() is referenced cleanly if needed in runtime config
 void getEnv;

@@ -1,8 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AdminAuditLogEntry, HealthCheckResponse } from '@vyonex/shared-types';
-import { AdminButton, AdminCard } from '../components/ui';
+import {
+  AdminAuditLogEntry,
+  AdminMfaSetupResponse,
+  AdminOperationsHealthResponse,
+  HealthCheckResponse,
+  PERMISSIONS,
+} from '@vyonex/shared-types';
+import { AdminBadge, AdminButton, AdminCard, AdminConfirmModal, AdminEmptyState, AdminInput, AdminSkeleton } from '../components/ui';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { adminMobileApi } from '../lib/api';
@@ -12,17 +18,12 @@ export const AdminApprovalsPlaceholderScreen: React.FC = () => {
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scroll}>
-        <Text style={[styles.heading, { color: theme.textPrimary }]}>Pending Approvals</Text>
-        <AdminCard style={{ gap: 8 }}>
-          <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
-            Video, Campaign & Reward Queues (Phase 2–6)
-          </Text>
-          <Text style={{ color: theme.textSecondary, fontSize: 13, lineHeight: 19 }}>
-            Fast mobile approval workflows for uploaded business videos, sponsorship campaigns, and
-            reward redemptions activate in Milestones 2–6. No mock approvals are displayed in Phase
-            1.
-          </Text>
-        </AdminCard>
+        <Text style={[styles.heading, { color: theme.textPrimary }]}>Approval Queues</Text>
+        <AdminEmptyState
+          icon="shield-checkmark-outline"
+          title="Use Active Moderation Tabs"
+          description="Use Approvals, Projects, Sponsors, and Rewards tabs in the bottom bar to moderate live queues."
+        />
       </ScrollView>
     </SafeAreaView>
   );
@@ -31,34 +32,48 @@ export const AdminApprovalsPlaceholderScreen: React.FC = () => {
 export const AdminNotificationsScreen: React.FC = () => {
   const { theme } = useTheme();
   const [logs, setLogs] = useState<AdminAuditLogEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const loadLogs = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await adminMobileApi.admin.listAuditLogs(1, 20);
+      setLogs(res.data.items);
+    } catch {
+      // Ignore transient fetch errors
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const res = await adminMobileApi.admin.listAuditLogs(1, 20);
-        setLogs(res.data.items);
-      } catch {
-        // Ignore transient fetch errors
-      }
-    })();
-  }, []);
+    void loadLogs();
+  }, [loadLogs]);
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={loadLogs} />}
+      >
         <Text style={[styles.heading, { color: theme.textPrimary }]}>
-          Notifications & Audit Feed
+          Notifications &amp; Audit Feed
         </Text>
-        {logs.length === 0 ? (
-          <AdminCard>
-            <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
-              No administrative audit events recorded yet.
-            </Text>
-          </AdminCard>
+        {loading && logs.length === 0 ? (
+          <View style={{ gap: 10 }}>
+            <AdminSkeleton height={72} />
+            <AdminSkeleton height={72} />
+          </View>
+        ) : logs.length === 0 ? (
+          <AdminEmptyState
+            icon="notifications-outline"
+            title="No Audit Events Yet"
+            description="Administrative logins, user moderations, and security actions appear here."
+          />
         ) : (
           logs.map((log) => (
-            <AdminCard key={log.id} style={{ gap: 4 }}>
-              <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>{log.action}</Text>
+            <AdminCard key={log.id} style={{ gap: 6 }}>
+              <AdminBadge label={log.action} tone="navy" />
               <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
                 {log.actorEmail} · {log.targetType}
               </Text>
@@ -74,16 +89,81 @@ export const AdminNotificationsScreen: React.FC = () => {
 };
 
 export const AdminSettingsScreen: React.FC = () => {
-  const { adminUser, logout, logoutAll } = useAdminAuth();
+  const { adminUser, permissions, refreshSession, logout, logoutAll } = useAdminAuth();
   const { theme, isDark, toggleTheme } = useTheme();
   const [health, setHealth] = useState<HealthCheckResponse | null>(null);
+  const [opsHealth, setOpsHealth] = useState<AdminOperationsHealthResponse | null>(null);
+  const [opsLoading, setOpsLoading] = useState(false);
+  const [mfaSetup, setMfaSetup] = useState<AdminMfaSetupResponse | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaStatusMsg, setMfaStatusMsg] = useState<string | null>(null);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
 
-  const checkHealth = async () => {
+  const canViewOps = permissions.includes(PERMISSIONS.ADMIN_DASHBOARD_VIEW);
+
+  const checkHealth = useCallback(async () => {
+    setOpsLoading(true);
     try {
-      const res = await adminMobileApi.health.check();
-      setHealth(res.data);
+      const [hRes, opsRes] = await Promise.all([
+        adminMobileApi.health.check(),
+        canViewOps ? adminMobileApi.admin.getOperationsHealth() : Promise.resolve(null),
+      ]);
+      setHealth(hRes.data);
+      if (opsRes) setOpsHealth(opsRes.data);
     } catch {
       setHealth(null);
+    } finally {
+      setOpsLoading(false);
+    }
+  }, [canViewOps]);
+
+  useEffect(() => {
+    void checkHealth();
+  }, [checkHealth]);
+
+  const handleSetupMfa = async () => {
+    setMfaBusy(true);
+    setMfaStatusMsg(null);
+    try {
+      const res = await adminMobileApi.admin.setupMfa();
+      setMfaSetup(res.data);
+      setMfaCode('');
+    } catch (err) {
+      setMfaStatusMsg(err instanceof Error ? err.message : 'Unable to start MFA setup');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleEnableMfa = async () => {
+    setMfaBusy(true);
+    setMfaStatusMsg(null);
+    try {
+      await adminMobileApi.admin.enableMfa(mfaCode.trim());
+      setMfaSetup(null);
+      setMfaCode('');
+      await refreshSession();
+      setMfaStatusMsg('TOTP MFA enabled for Super Admin login.');
+    } catch (err) {
+      setMfaStatusMsg(err instanceof Error ? err.message : 'Invalid TOTP code');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleDisableMfa = async () => {
+    setMfaBusy(true);
+    setMfaStatusMsg(null);
+    try {
+      await adminMobileApi.admin.disableMfa(mfaCode.trim());
+      setMfaCode('');
+      await refreshSession();
+      setMfaStatusMsg('TOTP MFA disabled.');
+    } catch (err) {
+      setMfaStatusMsg(err instanceof Error ? err.message : 'Invalid TOTP code');
+    } finally {
+      setMfaBusy(false);
     }
   };
 
@@ -91,14 +171,12 @@ export const AdminSettingsScreen: React.FC = () => {
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scroll}>
         <Text style={[styles.heading, { color: theme.textPrimary }]}>Admin Settings</Text>
-        <AdminCard style={{ gap: 6 }}>
+        <AdminCard style={{ gap: 8 }}>
           <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
             {adminUser?.fullName}
           </Text>
           <Text style={{ color: theme.textSecondary, fontSize: 13 }}>{adminUser?.email}</Text>
-          <Text style={{ color: theme.secondary, fontSize: 12, fontWeight: '700' }}>
-            Scope: SUPER_ADMIN
-          </Text>
+          <AdminBadge label="Scope: SUPER_ADMIN" tone="violet" />
         </AdminCard>
 
         <AdminCard style={{ gap: 10 }}>
@@ -109,23 +187,129 @@ export const AdminSettingsScreen: React.FC = () => {
         </AdminCard>
 
         <AdminCard style={{ gap: 10 }}>
-          <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>Backend Health</Text>
+          <View style={styles.rowBetween}>
+            <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+              Super Admin TOTP MFA
+            </Text>
+            <AdminBadge
+              label={adminUser?.adminMfaEnabled ? 'ENABLED' : 'OFF'}
+              tone={adminUser?.adminMfaEnabled ? 'success' : 'warning'}
+            />
+          </View>
+          {mfaStatusMsg && (
+            <Text style={{ color: theme.secondary, fontSize: 12, fontWeight: '600' }}>
+              {mfaStatusMsg}
+            </Text>
+          )}
+          {!adminUser?.adminMfaEnabled ? (
+            <>
+              <AdminButton
+                title={mfaSetup ? 'Regenerate Setup Secret' : 'Initiate MFA Setup'}
+                variant="outline"
+                loading={mfaBusy}
+                onPress={() => void handleSetupMfa()}
+              />
+              {mfaSetup && (
+                <View style={{ gap: 8 }}>
+                  <Text selectable style={{ color: theme.textPrimary, fontSize: 12, fontWeight: '700' }}>
+                    Secret Key: {mfaSetup.secret}
+                  </Text>
+                  <AdminInput
+                    label="Verify 6-Digit Authenticator Code"
+                    value={mfaCode}
+                    onChangeText={(txt) => setMfaCode(txt.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="123456"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                  />
+                  <AdminButton
+                    title="Verify & Enable MFA"
+                    loading={mfaBusy}
+                    onPress={() => void handleEnableMfa()}
+                  />
+                </View>
+              )}
+            </>
+          ) : (
+            <View style={{ gap: 8 }}>
+              <AdminInput
+                label="Enter 6-Digit Code to Disable MFA"
+                value={mfaCode}
+                onChangeText={(txt) => setMfaCode(txt.replace(/\D/g, '').slice(0, 6))}
+                placeholder="123456"
+                keyboardType="number-pad"
+                maxLength={6}
+              />
+              <AdminButton
+                title="Disable TOTP MFA"
+                variant="danger"
+                loading={mfaBusy}
+                onPress={() => void handleDisableMfa()}
+              />
+            </View>
+          )}
+        </AdminCard>
+
+        <AdminCard style={{ gap: 10 }}>
+          <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+            Operational &amp; Worker Health
+          </Text>
           <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
             {adminMobileApi.getBaseUrl()}
           </Text>
           {health && (
             <Text style={{ color: theme.success, fontSize: 12, fontWeight: '600' }}>
-              Status: {health.status} · DB: {health.database.status}
+              API: {health.status} · DB: {health.database.status}
             </Text>
           )}
-          <AdminButton title="Ping Backend Health" variant="outline" onPress={checkHealth} />
+          {opsHealth && (
+            <View style={{ gap: 4 }}>
+              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                Storage: {opsHealth.storage?.driver ?? 'local'} ({opsHealth.storage?.status ?? 'ok'}) · Memory: {opsHealth.memoryMb.heapUsed} MB
+              </Text>
+              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                Translation Queue: {opsHealth.queues.translationQueued} queued · {opsHealth.queues.translationFailed} failed
+              </Text>
+              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                Requests: {opsHealth.monitoring.totalRequests} · 5xx: {opsHealth.monitoring.total5xxErrors} · Auth fails (15m): {opsHealth.monitoring.authFailuresLast15m}
+              </Text>
+              {opsHealth.workers.map((w) => (
+                <Text key={`${w.workerKey}-${w.instanceId}`} style={{ color: theme.textMuted, fontSize: 11 }}>
+                  Worker {w.workerKey}: {w.status} ({w.processedCount} ok / {w.failedCount} err)
+                </Text>
+              ))}
+            </View>
+          )}
+          <AdminButton
+            title="Refresh Health & Workers"
+            variant="outline"
+            loading={opsLoading}
+            onPress={() => void checkHealth()}
+          />
         </AdminCard>
 
         <AdminCard style={{ gap: 10 }}>
           <AdminButton title="Sign Out" variant="outline" onPress={logout} />
-          <AdminButton title="Revoke All Admin Sessions" variant="danger" onPress={logoutAll} />
+          <AdminButton
+            title="Revoke All Admin Sessions"
+            variant="danger"
+            onPress={() => setConfirmRevoke(true)}
+          />
         </AdminCard>
       </ScrollView>
+
+      <AdminConfirmModal
+        visible={confirmRevoke}
+        title="Revoke All Admin Sessions?"
+        description="This immediately signs out all Super Admin devices."
+        confirmLabel="Revoke Sessions"
+        destructive
+        onConfirm={() => {
+          setConfirmRevoke(false);
+          void logoutAll();
+        }}
+        onCancel={() => setConfirmRevoke(false)}
+      />
     </SafeAreaView>
   );
 };

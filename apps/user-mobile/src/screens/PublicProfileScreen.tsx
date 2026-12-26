@@ -1,11 +1,27 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { ProfessionalProfile } from '@vyonex/shared-types';
-import { formatCompactCount, formatLocation, getInitials, getRoleLabel } from '@vyonex/shared-utils';
-import { VBadge, VButton, VCard, VHeader } from '../components/ui';
+import {
+  BUSINESS_PROFILE_TYPE_LABELS,
+  BUSINESS_SERVICE_SCOPE_LABELS,
+  ProfessionalProfile,
+} from '@vyonex/shared-types';
+import { formatCompactCount, formatLocation, getRoleLabel } from '@vyonex/shared-utils';
+import {
+  VAvatar,
+  VBadge,
+  VButton,
+  VCard,
+  VCardSkeleton,
+  VConfirmModal,
+  VHeader,
+  VTintedBand,
+} from '../components/ui';
+import { FollowListModal } from '../components/FollowListModal';
 import { useAuth } from '../context/AuthContext';
+import { EnquiryFormModal } from '../components/EnquiryFormModal';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
 
@@ -13,10 +29,20 @@ export const PublicProfileScreen: React.FC<{
   userId: string;
   onBack: () => void;
   onOpenChat?: (conversationId: string) => void;
-}> = ({ userId, onBack, onOpenChat }) => {
+  onOpenProfile?: (userId: string) => void;
+}> = ({ userId, onBack, onOpenChat, onOpenProfile }) => {
   const { theme } = useTheme();
   const { user } = useAuth();
+  const [enquiryOpen, setEnquiryOpen] = useState(false);
+  const [followModalTab, setFollowModalTab] = useState<'followers' | 'following' | null>(null);
+  const [confirmBlockOpen, setConfirmBlockOpen] = useState(false);
+  const [blockBusy, setBlockBusy] = useState(false);
+  const [enquiryProduct, setEnquiryProduct] = useState<string | undefined>(undefined);
+  const [enquirySource, setEnquirySource] = useState<'BUSINESS_PROFILE' | 'PRODUCT_SERVICE'>(
+    'BUSINESS_PROFILE',
+  );
   const [profile, setProfile] = useState<ProfessionalProfile | null>(null);
+  const isOwn = Boolean(user && profile && user.id === profile.userId);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,119 +80,307 @@ export const PublicProfileScreen: React.FC<{
     }
   };
 
+  const handleToggleBlock = async () => {
+    if (!profile) return;
+    setBlockBusy(true);
+    setError(null);
+    try {
+      if (profile.isBlockedByMe) {
+        await userApi.social.unblock(profile.userId);
+        setProfile({ ...profile, isBlockedByMe: false });
+      } else {
+        await userApi.social.block(profile.userId);
+        setProfile({ ...profile, isBlockedByMe: true, isFollowing: false });
+      }
+      setConfirmBlockOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update block status');
+    } finally {
+      setBlockBusy(false);
+    }
+  };
+
   return (
-    <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
+    <SafeAreaView
+      edges={['top', 'bottom', 'left', 'right']}
+      style={[styles.safe, { backgroundColor: theme.background }]}
+    >
       <ScrollView
         contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
       >
         <VHeader title={profile ? `@${profile.username}` : 'Creator Profile'} onBack={onBack} />
+
+        {loading && !profile && (
+          <View style={{ gap: 10 }}>
+            <VCardSkeleton />
+            <VCardSkeleton />
+          </View>
+        )}
+
         {error && (
           <VCard style={{ borderColor: theme.danger }}>
             <Text style={{ color: theme.danger, fontSize: 13 }}>{error}</Text>
           </VCard>
         )}
+
         {profile && (
           <>
-            <VCard style={{ gap: 12 }}>
+            <VCard style={{ gap: 12, overflow: 'hidden' }}>
+              <LinearGradient
+                colors={['#14213D', '#234287', '#356DF3']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.coverBanner}
+              />
+
               <View style={styles.row}>
-                <View style={[styles.avatar, { backgroundColor: theme.primary }]}>
-                  <Text style={styles.avatarText}>{getInitials(profile.fullName)}</Text>
+                <View style={{ marginTop: -32 }}>
+                  <VAvatar
+                    name={profile.fullName}
+                    imageUrl={profile.avatarUrl}
+                    size="xl"
+                    storyRing
+                    verified={profile.isVerified}
+                  />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text style={[styles.name, { color: theme.textPrimary }]}>
-                      {profile.fullName}
-                    </Text>
-                    {profile.isVerified && (
-                      <Ionicons name="checkmark-circle" size={16} color={theme.secondary} />
-                    )}
-                  </View>
-                  <Text style={{ color: theme.secondary, fontSize: 12, fontWeight: '600' }}>
-                    {getRoleLabel(profile.activeRole)}
+                  <Text style={[styles.name, { color: theme.textPrimary }]}>{profile.fullName}</Text>
+                  <Text style={{ color: theme.secondary, fontSize: 12, fontWeight: '700' }}>
+                    {profile.businessProfileType
+                      ? BUSINESS_PROFILE_TYPE_LABELS[profile.businessProfileType]
+                      : getRoleLabel(profile.activeRole)}
                     {profile.industry ? ` · ${profile.industry}` : ''}
                   </Text>
                   <Text style={{ color: theme.textMuted, fontSize: 12 }}>
                     {formatLocation(profile.location)}
                   </Text>
+                  <View style={{ flexDirection: 'row', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+                    {profile.businessVerificationStatus === 'VERIFIED' && (
+                      <VBadge label="Verified Indian Business" tone="success" />
+                    )}
+                    {profile.indiaEligibilityStatus === 'ELIGIBLE' && (
+                      <VBadge label="India Verified" tone="blue" />
+                    )}
+                  </View>
                 </View>
               </View>
 
               {profile.bio && (
-                <Text style={{ color: theme.textSecondary, fontSize: 13 }}>{profile.bio}</Text>
+                <Text style={{ color: theme.textSecondary, fontSize: 13, lineHeight: 19 }}>
+                  {profile.bio}
+                </Text>
               )}
 
-              <View style={styles.statsRow}>
-                <Text style={{ color: theme.textPrimary, fontWeight: '700' }}>
-                  {formatCompactCount(profile.followersCount)} Followers
-                </Text>
-                <Text style={{ color: theme.textPrimary, fontWeight: '700' }}>
-                  {formatCompactCount(profile.followingCount)} Following
-                </Text>
-                <Text style={{ color: theme.textPrimary, fontWeight: '700' }}>
-                  {formatCompactCount(profile.publishedVideosCount)} Videos
-                </Text>
+              <View
+                style={[
+                  styles.statsRow,
+                  { backgroundColor: theme.surfaceSubtle, borderRadius: 12 },
+                ]}
+              >
+                <TouchableOpacity
+                  style={styles.statCell}
+                  activeOpacity={0.75}
+                  onPress={() => setFollowModalTab('followers')}
+                  accessibilityRole="button"
+                  accessibilityLabel="View followers"
+                >
+                  <Text style={[styles.statVal, { color: theme.textPrimary }]}>
+                    {formatCompactCount(profile.followersCount)}
+                  </Text>
+                  <Text style={[styles.statLbl, { color: theme.secondary, fontWeight: '600' }]}>
+                    Followers
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.statCell}
+                  activeOpacity={0.75}
+                  onPress={() => setFollowModalTab('following')}
+                  accessibilityRole="button"
+                  accessibilityLabel="View following"
+                >
+                  <Text style={[styles.statVal, { color: theme.textPrimary }]}>
+                    {formatCompactCount(profile.followingCount)}
+                  </Text>
+                  <Text style={[styles.statLbl, { color: theme.secondary, fontWeight: '600' }]}>
+                    Following
+                  </Text>
+                </TouchableOpacity>
+                <View style={styles.statCell}>
+                  <Text style={[styles.statVal, { color: theme.textPrimary }]}>
+                    {formatCompactCount(profile.publishedVideosCount)}
+                  </Text>
+                  <Text style={[styles.statLbl, { color: theme.textSecondary }]}>Videos</Text>
+                </View>
               </View>
 
               {user?.id !== profile.userId && (
-                <View style={{ flexDirection: 'row', gap: 10 }}>
-                  <VButton
-                    title={profile.isFollowing ? 'Following' : 'Follow Creator'}
-                    variant={profile.isFollowing ? 'outline' : 'primary'}
-                    onPress={() => void toggleFollow()}
-                    style={{ flex: 1 }}
-                  />
-                  {onOpenChat && (
+                <View style={{ gap: 8 }}>
+                  {profile.isBlockedByMe ? (
                     <VButton
-                      title="Message"
-                      variant="secondary"
-                      onPress={async () => {
-                        setError(null);
-                        try {
-                          const res = await userApi.messages.createOrGetDirectConversation(profile.userId);
-                          onOpenChat(res.data.id);
-                        } catch (err) {
-                          setError(err instanceof Error ? err.message : 'Unable to start conversation');
-                        }
-                      }}
-                      style={{ flex: 1 }}
+                      title="Unblock User"
+                      variant="outline"
+                      loading={blockBusy}
+                      onPress={() => void handleToggleBlock()}
                     />
+                  ) : (
+                    <>
+                      <View style={{ flexDirection: 'row', gap: 10 }}>
+                        <VButton
+                          title={profile.isFollowing ? 'Following' : 'Follow Creator'}
+                          variant={profile.isFollowing ? 'outline' : 'primary'}
+                          onPress={() => void toggleFollow()}
+                          style={{ flex: 1 }}
+                        />
+                        {onOpenChat && (
+                          <VButton
+                            title="Message"
+                            variant="secondary"
+                            leftIcon={<Ionicons name="chatbubble-outline" size={16} color="#FFFFFF" />}
+                            onPress={async () => {
+                              setError(null);
+                              try {
+                                const res = await userApi.messages.createOrGetDirectConversation(
+                                  profile.userId,
+                                );
+                                onOpenChat(res.data.id);
+                              } catch (err) {
+                                setError(
+                                  err instanceof Error ? err.message : 'Unable to start conversation',
+                                );
+                              }
+                            }}
+                            style={{ flex: 1 }}
+                          />
+                        )}
+                        <VButton
+                          title="Enquire"
+                          variant="outline"
+                          leftIcon={<Ionicons name="briefcase-outline" size={16} color={theme.secondary} />}
+                          onPress={() => {
+                            setEnquirySource('BUSINESS_PROFILE');
+                            setEnquiryProduct(undefined);
+                            setEnquiryOpen(true);
+                          }}
+                          style={{ flex: 1 }}
+                        />
+                      </View>
+                      <VButton
+                        title="Block User"
+                        variant="ghost"
+                        onPress={() => setConfirmBlockOpen(true)}
+                        leftIcon={<Ionicons name="ban-outline" size={15} color={theme.danger} />}
+                      />
+                    </>
                   )}
                 </View>
               )}
             </VCard>
 
-            {profile.skills.length > 0 && (
-              <VCard style={{ gap: 8 }}>
+            {profile.productsAndServices && profile.productsAndServices.length > 0 && (
+              <VTintedBand tone="blue" style={{ gap: 8 }}>
                 <Text style={{ fontSize: 15, fontWeight: '700', color: theme.textPrimary }}>
-                  Expertise
+                  Products &amp; Services
+                </Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {profile.productsAndServices.map((item) => (
+                    <TouchableOpacity
+                      key={item}
+                      disabled={isOwn}
+                      activeOpacity={0.8}
+                      onPress={() => {
+                        setEnquirySource('PRODUCT_SERVICE');
+                        setEnquiryProduct(item);
+                        setEnquiryOpen(true);
+                      }}
+                    >
+                      <VBadge label={isOwn ? item : `${item} · Enquire`} tone="blue" />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                {profile.serviceAreas?.scope && (
+                  <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                    Service Coverage: {BUSINESS_SERVICE_SCOPE_LABELS[profile.serviceAreas.scope]}
+                    {profile.serviceAreas.states?.length
+                      ? ` (${profile.serviceAreas.states.join(', ')})`
+                      : ''}
+                  </Text>
+                )}
+                {profile.operatingAddress?.addressLine && (
+                  <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                    Operating Location: {profile.operatingAddress.addressLine}
+                  </Text>
+                )}
+              </VTintedBand>
+            )}
+
+            {profile.skills.length > 0 && (
+              <VTintedBand tone="violet" style={{ gap: 8 }}>
+                <Text style={{ fontSize: 15, fontWeight: '700', color: theme.textPrimary }}>
+                  Expertise &amp; Skills
                 </Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   {profile.skills.map((s) => (
                     <VBadge key={s} label={s} tone="violet" />
                   ))}
                 </View>
-              </VCard>
+              </VTintedBand>
             )}
           </>
         )}
       </ScrollView>
+      {profile && !isOwn && (
+        <EnquiryFormModal
+          visible={enquiryOpen}
+          onClose={() => setEnquiryOpen(false)}
+          businessUserId={profile.userId}
+          businessName={profile.companyDetails?.companyName || profile.fullName}
+          source={enquirySource}
+          sourceLabel={
+            enquiryProduct ? `Product/Service: ${enquiryProduct}` : 'Business Profile Enquiry'
+          }
+          defaultProductOrService={enquiryProduct}
+          defaultCategory={profile.businessCategorySlug}
+        />
+      )}
+      {profile && (
+        <FollowListModal
+          visible={followModalTab !== null}
+          userId={profile.userId}
+          initialTab={followModalTab ?? 'followers'}
+          title={profile.fullName}
+          onClose={() => setFollowModalTab(null)}
+          onSelectUser={(uid) => onOpenProfile?.(uid)}
+        />
+      )}
+      {profile && (
+        <VConfirmModal
+          visible={confirmBlockOpen}
+          title={`Block ${profile.fullName}?`}
+          description="They will no longer be able to follow you, send direct messages, comment on your videos, or view your profile."
+          confirmLabel="Block User"
+          destructive
+          loading={blockBusy}
+          onConfirm={() => void handleToggleBlock()}
+          onCancel={() => setConfirmBlockOpen(false)}
+        />
+      )}
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  scroll: { padding: 16, gap: 12 },
+  scroll: { padding: 16, gap: 14 },
+  coverBanner: { width: '100%', height: 74, borderRadius: 12 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  avatar: {
-    width: 54,
-    height: 54,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
+  name: { fontSize: 19, fontWeight: '700' },
+  statsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingVertical: 10,
   },
-  avatarText: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
-  name: { fontSize: 18, fontWeight: '700' },
-  statsRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
+  statCell: { alignItems: 'center' },
+  statVal: { fontSize: 16, fontWeight: '700' },
+  statLbl: { fontSize: 11 },
 });

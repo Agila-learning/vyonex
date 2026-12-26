@@ -10,15 +10,29 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { ProfessionalProfile, RewardWallet, VideoItem } from '@vyonex/shared-types';
+import {
+  BUSINESS_PROFILE_TYPE_LABELS,
+  BUSINESS_SERVICE_SCOPE_LABELS,
+  ProfessionalProfile,
+  RewardWallet,
+  VideoItem,
+} from '@vyonex/shared-types';
+import { LinearGradient } from 'expo-linear-gradient';
 import {
   formatCompactCount,
   formatLocation,
-  getInitials,
   getRoleLabel,
 } from '@vyonex/shared-utils';
 import { RewardBadge } from '../components/RewardBadge';
-import { VBadge, VButton, VCard } from '../components/ui';
+import { FollowListModal } from '../components/FollowListModal';
+import {
+  VAvatar,
+  VBadge,
+  VButton,
+  VCard,
+  VSegmentedControl,
+  VTintedBand,
+} from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
@@ -34,6 +48,9 @@ interface ProfileScreenProps {
   onOpenBrandProfile?: () => void;
   onOpenSubscription?: () => void;
   onOpenRewards?: () => void;
+  onOpenBusinessLeads?: () => void;
+  onOpenMyEnquiries?: () => void;
+  onOpenPublicProfile?: (userId: string) => void;
 }
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
@@ -47,6 +64,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onOpenBrandProfile,
   onOpenSubscription,
   onOpenRewards,
+  onOpenBusinessLeads,
+  onOpenMyEnquiries,
+  onOpenPublicProfile,
 }) => {
   const { user, switchRole } = useAuth();
   const { theme } = useTheme();
@@ -54,6 +74,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [wallet, setWallet] = useState<RewardWallet | null>(null);
   const [myVideos, setMyVideos] = useState<VideoItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [profileTab, setProfileTab] = useState<'overview' | 'work' | 'hub'>('overview');
+  const [followModalTab, setFollowModalTab] = useState<'followers' | 'following' | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -111,51 +133,86 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           {profile?.coverImageUrl ? (
             <Image source={{ uri: profile.coverImageUrl }} style={styles.coverImg} />
           ) : (
-            <View style={[styles.coverFallback, { backgroundColor: theme.primary }]} />
+            <LinearGradient
+              colors={['#14213D', '#234287', '#8055E8']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.coverFallback}
+            />
           )}
 
           <View style={styles.avatarRow}>
-            {profile?.avatarUrl ? (
-              <Image source={{ uri: profile.avatarUrl }} style={styles.avatarImg} />
-            ) : (
-              <View style={[styles.avatar, { backgroundColor: theme.secondary }]}>
-                <Text style={styles.avatarText}>{getInitials(user.fullName)}</Text>
-              </View>
-            )}
+            <View style={{ marginTop: -34 }}>
+              <VAvatar
+                name={user.fullName}
+                imageUrl={profile?.avatarUrl ?? user.avatarUrl}
+                size="xl"
+                storyRing
+                verified={user.isVerified}
+              />
+            </View>
             <View style={{ flex: 1 }}>
               <View style={styles.nameRow}>
                 <Text style={[styles.name, { color: theme.textPrimary }]}>{user.fullName}</Text>
-                {user.isVerified && (
-                  <Ionicons name="checkmark-circle" size={18} color={theme.secondary} />
-                )}
                 {wallet && wallet.achievementsVisibleOnProfile && (
                   <RewardBadge level={wallet.currentLevel} compact />
                 )}
               </View>
-              <Text style={[styles.meta, { color: theme.secondary }]}>
+              <Text style={[styles.meta, { color: theme.secondary, fontWeight: '700' }]}>
                 {getRoleLabel(activeRole)}
+                {profile?.businessProfileType
+                  ? ` · ${BUSINESS_PROFILE_TYPE_LABELS[profile.businessProfileType]}`
+                  : ''}
                 {profile?.professionalCategory ? ` · ${profile.professionalCategory}` : ''}
               </Text>
               <Text style={[styles.meta, { color: theme.textSecondary }]}>
                 {formatLocation(profile?.location ?? user.location)}
               </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                {profile?.businessVerificationStatus === 'VERIFIED' && (
+                  <VBadge label="Verified Indian Business" tone="success" />
+                )}
+                {profile?.businessVerificationStatus === 'PENDING' && (
+                  <VBadge label="Verification Pending" tone="warning" />
+                )}
+                {(profile?.indiaEligibilityStatus === 'ELIGIBLE' ||
+                  user.indiaEligibilityStatus === 'ELIGIBLE') && (
+                  <VBadge label="India Verified" tone="blue" />
+                )}
+              </View>
             </View>
           </View>
 
           {/* Followers / Following / Videos Stats */}
-          <View style={[styles.statsBar, { borderColor: theme.border }]}>
-            <View style={styles.statCell}>
+          <View style={[styles.statsBar, { borderColor: theme.divider, backgroundColor: theme.surfaceSubtle, borderRadius: 12 }]}>
+            <TouchableOpacity
+              style={styles.statCell}
+              activeOpacity={0.75}
+              onPress={() => setFollowModalTab('followers')}
+              accessibilityRole="button"
+              accessibilityLabel="View followers"
+            >
               <Text style={[styles.statVal, { color: theme.textPrimary }]}>
                 {formatCompactCount(profile?.followersCount ?? 0)}
               </Text>
-              <Text style={[styles.statLbl, { color: theme.textSecondary }]}>Followers</Text>
-            </View>
-            <View style={styles.statCell}>
+              <Text style={[styles.statLbl, { color: theme.secondary, fontWeight: '600' }]}>
+                Followers
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.statCell}
+              activeOpacity={0.75}
+              onPress={() => setFollowModalTab('following')}
+              accessibilityRole="button"
+              accessibilityLabel="View following"
+            >
               <Text style={[styles.statVal, { color: theme.textPrimary }]}>
                 {formatCompactCount(profile?.followingCount ?? 0)}
               </Text>
-              <Text style={[styles.statLbl, { color: theme.textSecondary }]}>Following</Text>
-            </View>
+              <Text style={[styles.statLbl, { color: theme.secondary, fontWeight: '600' }]}>
+                Following
+              </Text>
+            </TouchableOpacity>
             <View style={styles.statCell}>
               <Text style={[styles.statVal, { color: theme.textPrimary }]}>
                 {formatCompactCount(profile?.publishedVideosCount ?? 0)}
@@ -176,116 +233,196 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </View>
         </VCard>
 
-        {/* Role-Specific Business Presentation */}
-        {(activeRole === 'COMPANY_OWNER' ||
-          activeRole === 'PROJECT_OWNER' ||
-          activeRole === 'SPONSOR' ||
-          activeRole === 'BRAND_ADVERTISER' ||
-          activeRole === 'SPONSORSHIP_MANAGER' ||
-          activeRole === 'CAMPAIGN_MANAGER') && (
-          <VCard style={{ gap: 6 }}>
-            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-              {activeRole === 'SPONSOR' ? 'Sponsor & Brand Identity' : 'Company Overview'}
-            </Text>
-            <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
-              Organization: {profile?.companyDetails?.companyName || user.businessName || 'Not set'}
-            </Text>
-            {profile?.companyDetails?.teamSize && (
-              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
-                Team Size: {profile.companyDetails.teamSize} · HQ:{' '}
-                {profile.companyDetails.headquarters || '—'}
-              </Text>
-            )}
-            {profile?.website && (
-              <Text style={{ color: theme.secondary, fontSize: 12 }}>{profile.website}</Text>
-            )}
-          </VCard>
-        )}
+        <VSegmentedControl
+          options={[
+            { key: 'overview', label: 'Identity' },
+            { key: 'work', label: 'Skills & Work' },
+            { key: 'hub', label: 'Hub & Tools' },
+          ]}
+          selectedKey={profileTab}
+          onSelect={(val) => setProfileTab(val as typeof profileTab)}
+        />
 
-        {(activeRole === 'FREELANCER' ||
-          activeRole === 'INFLUENCER' ||
-          activeRole === 'CONTENT_CREATOR' ||
-          activeRole === 'MARKETING_PARTNER') && (
-          <VCard style={{ gap: 8 }}>
-            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-              {activeRole === 'INFLUENCER' ? 'Creator Showcase & Portfolio' : 'Skills & Portfolio'}
-            </Text>
-            <View style={styles.tagWrap}>
-              {(profile?.skills ?? user.skills).length > 0 ? (
-                (profile?.skills ?? user.skills).map((skill) => (
-                  <VBadge key={skill} label={skill} tone="violet" />
-                ))
-              ) : (
-                <Text style={{ color: theme.textMuted, fontSize: 12 }}>Add skills in Edit Profile</Text>
-              )}
-            </View>
-            {(profile?.portfolio ?? []).map((item) => (
-              <View
-                key={item.id}
-                style={[styles.portfolioRow, { borderColor: theme.border }]}
-              >
-                <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
-                  {item.title}
+        {/* Identity & Role Switcher */}
+        {profileTab === 'overview' && (
+          <>
+            {(activeRole === 'COMPANY_OWNER' ||
+              activeRole === 'PROJECT_OWNER' ||
+              activeRole === 'SPONSOR' ||
+              activeRole === 'BRAND_ADVERTISER' ||
+              activeRole === 'SPONSORSHIP_MANAGER' ||
+              activeRole === 'CAMPAIGN_MANAGER') && (
+              <VTintedBand tone="navy" style={{ gap: 6 }}>
+                <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                  {activeRole === 'SPONSOR' ? 'Sponsor & Brand Identity' : 'Company Overview'}
                 </Text>
-                {item.description && (
-                  <Text style={{ fontSize: 12, color: theme.textSecondary }}>
-                    {item.description}
+                <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
+                  Organization: {profile?.companyDetails?.companyName || user.businessName || 'Not set'}
+                </Text>
+                {profile?.companyDetails?.teamSize && (
+                  <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                    Team Size: {profile.companyDetails.teamSize} · HQ:{' '}
+                    {profile.companyDetails.headquarters || '—'}
                   </Text>
                 )}
+                {profile?.website && (
+                  <Text style={{ color: theme.secondary, fontSize: 12 }}>{profile.website}</Text>
+                )}
+                {profile?.serviceAreas?.scope && (
+                  <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                    Service Coverage: {BUSINESS_SERVICE_SCOPE_LABELS[profile.serviceAreas.scope]}
+                  </Text>
+                )}
+              </VTintedBand>
+            )}
+
+            {profile?.productsAndServices && profile.productsAndServices.length > 0 && (
+              <VCard style={{ gap: 8 }}>
+                <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                  Products &amp; Services
+                </Text>
+                <View style={styles.tagWrap}>
+                  {profile.productsAndServices.map((item) => (
+                    <VBadge key={item} label={item} tone="cyan" />
+                  ))}
+                </View>
+              </VCard>
+            )}
+
+            <VCard style={{ gap: 10 }}>
+              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                Switch Active Business Role
+              </Text>
+              <View style={styles.tagWrap}>
+                {user.roles.map((role) => (
+                  <TouchableOpacity key={role} onPress={() => void switchRole(role)}>
+                    <VBadge
+                      label={`${getRoleLabel(role)}${role === user.activeRole ? ' (Active)' : ''}`}
+                      dot
+                      tone={role === user.activeRole ? 'blue' : 'cyan'}
+                    />
+                  </TouchableOpacity>
+                ))}
               </View>
-            ))}
-          </VCard>
+            </VCard>
+          </>
         )}
 
-        {/* Active Role Switcher */}
-        <VCard style={{ gap: 10 }}>
-          <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-            Switch Active Role
-          </Text>
-          <View style={styles.tagWrap}>
-            {user.roles.map((role) => (
-              <TouchableOpacity key={role} onPress={() => void switchRole(role)}>
-                <VBadge
-                  label={`${getRoleLabel(role)}${role === user.activeRole ? ' (Active)' : ''}`}
-                  tone={role === user.activeRole ? 'blue' : 'cyan'}
-                />
-              </TouchableOpacity>
-            ))}
-          </View>
-        </VCard>
+        {/* Skills, Portfolio & Videos */}
+        {profileTab === 'work' && (
+          <>
+            <VCard style={{ gap: 10 }}>
+              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                {activeRole === 'INFLUENCER' ? 'Creator Showcase & Portfolio' : 'Skills & Portfolio'}
+              </Text>
+              <View style={styles.tagWrap}>
+                {(profile?.skills ?? user.skills).length > 0 ? (
+                  (profile?.skills ?? user.skills).map((skill) => (
+                    <VBadge key={skill} label={skill} tone="violet" />
+                  ))
+                ) : (
+                  <Text style={{ color: theme.textMuted, fontSize: 12 }}>Add skills in Edit Profile</Text>
+                )}
+              </View>
+              {(profile?.portfolio ?? []).map((item) => (
+                <VTintedBand key={item.id} tone="blue" style={{ gap: 3 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+                    {item.title}
+                  </Text>
+                  {item.description && (
+                    <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                      {item.description}
+                    </Text>
+                  )}
+                </VTintedBand>
+              ))}
+            </VCard>
 
-        <VCard style={{ gap: 10 }}>
-          <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-            Messages, Sponsorships & Library
-          </Text>
-          {onOpenSubscription && (
-            <VButton title="VYONEX Premium & UPI AutoPay" onPress={onOpenSubscription} />
-          )}
-          {onOpenRewards && (
-            <VButton
-              title={
-                wallet
-                  ? `Rewards & Loyalty (${wallet.currentLevel} · ${wallet.availablePoints} pts)`
-                  : 'Rewards, Store & Referrals'
-              }
-              variant="outline"
-              onPress={onOpenRewards}
-            />
-          )}
-          <VButton title="Business Messages Inbox" variant="outline" onPress={onOpenMessages} />
-          {onOpenCreatorHub && (
-            <VButton title="Creator Sponsorship Hub" variant="outline" onPress={onOpenCreatorHub} />
-          )}
-          {onOpenBrandProfile && (
-            <VButton title="Brand / Advertiser Profile" variant="outline" onPress={onOpenBrandProfile} />
-          )}
-          <VButton title="Saved Videos" variant="outline" onPress={onOpenSavedVideos} />
-          <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
-            Recent uploads ({myVideos.length}):{' '}
-            {myVideos.map((v) => `${v.title} [${v.status}]`).slice(0, 3).join(' · ') || 'None yet'}
-          </Text>
-        </VCard>
+            <VCard style={{ gap: 8 }}>
+              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                Recent Video Uploads ({myVideos.length})
+              </Text>
+              {myVideos.length === 0 ? (
+                <Text style={{ color: theme.textMuted, fontSize: 12 }}>No uploaded videos yet.</Text>
+              ) : (
+                myVideos.slice(0, 4).map((v) => (
+                  <View key={v.id} style={[styles.portfolioRow, { borderColor: theme.border }]}>
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: theme.textPrimary }}>
+                      {v.title}
+                    </Text>
+                    <VBadge label={v.status} tone={v.status === 'PUBLISHED' ? 'success' : 'warning'} />
+                  </View>
+                ))
+              )}
+            </VCard>
+          </>
+        )}
+
+        {/* Messages, Sponsorships, Rewards & Library */}
+        {profileTab === 'hub' && (
+          <VCard style={{ gap: 10 }}>
+            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+              Ecosystem Tools &amp; Billing
+            </Text>
+            {onOpenSubscription && (
+              <VButton
+                title="VYONEX Premium & UPI AutoPay"
+                onPress={onOpenSubscription}
+                leftIcon={<Ionicons name="card-outline" size={16} color="#FFFFFF" />}
+              />
+            )}
+            {onOpenRewards && (
+              <VButton
+                title={
+                  wallet
+                    ? `Rewards & Loyalty (${wallet.currentLevel} · ${wallet.availablePoints} pts)`
+                    : 'Rewards, Store & Referrals'
+                }
+                variant="outline"
+                onPress={onOpenRewards}
+                leftIcon={<Ionicons name="trophy-outline" size={16} color={theme.accent} />}
+              />
+            )}
+            <VButton title="Business Messages Inbox" variant="outline" onPress={onOpenMessages} />
+            {onOpenBusinessLeads && (
+              <VButton
+                title="Business Lead CRM"
+                variant="outline"
+                onPress={onOpenBusinessLeads}
+                leftIcon={<Ionicons name="funnel-outline" size={16} color={theme.secondary} />}
+              />
+            )}
+            {onOpenMyEnquiries && (
+              <VButton
+                title="My Sent Enquiries"
+                variant="outline"
+                onPress={onOpenMyEnquiries}
+                leftIcon={<Ionicons name="mail-open-outline" size={16} color={theme.secondary} />}
+              />
+            )}
+            {onOpenCreatorHub && (
+              <VButton title="Creator Sponsorship Hub" variant="outline" onPress={onOpenCreatorHub} />
+            )}
+            {onOpenBrandProfile && (
+              <VButton title="Brand / Advertiser Profile" variant="outline" onPress={onOpenBrandProfile} />
+            )}
+            <VButton title="Saved Videos" variant="outline" onPress={onOpenSavedVideos} />
+          </VCard>
+        )}
       </ScrollView>
+      {user && (
+        <FollowListModal
+          visible={followModalTab !== null}
+          userId={user.id}
+          initialTab={followModalTab ?? 'followers'}
+          title={profile?.fullName ?? user.fullName}
+          onClose={() => {
+            setFollowModalTab(null);
+            void load();
+          }}
+          onSelectUser={(uid) => onOpenPublicProfile?.(uid)}
+        />
+      )}
     </SafeAreaView>
   );
 };

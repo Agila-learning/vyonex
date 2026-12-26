@@ -10,10 +10,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   AdminProjectAnalyticsSummary,
+  ProjectCommissionConfigItem,
   ProjectItem,
+  ProjectPaymentRefundItem,
   ProjectReportItem,
 } from '@vyonex/shared-types';
-import { AdminButton, AdminCard, AdminInput } from '../components/ui';
+import { formatPaiseInr } from '@vyonex/shared-utils';
+import { AdminBadge, AdminButton, AdminCard, AdminInput, AdminSkeleton } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { adminMobileApi } from '../lib/api';
 
@@ -22,6 +25,8 @@ export const AdminProjectsScreen: React.FC = () => {
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [reports, setReports] = useState<ProjectReportItem[]>([]);
   const [analytics, setAnalytics] = useState<AdminProjectAnalyticsSummary | null>(null);
+  const [commissionConfig, setCommissionConfig] = useState<ProjectCommissionConfigItem | null>(null);
+  const [pendingRefunds, setPendingRefunds] = useState<ProjectPaymentRefundItem[]>([]);
   const [search, setSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +38,7 @@ export const AdminProjectsScreen: React.FC = () => {
     setRefreshing(true);
     setError(null);
     try {
-      const [aRes, pRes, rRes] = await Promise.all([
+      const [aRes, pRes, rRes, cRes, rfRes] = await Promise.all([
         adminMobileApi.admin.getProjectAnalytics(),
         adminMobileApi.admin.listProjects({
           page: 1,
@@ -41,10 +46,14 @@ export const AdminProjectsScreen: React.FC = () => {
           search: search.trim() || undefined,
         }),
         adminMobileApi.admin.listProjectReports('OPEN', 1, 20),
+        adminMobileApi.admin.getProjectCommissionConfig().catch(() => null),
+        adminMobileApi.admin.listAdminProjectRefunds({ page: 1, limit: 10 }).catch(() => null),
       ]);
       setAnalytics(aRes.data);
       setProjects(pRes.data.items);
       setReports(rRes.data.items);
+      if (cRes) setCommissionConfig(cRes.data);
+      if (rfRes) setPendingRefunds(rfRes.data.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load project monitoring data');
     } finally {
@@ -83,6 +92,13 @@ export const AdminProjectsScreen: React.FC = () => {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} />}
       >
         <Text style={[styles.heading, { color: theme.textPrimary }]}>Project Monitoring</Text>
+
+        {refreshing && !analytics && (
+          <View style={{ gap: 10 }}>
+            <AdminSkeleton height={86} />
+            <AdminSkeleton height={110} />
+          </View>
+        )}
 
         {analytics && (
           <View style={styles.grid}>
@@ -142,6 +158,67 @@ export const AdminProjectsScreen: React.FC = () => {
                 />
               </View>
             ))}
+          </AdminCard>
+        )}
+
+        {commissionConfig && (
+          <AdminCard style={{ gap: 6 }}>
+            <View style={styles.rowBetween}>
+              <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+                Commission Policy (v{commissionConfig.policyVersion})
+              </Text>
+              <AdminBadge
+                label={`${commissionConfig.defaultRatePercent}% · ${commissionConfig.enabled ? 'ACTIVE' : 'PAUSED'}`}
+                tone={commissionConfig.enabled ? 'success' : 'warning'}
+              />
+            </View>
+            <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+              Applies only to verified project milestone payments ({commissionConfig.defaultRateBps} bps).
+            </Text>
+          </AdminCard>
+        )}
+
+        {pendingRefunds.filter((r) => ['REQUESTED', 'FAILED'].includes(r.status)).length > 0 && (
+          <AdminCard style={{ gap: 8 }}>
+            <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+              Pending Milestone Refunds
+            </Text>
+            {pendingRefunds
+              .filter((r) => ['REQUESTED', 'FAILED'].includes(r.status))
+              .slice(0, 5)
+              .map((rf) => (
+                <View key={rf.id} style={{ gap: 4, borderTopWidth: 1, borderColor: theme.border, paddingTop: 6 }}>
+                  <Text style={{ color: theme.textPrimary, fontSize: 12, fontWeight: '700' }}>
+                    {rf.projectTitle || rf.projectId} · {formatPaiseInr(rf.refundAmountPaise)}
+                  </Text>
+                  <Text style={{ color: theme.textMuted, fontSize: 11 }}>{rf.reason}</Text>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <AdminButton
+                      title="Approve Refund"
+                      onPress={async () => {
+                        await adminMobileApi.admin.reviewProjectRefund(rf.id, {
+                          action: 'APPROVE',
+                          adminNotes: 'Approved via Admin Mobile',
+                        });
+                        await load();
+                      }}
+                      style={{ flex: 1, height: 34 }}
+                    />
+                    <AdminButton
+                      title="Reject"
+                      variant="outline"
+                      onPress={async () => {
+                        await adminMobileApi.admin.reviewProjectRefund(rf.id, {
+                          action: 'REJECT',
+                          adminNotes: 'Rejected via Admin Mobile',
+                        });
+                        await load();
+                      }}
+                      style={{ flex: 1, height: 34 }}
+                    />
+                  </View>
+                </View>
+              ))}
           </AdminCard>
         )}
 

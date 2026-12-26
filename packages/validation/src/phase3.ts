@@ -11,13 +11,14 @@ import {
   TASK_STATUSES,
   WORK_MODES,
 } from '@vyonex/shared-types';
+import { httpUrlSchema } from './url';
 
 const objectIdRegex = /^[a-f\d]{24}$/i;
 
 export const projectAttachmentInputSchema = z.object({
   id: z.string().min(1).max(80).optional(),
   name: z.string().trim().min(1).max(160),
-  url: z.string().trim().url(),
+  url: httpUrlSchema('Attachment URL must use http:// or https://'),
   mimeType: z.string().trim().min(1).max(120),
   sizeBytes: z.coerce.number().int().min(0),
   storageKey: z.string().optional(),
@@ -42,7 +43,15 @@ export const createProjectSchema = z.object({
     .object({
       country: z.string().trim().max(80).optional(),
       state: z.string().trim().max(80).optional(),
+      district: z.string().trim().max(80).optional(),
       city: z.string().trim().max(80).optional(),
+      pinCode: z
+        .string()
+        .trim()
+        .regex(/^[1-9]\d{5}$/, 'Enter a valid 6-digit Indian PIN code')
+        .optional()
+        .or(z.literal(''))
+        .transform((v) => (v ? v : undefined)),
     })
     .default({}),
   workMode: z.enum(WORK_MODES).default('REMOTE'),
@@ -72,6 +81,7 @@ export const createProjectSchema = z.object({
   visibility: z.enum(PROJECT_VISIBILITIES).default('PUBLIC'),
   status: z.enum(['DRAFT', 'PUBLISHED']).default('DRAFT'),
   allowMultipleApplicationsPerUser: z.boolean().default(false),
+  commissionRequiredForAcceptance: z.boolean().optional(),
 });
 
 export const updateProjectSchema = createProjectSchema.partial().extend({
@@ -101,6 +111,9 @@ export const projectDiscoveryQuerySchema = z.object({
   category: z.string().trim().max(80).optional(),
   industry: z.string().trim().max(80).optional(),
   location: z.string().trim().max(80).optional(),
+  state: z.string().trim().max(80).optional(),
+  district: z.string().trim().max(80).optional(),
+  pinCode: z.string().trim().max(12).optional(),
   workMode: z.enum(WORK_MODES).optional(),
   compensationType: z.enum(COMPENSATION_TYPES).optional(),
   experienceLevel: z.enum(EXPERIENCE_LEVELS).optional(),
@@ -123,7 +136,7 @@ export const submitApplicationSchema = z.object({
     .min(10, 'Explain your relevant experience (min 10 chars)')
     .max(3000),
   portfolioLinks: z
-    .array(z.string().trim().url('Portfolio link must be a valid URL'))
+    .array(httpUrlSchema('Portfolio link must be a valid http:// or https:// URL'))
     .max(10)
     .default([]),
   attachments: z.array(projectAttachmentInputSchema).max(5).default([]),
@@ -137,6 +150,7 @@ export const updateApplicationStatusSchema = z.object({
   status: z.enum(APPLICATION_STATUSES),
   ownerNotes: z.string().trim().max(1000).optional(),
   requestedInfoMessage: z.string().trim().max(1000).optional(),
+  acceptCommissionAgreement: z.boolean().optional(),
 });
 
 export const createInvitationSchema = z.object({
@@ -147,6 +161,7 @@ export const createInvitationSchema = z.object({
 
 export const respondInvitationSchema = z.object({
   accept: z.boolean(),
+  acceptCommissionAgreement: z.boolean().optional(),
 });
 
 export const updateMemberPermissionsSchema = z.object({
@@ -205,7 +220,18 @@ export const updateMilestoneSchema = z.object({
   approvalNotes: z.string().trim().max(1000).optional(),
   paymentProvider: z.enum(['NONE', 'MANUAL_RECORD', 'RAZORPAY']).optional(),
   paymentTrackingStatus: z
-    .enum(['NOT_APPLICABLE', 'PENDING_CONFIRMATION', 'CONFIRMED_EXTERNALLY'])
+    .enum([
+      'NOT_APPLICABLE',
+      'PENDING_CONFIRMATION',
+      'CONFIRMED_EXTERNALLY',
+      'PROCESSING',
+      'VERIFIED',
+      'FAILED',
+      'REFUND_PENDING',
+      'PARTIALLY_REFUNDED',
+      'REFUNDED',
+      'REVERSED',
+    ])
     .optional(),
   externalPaymentRef: z.string().trim().max(120).optional(),
 });

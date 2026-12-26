@@ -28,7 +28,12 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../common/errors/AppError';
-import { getLocalStorageAdapter, getStorageAdapter } from '../../common/storage/storage.factory';
+import {
+  getLocalStorageAdapter,
+  getStorageAdapter,
+  getStorageAdapterForProvider,
+} from '../../common/storage/storage.factory';
+import { StorageProviderType } from '../../common/storage/storage.types';
 import { getEnv } from '../../config/env';
 import { notificationService } from '../notifications/notification.service';
 import { UserModel } from '../users/user.model';
@@ -68,10 +73,19 @@ import {
 } from './translationConfig.service';
 import { triggerImmediateQueueTick } from './translationQueue.service';
 
-async function readStoredText(storageKey: string, provider: 'local' | 's3'): Promise<string> {
+async function readStoredText(
+  storageKey: string,
+  provider: StorageProviderType,
+): Promise<string> {
   if (provider === 'local') {
     const abs = getLocalStorageAdapter().getAbsoluteFilePath(storageKey);
     return fs.promises.readFile(abs, 'utf8');
+  }
+  if (provider === 'cloudinary') {
+    const readUrl = await getStorageAdapterForProvider('cloudinary').getReadUrl(storageKey);
+    const res = await fetch(readUrl);
+    if (!res.ok) return '';
+    return res.text();
   }
   const env = getEnv();
   const s3 = new S3Client({
@@ -120,7 +134,6 @@ async function hydrateTranslationDocs(
     VideoDubbedAudioAssetModel.find({ translationId: { $in: ids } }),
   ]);
 
-  const storage = getStorageAdapter();
   const segMap = new Map<string, typeof segs>();
   for (const s of segs) {
     const key = s.translationId.toString();
@@ -133,7 +146,7 @@ async function hydrateTranslationDocs(
   for (const sub of subs) {
     const key = sub.translationId.toString();
     const entry = subMap.get(key) ?? {};
-    const url = await storage.getReadUrl(sub.storageKey);
+    const url = await getStorageAdapterForProvider(sub.storageProvider).getReadUrl(sub.storageKey);
     if (sub.format === 'VTT') entry.vtt = url;
     else entry.srt = url;
     subMap.set(key, entry);
@@ -141,7 +154,7 @@ async function hydrateTranslationDocs(
 
   const audioMap = new Map<string, string>();
   for (const aud of audios) {
-    const url = await storage.getReadUrl(aud.storageKey);
+    const url = await getStorageAdapterForProvider(aud.storageProvider).getReadUrl(aud.storageKey);
     audioMap.set(aud.translationId.toString(), url);
   }
 
@@ -228,6 +241,25 @@ export const videoTranslationService = {
         message: 'Video translation service is currently disabled by administrator',
         statusCode: 503,
         code: 'TRANSLATION_DISABLED',
+      });
+    }
+
+    if (video.durationSeconds && video.durationSeconds > cfg.maxVideoDurationSeconds) {
+      throw new BadRequestError(
+        `Video duration (${video.durationSeconds}s) exceeds maximum allowed limit (${cfg.maxVideoDurationSeconds}s)`,
+        'VIDEO_DURATION_EXCEEDS_LIMIT',
+      );
+    }
+
+    const activeUserJobs = await VideoTranslationJobModel.countDocuments({
+      userId,
+      status: { $in: ['QUEUED', 'AUDIO_EXTRACTING', 'TRANSCRIBING', 'TRANSLATING', 'DUBBING'] },
+    });
+    if (activeUserJobs >= 3) {
+      throw new AppError({
+        message: 'You already have 3 active translation jobs in progress. Wait for one to finish.',
+        statusCode: 429,
+        code: 'TOO_MANY_ACTIVE_TRANSLATION_JOBS',
       });
     }
 
@@ -425,17 +457,18 @@ export const videoTranslationService = {
       throw new ForbiddenError('Only the video creator can delete translation tracks', 'FORBIDDEN');
     }
 
-    const storage = getStorageAdapter();
     const [subs, audio] = await Promise.all([
       VideoSubtitleAssetModel.find({ translationId: translation._id }).lean(),
       VideoDubbedAudioAssetModel.findOne({ translationId: translation._id }).lean(),
     ]);
 
     for (const s of subs) {
-      if (s.storageKey) await storage.deleteObject(s.storageKey);
+      if (s.storageKey) {
+        await getStorageAdapterForProvider(s.storageProvider).deleteObject(s.storageKey);
+      }
     }
     if (audio?.storageKey) {
-      await storage.deleteObject(audio.storageKey);
+      await getStorageAdapterForProvider(audio.storageProvider).deleteObject(audio.storageKey);
     }
 
     await Promise.all([
@@ -709,7 +742,7 @@ export const videoTranslationService = {
 
     const [content, url, segments] = await Promise.all([
       readStoredText(asset.storageKey, asset.storageProvider),
-      getStorageAdapter().getReadUrl(asset.storageKey),
+      getStorageAdapterForProvider(asset.storageProvider).getReadUrl(asset.storageKey),
       VideoTranslationSegmentModel.find({ translationId: tr._id }).sort({ index: 1 }),
     ]);
 
@@ -753,7 +786,9 @@ export const videoTranslationService = {
       throw new NotFoundError('Dubbed audio asset not found', 'DUBBED_AUDIO_NOT_FOUND');
     }
 
-    const audioUrl = await getStorageAdapter().getReadUrl(asset.storageKey);
+    const audioUrl = await getStorageAdapterForProvider(asset.storageProvider).getReadUrl(
+      asset.storageKey,
+    );
     return {
       languageCode,
       audioUrl,
@@ -849,17 +884,20 @@ export const videoTranslationService = {
   },
 
   async deleteDerivedAssetsForVideo(videoId: string): Promise<void> {
-    const storage = getStorageAdapter();
     const [subs, audios] = await Promise.all([
       VideoSubtitleAssetModel.find({ videoId }).lean(),
       VideoDubbedAudioAssetModel.find({ videoId }).lean(),
     ]);
 
     for (const s of subs) {
-      if (s.storageKey) await storage.deleteObject(s.storageKey);
+      if (s.storageKey) {
+        await getStorageAdapterForProvider(s.storageProvider).deleteObject(s.storageKey);
+      }
     }
     for (const a of audios) {
-      if (a.storageKey) await storage.deleteObject(a.storageKey);
+      if (a.storageKey) {
+        await getStorageAdapterForProvider(a.storageProvider).deleteObject(a.storageKey);
+      }
     }
 
     await Promise.all([

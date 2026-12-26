@@ -18,7 +18,7 @@ import {
   UserSubscriptionItem,
 } from '@vyonex/shared-types';
 import { formatCurrencyInr } from '@vyonex/shared-utils';
-import { AdminButton, AdminCard, AdminInput } from '../components/ui';
+import { AdminButton, AdminCard, AdminInput, AdminSkeleton } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { adminMobileApi } from '../lib/api';
 
@@ -157,6 +157,13 @@ export const AdminSubscriptionsScreen: React.FC = () => {
         <Text style={[styles.heading, { color: theme.textPrimary }]}>
           Subscriptions & UPI AutoPay
         </Text>
+
+        {refreshing && !analytics && (
+          <View style={{ gap: 10 }}>
+            <AdminSkeleton height={86} />
+            <AdminSkeleton height={110} />
+          </View>
+        )}
 
         {error && (
           <AdminCard style={{ borderColor: '#DC2626', borderWidth: 1 }}>

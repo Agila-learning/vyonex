@@ -51,11 +51,49 @@ export const CAMPAIGN_APPLICATION_STATUSES = [
   'UNDER_REVIEW',
   'SHORTLISTED',
   'NEGOTIATION',
+  'OFFER_SENT',
   'ACCEPTED',
   'REJECTED',
   'WITHDRAWN',
 ] as const;
 export type CampaignApplicationStatus = (typeof CAMPAIGN_APPLICATION_STATUSES)[number];
+
+export const CAMPAIGN_OBJECTIVES = [
+  'BRAND_AWARENESS',
+  'LEAD_GENERATION',
+  'PRODUCT_LAUNCH',
+  'SALES_CONVERSIONS',
+  'APP_DOWNLOADS',
+  'EVENT_PROMOTION',
+  'COMMUNITY_GROWTH',
+] as const;
+export type CampaignObjective = (typeof CAMPAIGN_OBJECTIVES)[number];
+
+export const CAMPAIGN_OBJECTIVE_LABELS: Record<CampaignObjective, string> = {
+  BRAND_AWARENESS: 'Brand Awareness',
+  LEAD_GENERATION: 'Lead Generation',
+  PRODUCT_LAUNCH: 'Product Launch',
+  SALES_CONVERSIONS: 'Sales & Conversions',
+  APP_DOWNLOADS: 'App & Platform Adoption',
+  EVENT_PROMOTION: 'Event Promotion',
+  COMMUNITY_GROWTH: 'Community Growth',
+};
+
+export interface CampaignIndiaTarget {
+  panIndia?: boolean;
+  state?: string;
+  district?: string;
+  city?: string;
+  pinCode?: string;
+}
+
+export interface CampaignOwnershipRights {
+  usageLicense: 'NON_EXCLUSIVE_SOCIAL' | 'EXCLUSIVE_CAMPAIGN_WINDOW' | 'PERPETUAL_BRAND_REPOST';
+  exclusivityDays?: number;
+  allowPaidBoosting?: boolean;
+  creatorRetainsIp: boolean;
+  termsNote?: string;
+}
 
 export const DELIVERABLE_STATUSES = [
   'PENDING',
@@ -260,12 +298,25 @@ export interface SponsorshipCampaignItem {
   contentFormats: string[];
   platformRequirements: SocialPlatform[];
   guidelines?: string;
+  objectives?: CampaignObjective[];
+  promotedProductOrService?: string;
+  promotedVideoId?: string;
+  indiaTargets?: CampaignIndiaTarget;
+  ownershipAndUsageRights?: CampaignOwnershipRights;
   attachments: CampaignAttachment[];
   isFeatured: boolean;
   status: CampaignStatus;
+  statusHistory?: Array<{
+    status: CampaignStatus;
+    note?: string;
+    changedBy: string;
+    changedAt: string;
+  }>;
   moderationReason?: string;
   approvedAt?: string;
   publishedAt?: string;
+  pausedAt?: string;
+  closedAt?: string;
   hasApplied?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -361,6 +412,7 @@ export interface CampaignAgreementItem {
   brandCompanyName: string;
   creatorUserId: string;
   creatorDisplayName: string;
+  agreementVersion?: number;
   finalCompensation: number;
   currency: string;
   compensationType: CampaignCompensationType;
@@ -368,11 +420,13 @@ export interface CampaignAgreementItem {
   startDate?: string;
   endDate?: string;
   contentRequirements?: string;
+  ownershipAndUsageRights?: CampaignOwnershipRights;
   approvalRequirements: string;
   cancellationTerms: string;
   disclaimerNote: string;
   brandAcceptedAt: string;
-  creatorAcceptedAt: string;
+  creatorAcceptedAt?: string;
+  isFullyAccepted?: boolean;
   createdAt: string;
 }
 
@@ -401,6 +455,9 @@ export interface CampaignSubmissionItem {
   version: number;
   submissionType: 'VIDEO' | 'IMAGE' | 'DOCUMENT' | 'EXTERNAL_LINK';
   mediaUrl: string;
+  linkedVideoId?: string;
+  linkedVideoStatus?: string;
+  publishedToPlatformAt?: string;
   caption?: string;
   notes?: string;
   reviewStatus: 'SUBMITTED' | 'APPROVED' | 'REVISION_REQUESTED' | 'REJECTED';
@@ -408,6 +465,10 @@ export interface CampaignSubmissionItem {
   reviewedByUserId?: string;
   reviewedAt?: string;
   adminFlagged: boolean;
+  adminModerationStatus?: 'PENDING' | 'APPROVED' | 'FLAGGED' | 'REMOVED';
+  adminNotes?: string;
+  moderatedByAdminId?: string;
+  moderatedAt?: string;
   createdAt: string;
 }
 
@@ -452,6 +513,13 @@ export interface CampaignPaymentItem {
   agreedAmount: number;
   platformCommissionAmount: number;
   netCreatorAmount: number;
+  agreedAmountPaise?: number;
+  platformCommissionPaise?: number;
+  netCreatorAmountPaise?: number;
+  refundedAmount?: number;
+  refundedAmountPaise?: number;
+  refundRequestedBy?: string;
+  refundRequestedAt?: string;
   currency: string;
   status: CampaignPaymentStatus;
   paymentProvider: 'NONE' | 'MANUAL_EXTERNAL' | 'RAZORPAY';
@@ -572,9 +640,38 @@ export interface BrandAnalyticsDashboard {
   approvedDeliverables: number;
   totalCommittedExpenditure: number;
   verifiedPaidExpenditure: number;
+  manualRecordedExpenditure?: number;
+  pendingPaymentsExpenditure?: number;
+  refundedExpenditure?: number;
   recordedSelfReportedCreatorReach: number;
   verifiedCreatorReach: number;
   referralConversions: number;
+  campaignEnquiriesCount?: number;
+  campaignLeadConversionsCount?: number;
+}
+
+export interface CampaignAnalyticsDetail {
+  campaignId: string;
+  campaignTitle: string;
+  status: CampaignStatus;
+  impressionsCount: number;
+  qualifiedViewsCount: number;
+  engagementCount: number;
+  ctrPercent: number;
+  affiliateClicksTotal: number;
+  affiliateUniqueClicks: number;
+  affiliateSuspiciousClicksExcluded: number;
+  affiliateConversions: number;
+  enquiriesGenerated: number;
+  leadConversions: number;
+  convertedRevenueInr: number;
+  verifiedSpendInr: number;
+  manualRecordedSpendInr: number;
+  pendingSpendInr: number;
+  refundedSpendInr: number;
+  costPerEnquiryInr: number | null;
+  verifiedRoiPercent: number | null;
+  estimatedAttributedRoiPercent: number | null;
 }
 
 export interface AdminSponsorshipAnalyticsSummary {

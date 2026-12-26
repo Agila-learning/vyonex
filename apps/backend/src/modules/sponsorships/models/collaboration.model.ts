@@ -128,6 +128,8 @@ export interface CampaignSubmissionDocument extends Document {
   version: number;
   submissionType: 'VIDEO' | 'IMAGE' | 'DOCUMENT' | 'EXTERNAL_LINK';
   mediaUrl: string;
+  linkedVideoId?: mongoose.Types.ObjectId;
+  publishedToPlatformAt?: Date;
   caption?: string;
   notes?: string;
   reviewStatus: 'SUBMITTED' | 'APPROVED' | 'REVISION_REQUESTED' | 'REJECTED';
@@ -135,7 +137,10 @@ export interface CampaignSubmissionDocument extends Document {
   reviewedByUserId?: mongoose.Types.ObjectId;
   reviewedAt?: Date;
   adminFlagged: boolean;
+  adminModerationStatus: 'PENDING' | 'APPROVED' | 'FLAGGED' | 'REMOVED';
   adminNotes?: string;
+  moderatedByAdminId?: mongoose.Types.ObjectId;
+  moderatedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -163,6 +168,8 @@ const campaignSubmissionSchema = new Schema<CampaignSubmissionDocument>(
       required: true,
     },
     mediaUrl: { type: String, required: true, trim: true },
+    linkedVideoId: { type: Schema.Types.ObjectId, ref: 'Video', index: true },
+    publishedToPlatformAt: { type: Date },
     caption: { type: String, trim: true, maxlength: 1500 },
     notes: { type: String, trim: true, maxlength: 1500 },
     reviewStatus: {
@@ -175,7 +182,15 @@ const campaignSubmissionSchema = new Schema<CampaignSubmissionDocument>(
     reviewedByUserId: { type: Schema.Types.ObjectId, ref: 'User' },
     reviewedAt: { type: Date },
     adminFlagged: { type: Boolean, default: false },
+    adminModerationStatus: {
+      type: String,
+      enum: ['PENDING', 'APPROVED', 'FLAGGED', 'REMOVED'],
+      default: 'PENDING',
+      index: true,
+    },
     adminNotes: { type: String, trim: true },
+    moderatedByAdminId: { type: Schema.Types.ObjectId, ref: 'User' },
+    moderatedAt: { type: Date },
   },
   { collection: 'campaignSubmissions', timestamps: true },
 );

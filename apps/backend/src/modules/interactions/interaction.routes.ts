@@ -87,6 +87,23 @@ commentRouter.delete(
 
 export const socialUserRouter = Router();
 
+socialUserRouter.get(
+  '/me/blocked',
+  authenticate,
+  interactionController.listBlockedUsers,
+);
+socialUserRouter.post(
+  '/:id/block',
+  authenticate,
+  validateRequest({ params: idParam }),
+  interactionController.blockUser,
+);
+socialUserRouter.delete(
+  '/:id/block',
+  authenticate,
+  validateRequest({ params: idParam }),
+  interactionController.unblockUser,
+);
 socialUserRouter.post(
   '/:id/follow',
   authenticate,

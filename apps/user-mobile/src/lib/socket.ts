@@ -1,6 +1,6 @@
 import { io, Socket } from 'socket.io-client';
 import { SOCKET_EVENTS } from '@vyonex/shared-types';
-import { mobileTokenStorage, SOCKET_BASE_URL } from './api';
+import { getSocketBaseUrl, mobileTokenStorage } from './api';
 
 export interface SocketAckResponse<T = unknown> {
   ok: boolean;
@@ -35,7 +35,7 @@ class VyonexSocketManager {
         return this.socket;
       }
 
-      const instance = io(SOCKET_BASE_URL, {
+      const instance = io(getSocketBaseUrl(), {
         transports: ['websocket', 'polling'],
         auth: async (cb) => {
           const latest = await mobileTokenStorage.getTokens();

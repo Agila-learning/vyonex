@@ -154,7 +154,7 @@ export interface SubtitleAssetItem {
   languageCode: TranslationLanguageCode;
   format: 'VTT' | 'SRT';
   storageKey: string;
-  storageProvider: 'local' | 's3';
+  storageProvider: 'local' | 's3' | 'cloudinary';
   url?: string;
   sizeBytes: number;
   cueCount: number;
@@ -168,7 +168,7 @@ export interface DubbedAudioAssetItem {
   translationId: string;
   languageCode: TranslationLanguageCode;
   storageKey: string;
-  storageProvider: 'local' | 's3';
+  storageProvider: 'local' | 's3' | 'cloudinary';
   url?: string;
   durationSeconds: number;
   sizeBytes: number;

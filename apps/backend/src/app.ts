@@ -25,12 +25,14 @@ import {
 import { mediaRouter } from './modules/media/media.routes';
 import { messagingRouter } from './modules/messaging/messaging.routes';
 import { notificationRouter } from './modules/notifications/notification.routes';
+import { platformRouter } from './modules/platform/platform.routes';
 import { profileRouter } from './modules/profiles/profile.routes';
 import { projectRouter } from './modules/projects/project.routes';
 import { reportRouter } from './modules/reports/report.routes';
 import { rewardRouter } from './modules/rewards/routes/reward.routes';
 import { roleRouter } from './modules/roles/role.routes';
 import { sponsorshipRouter } from './modules/sponsorships/sponsorship.routes';
+import { leadRouter } from './modules/leads/lead.routes';
 import { subscriptionRouter } from './modules/subscriptions/subscription.routes';
 import { webhookRouter } from './modules/subscriptions/webhook.routes';
 import { userRouter } from './modules/users/user.routes';
@@ -153,6 +155,7 @@ export function createApp(): Express {
   apiV1.use('/users', userRouter);
   apiV1.use('/users', socialUserRouter);
   apiV1.use('/profiles', profileRouter);
+  apiV1.use('/platform', platformRouter);
   apiV1.use('/projects', projectRouter);
   apiV1.use('/roles', roleRouter);
   apiV1.use('/videos', videoScopedTranslationRouter);
@@ -166,6 +169,7 @@ export function createApp(): Express {
   apiV1.use('/notifications', notificationRouter);
   apiV1.use('/messages', messagingRouter);
   apiV1.use('/sponsorships', sponsorshipRouter);
+  apiV1.use('/leads', leadRouter);
   apiV1.use('/subscriptions', subscriptionRouter);
   apiV1.use('/webhooks', webhookRouter);
   apiV1.use('/rewards', rewardRouter);

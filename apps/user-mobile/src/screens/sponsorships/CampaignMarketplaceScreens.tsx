@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
   Modal,
   RefreshControl,
   ScrollView,
@@ -11,7 +10,6 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import {
   AffiliateProgramItem,
   BrandProfileItem,
@@ -19,16 +17,32 @@ import {
   CAMPAIGN_COMPENSATION_LABELS,
   CAMPAIGN_COMPENSATION_TYPES,
   CAMPAIGN_DISCOVERY_SECTIONS,
+  CAMPAIGN_OBJECTIVES,
+  CAMPAIGN_OBJECTIVE_LABELS,
   CAMPAIGN_WORK_MODES,
+  CampaignAnalyticsDetail,
   CampaignCompensationType,
   CampaignDiscoverySection,
+  CampaignObjective,
   CampaignWorkMode,
   SOCIAL_PLATFORMS,
   SocialPlatform,
   SponsorshipCampaignItem,
 } from '@vyonex/shared-types';
 import { formatCurrencyInr } from '@vyonex/shared-utils';
-import { VBadge, VButton, VCard, VEmptyState, VHeader, VInput } from '../../components/ui';
+import { IndiaLocationSelection, VIndiaLocationPicker } from '../../components/VIndiaPickers';
+import {
+  VAvatar,
+  VBadge,
+  VButton,
+  VCard,
+  VCardSkeleton,
+  VEmptyState,
+  VHeader,
+  VHeroBanner,
+  VInput,
+  useVToast,
+} from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { userApi } from '../../lib/api';
@@ -87,11 +101,19 @@ export const CampaignMarketplaceScreen: React.FC<{
       >
         <VHeader
           title="Sponsorship Marketplace"
-          subtitle="Brand partnerships, creator deals & affiliate campaigns"
+          subtitle="Brand partnerships & creator deals"
           onBack={onBack}
           rightElement={
             <VButton title="+ Campaign" onPress={onCreateCampaign} style={{ height: 34, paddingHorizontal: 10 }} />
           }
+        />
+
+        <VHeroBanner
+          tone="violet"
+          eyebrow="BRAND & CREATOR ECONOMY"
+          title="Sponsorship Deals"
+          subtitle="Discover approved brand collaborations, deliverables & affiliate commissions."
+          icon="megaphone-outline"
         />
 
         {/* Hub Shortcuts */}
@@ -156,7 +178,12 @@ export const CampaignMarketplaceScreen: React.FC<{
           })}
         </ScrollView>
 
-        {campaigns.length === 0 && !loading ? (
+        {loading && campaigns.length === 0 ? (
+          <View style={{ gap: 12 }}>
+            <VCardSkeleton />
+            <VCardSkeleton />
+          </View>
+        ) : campaigns.length === 0 ? (
           <VEmptyState
             icon="megaphone-outline"
             title="No sponsorship campaigns found"
@@ -165,7 +192,13 @@ export const CampaignMarketplaceScreen: React.FC<{
         ) : (
           campaigns.map((c) => (
             <TouchableOpacity key={c.id} onPress={() => onOpenCampaign(c.id)}>
-              <VCard style={{ gap: 8 }}>
+              <VCard
+                style={
+                  c.isFeatured
+                    ? { gap: 10, borderColor: theme.accent, borderWidth: 1.5 }
+                    : { gap: 10 }
+                }
+              >
                 <View style={styles.rowBetween}>
                   <VBadge label={c.category} tone="blue" />
                   <VBadge
@@ -173,18 +206,23 @@ export const CampaignMarketplaceScreen: React.FC<{
                     tone={c.isFeatured ? 'violet' : 'cyan'}
                   />
                 </View>
-                <Text style={{ fontSize: 15, fontWeight: '700', color: theme.textPrimary }}>{c.title}</Text>
-                <Text numberOfLines={2} style={{ fontSize: 12, color: theme.textSecondary }}>
+                <Text style={{ fontSize: 16, fontWeight: '700', color: theme.textPrimary }}>{c.title}</Text>
+                <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 19, color: theme.textSecondary }}>
                   {c.description}
                 </Text>
                 <View style={styles.rowBetween}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                    <Text style={{ fontSize: 12, fontWeight: '600', color: theme.textPrimary }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <VAvatar
+                      name={c.brand.companyName}
+                      size="sm"
+                      verified={c.brand.isVerified}
+                      storyRing={c.isFeatured}
+                    />
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
                       {c.brand.companyName}
                     </Text>
-                    {c.brand.isVerified && <Ionicons name="checkmark-circle" size={14} color={theme.secondary} />}
                   </View>
-                  <Text style={{ fontSize: 13, fontWeight: '800', color: theme.secondary }}>
+                  <Text style={{ fontSize: 14, fontWeight: '800', color: theme.secondary }}>
                     {formatCurrencyInr(c.budgetAmount)}
                   </Text>
                 </View>
@@ -210,6 +248,7 @@ export const CampaignDetailsScreen: React.FC<{
 }> = ({ campaignId, onBack, onApply, onManageApplicants, onOpenBrand }) => {
   const { theme } = useTheme();
   const { user } = useAuth();
+  const { showToast } = useVToast();
   const [campaign, setCampaign] = useState<SponsorshipCampaignItem | null>(null);
   const [affiliateProg, setAffiliateProg] = useState<AffiliateProgramItem | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
@@ -239,7 +278,7 @@ export const CampaignDetailsScreen: React.FC<{
       campaignId,
       'https://vyonex.io/campaign-partner',
     );
-    Alert.alert('Affiliate Link Created', `Referral Code: ${res.data.code}\nPath: ${res.data.referralUrl}`);
+    showToast('Affiliate Link Created', `Code: ${res.data.code}`, 'success');
   };
 
   const handleSubmitReport = async () => {
@@ -251,7 +290,7 @@ export const CampaignDetailsScreen: React.FC<{
     });
     setReportOpen(false);
     setReportReason('');
-    Alert.alert('Report Submitted', 'Moderation team will review this campaign.');
+    showToast('Report Submitted', 'Moderation team will review this campaign.', 'info');
   };
 
   const isOwner = campaign?.brandUserId === user?.id;
@@ -283,6 +322,37 @@ export const CampaignDetailsScreen: React.FC<{
               <Text style={{ fontSize: 12, color: theme.textSecondary }}>
                 Deliverables: {campaign.deliverablesSummary.join(' · ')}
               </Text>
+              {campaign.objectives && campaign.objectives.length > 0 && (
+                <Text style={{ fontSize: 12, color: theme.secondary }}>
+                  Objectives: {campaign.objectives.map((o) => CAMPAIGN_OBJECTIVE_LABELS[o] || o).join(' · ')}
+                </Text>
+              )}
+              {campaign.promotedProductOrService && (
+                <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                  Promoted Offer: {campaign.promotedProductOrService}
+                </Text>
+              )}
+              {campaign.indiaTargets && (
+                <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                  India Target:{' '}
+                  {campaign.indiaTargets.panIndia
+                    ? 'PAN-India'
+                    : [
+                        campaign.indiaTargets.city,
+                        campaign.indiaTargets.district,
+                        campaign.indiaTargets.state,
+                        campaign.indiaTargets.pinCode,
+                      ]
+                        .filter(Boolean)
+                        .join(', ') || 'India'}
+                </Text>
+              )}
+              {campaign.ownershipAndUsageRights && (
+                <Text style={{ fontSize: 11, color: theme.textMuted }}>
+                  Rights: {campaign.ownershipAndUsageRights.usageLicense.replace(/_/g, ' ')} ·{' '}
+                  {campaign.ownershipAndUsageRights.creatorRetainsIp ? 'Creator Retains IP' : 'Transferable'}
+                </Text>
+              )}
               {campaign.guidelines && (
                 <Text style={{ fontSize: 12, color: theme.textMuted }}>Guidelines: {campaign.guidelines}</Text>
               )}
@@ -365,6 +435,12 @@ export const CreateCampaignScreen: React.FC<{
   const [languagesText, setLanguagesText] = useState('English, Hindi');
   const [deliverablesText, setDeliverablesText] = useState('1 Dedicated Review Video, 2 Short Clips');
   const [guidelines, setGuidelines] = useState('');
+  const [objectives, setObjectives] = useState<CampaignObjective[]>(['BRAND_AWARENESS', 'LEAD_GENERATION']);
+  const [promotedProduct, setPromotedProduct] = useState('');
+  const [panIndia, setPanIndia] = useState(true);
+  const [indiaLoc, setIndiaLoc] = useState<IndiaLocationSelection>({ country: 'India' });
+  const [usageLicense, setUsageLicense] = useState<'NON_EXCLUSIVE_SOCIAL' | 'EXCLUSIVE_CAMPAIGN_WINDOW' | 'PERPETUAL_BRAND_REPOST'>('NON_EXCLUSIVE_SOCIAL');
+  const [allowBoosting, setAllowBoosting] = useState(false);
   const [submitForReview, setSubmitForReview] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -377,6 +453,9 @@ export const CreateCampaignScreen: React.FC<{
     }
     setSaving(true);
     try {
+      const locSummary = panIndia
+        ? ['PAN-India']
+        : [indiaLoc.city, indiaLoc.district, indiaLoc.state].filter((v): v is string => Boolean(v));
       const res = await userApi.sponsorships.createCampaign({
         title: title.trim(),
         description: description.trim(),
@@ -390,6 +469,21 @@ export const CreateCampaignScreen: React.FC<{
         requiredLanguages: languagesText.split(',').map((s) => s.trim()).filter(Boolean),
         deliverablesSummary: deliverablesText.split(',').map((s) => s.trim()).filter(Boolean),
         guidelines: guidelines.trim() || undefined,
+        objectives,
+        promotedProductOrService: promotedProduct.trim() || undefined,
+        targetLocations: locSummary,
+        indiaTargets: {
+          panIndia,
+          state: indiaLoc.state,
+          district: indiaLoc.district,
+          city: indiaLoc.city,
+          pinCode: indiaLoc.pinCode,
+        },
+        ownershipAndUsageRights: {
+          usageLicense,
+          allowPaidBoosting: allowBoosting,
+          creatorRetainsIp: true,
+        },
         submitForReview,
       });
       onCreated(res.data.id);
@@ -472,6 +566,51 @@ export const CreateCampaignScreen: React.FC<{
           </View>
           <VInput label="Required Languages" value={languagesText} onChangeText={setLanguagesText} />
           <VInput label="Deliverables (comma-separated)" value={deliverablesText} onChangeText={setDeliverablesText} />
+          <VInput label="Promoted Product / Service" value={promotedProduct} onChangeText={setPromotedProduct} placeholder="e.g. VYONEX GST Billing Suite" />
+          <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>Campaign Objectives</Text>
+          <View style={styles.wrapRow}>
+            {CAMPAIGN_OBJECTIVES.map((obj) => {
+              const active = objectives.includes(obj);
+              return (
+                <TouchableOpacity
+                  key={obj}
+                  onPress={() =>
+                    setObjectives((prev) =>
+                      prev.includes(obj) ? prev.filter((x) => x !== obj) : [...prev, obj],
+                    )
+                  }
+                  style={[styles.chip, { backgroundColor: active ? theme.secondary : theme.surface, borderColor: theme.border }]}
+                >
+                  <Text style={{ fontSize: 11, color: active ? '#FFF' : theme.textSecondary }}>
+                    {CAMPAIGN_OBJECTIVE_LABELS[obj]}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <View style={styles.rowBetween}>
+            <Text style={{ fontSize: 13, color: theme.textPrimary, flex: 1 }}>PAN-India Campaign Targeting</Text>
+            <Switch value={panIndia} onValueChange={setPanIndia} />
+          </View>
+          {!panIndia && <VIndiaLocationPicker value={indiaLoc} onChange={setIndiaLoc} />}
+          <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>Content Ownership &amp; Usage License</Text>
+          <View style={styles.wrapRow}>
+            {(['NON_EXCLUSIVE_SOCIAL', 'EXCLUSIVE_CAMPAIGN_WINDOW', 'PERPETUAL_BRAND_REPOST'] as const).map((lic) => (
+              <TouchableOpacity
+                key={lic}
+                onPress={() => setUsageLicense(lic)}
+                style={[styles.chip, { backgroundColor: usageLicense === lic ? theme.accent : theme.surface, borderColor: theme.border }]}
+              >
+                <Text style={{ fontSize: 11, color: usageLicense === lic ? '#FFF' : theme.textSecondary }}>
+                  {lic.replace(/_/g, ' ')}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <View style={styles.rowBetween}>
+            <Text style={{ fontSize: 12, color: theme.textSecondary, flex: 1 }}>Allow Paid Ad Boosting by Brand</Text>
+            <Switch value={allowBoosting} onValueChange={setAllowBoosting} />
+          </View>
           <VInput label="Brand Guidelines" value={guidelines} onChangeText={setGuidelines} multiline />
           <View style={styles.rowBetween}>
             <Text style={{ fontSize: 13, color: theme.textPrimary, flex: 1 }}>
@@ -497,6 +636,7 @@ export const BrandProfileScreen: React.FC<{
 }> = ({ brandUserId, onBack }) => {
   const { theme } = useTheme();
   const { user } = useAuth();
+  const { showToast } = useVToast();
   const isSelf = !brandUserId || brandUserId === user?.id;
 
   const [profile, setProfile] = useState<BrandProfileItem | null>(null);
@@ -536,7 +676,7 @@ export const BrandProfileScreen: React.FC<{
         requestVerification: reqVerify,
       });
       setProfile(res.data);
-      Alert.alert('Saved', 'Brand sponsor profile updated.');
+      showToast('Saved', 'Brand sponsor profile updated.', 'success');
     } finally {
       setSaving(false);
     }
@@ -601,11 +741,16 @@ export const MyCampaignsScreen: React.FC<{
   onOpenPayments,
 }) => {
   const { theme } = useTheme();
+  const { showToast } = useVToast();
   const [campaigns, setCampaigns] = useState<SponsorshipCampaignItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [affCampaignId, setAffCampaignId] = useState<string | null>(null);
   const [affValue, setAffValue] = useState('12');
   const [affConditions, setAffConditions] = useState('Confirmed paid purchase via referral link');
+  const [editTarget, setEditTarget] = useState<SponsorshipCampaignItem | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editBudget, setEditBudget] = useState('');
+  const [campStats, setCampStats] = useState<CampaignAnalyticsDetail | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -622,8 +767,49 @@ export const MyCampaignsScreen: React.FC<{
   }, [load]);
 
   const handleSubmitForReview = async (id: string) => {
-    await userApi.sponsorships.updateCampaign(id, { status: 'PENDING_REVIEW' });
-    await load();
+    try {
+      await userApi.sponsorships.updateCampaign(id, { status: 'PENDING_REVIEW' });
+      await load();
+      showToast('Submitted', 'Campaign sent to Super Admin moderation queue.', 'success');
+    } catch (err) {
+      showToast('Cannot Submit', err instanceof Error ? err.message : 'Check budget/verification rules', 'error');
+    }
+  };
+
+  const handleLifecycleAction = async (id: string, action: 'pause' | 'resume' | 'close') => {
+    try {
+      if (action === 'pause') await userApi.sponsorships.pauseCampaign(id);
+      else if (action === 'resume') await userApi.sponsorships.resumeCampaign(id);
+      else await userApi.sponsorships.closeCampaign(id);
+      await load();
+      showToast('Campaign Updated', `Campaign ${action} action completed.`, 'success');
+    } catch (err) {
+      showToast('Action Failed', err instanceof Error ? err.message : 'Unable to update status', 'error');
+    }
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editTarget) return;
+    try {
+      await userApi.sponsorships.updateCampaign(editTarget.id, {
+        title: editTitle.trim(),
+        budgetAmount: Number(editBudget) || editTarget.budgetAmount,
+      });
+      setEditTarget(null);
+      await load();
+      showToast('Updated', 'Campaign details saved.', 'success');
+    } catch (err) {
+      showToast('Error', err instanceof Error ? err.message : 'Unable to update campaign', 'error');
+    }
+  };
+
+  const handleViewCampaignAnalytics = async (id: string) => {
+    try {
+      const res = await userApi.sponsorships.getCampaignAnalytics(id);
+      setCampStats(res.data);
+    } catch (err) {
+      showToast('Analytics Unavailable', err instanceof Error ? err.message : 'Upgrade or active trial required', 'warning');
+    }
   };
 
   const handleSaveAffiliate = async () => {
@@ -637,7 +823,7 @@ export const MyCampaignsScreen: React.FC<{
       isActive: true,
     });
     setAffCampaignId(null);
-    Alert.alert('Affiliate Program Configured', 'Creators can now generate referral links.');
+    showToast('Affiliate Program Configured', 'Creators can now generate referral links.', 'success');
   };
 
   return (
@@ -660,7 +846,10 @@ export const MyCampaignsScreen: React.FC<{
           <VCard key={c.id} style={{ gap: 8 }}>
             <View style={styles.rowBetween}>
               <Text style={{ fontSize: 15, fontWeight: '700', color: theme.textPrimary, flex: 1 }}>{c.title}</Text>
-              <VBadge label={c.status} tone={c.status === 'ACTIVE' ? 'success' : 'warning'} />
+              <VBadge
+                label={c.status}
+                tone={c.status === 'ACTIVE' ? 'success' : c.status === 'REJECTED' ? 'danger' : 'warning'}
+              />
             </View>
             <Text style={{ fontSize: 12, color: theme.textSecondary }}>
               {formatCurrencyInr(c.budgetAmount)} · Applicants: {c.applicantsCount} · Accepted: {c.acceptedCreatorsCount}/{c.creatorsRequired}
@@ -672,15 +861,80 @@ export const MyCampaignsScreen: React.FC<{
               <VButton title="Details" variant="outline" onPress={() => onOpenCampaign(c.id)} style={{ flex: 1, height: 36 }} />
               <VButton title={`Applicants (${c.applicantsCount})`} onPress={() => onManageApplicants(c.id)} style={{ flex: 1, height: 36 }} />
             </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              {c.status === 'DRAFT' && (
-                <VButton title="Submit for Review" variant="secondary" onPress={() => void handleSubmitForReview(c.id)} style={{ flex: 1, height: 36 }} />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {(c.status === 'DRAFT' || c.status === 'REJECTED') && (
+                <>
+                  <VButton
+                    title="Edit"
+                    variant="outline"
+                    onPress={() => {
+                      setEditTarget(c);
+                      setEditTitle(c.title);
+                      setEditBudget(String(c.budgetAmount));
+                    }}
+                    style={{ height: 34, paddingHorizontal: 10 }}
+                  />
+                  <VButton title="Submit Review" variant="secondary" onPress={() => void handleSubmitForReview(c.id)} style={{ height: 34, paddingHorizontal: 10 }} />
+                </>
               )}
-              <VButton title="Affiliate Rules" variant="outline" onPress={() => setAffCampaignId(c.id)} style={{ flex: 1, height: 36 }} />
+              {c.status === 'ACTIVE' && (
+                <>
+                  <VButton title="Pause" variant="outline" onPress={() => void handleLifecycleAction(c.id, 'pause')} style={{ height: 34, paddingHorizontal: 10 }} />
+                  <VButton title="Close" variant="outline" onPress={() => void handleLifecycleAction(c.id, 'close')} style={{ height: 34, paddingHorizontal: 10 }} />
+                </>
+              )}
+              {c.status === 'PAUSED' && (
+                <>
+                  <VButton title="Resume" variant="secondary" onPress={() => void handleLifecycleAction(c.id, 'resume')} style={{ height: 34, paddingHorizontal: 10 }} />
+                  <VButton title="Close" variant="outline" onPress={() => void handleLifecycleAction(c.id, 'close')} style={{ height: 34, paddingHorizontal: 10 }} />
+                </>
+              )}
+              <VButton title="ROI & CRM" variant="outline" onPress={() => void handleViewCampaignAnalytics(c.id)} style={{ height: 34, paddingHorizontal: 10 }} />
+              <VButton title="Affiliate Rules" variant="outline" onPress={() => setAffCampaignId(c.id)} style={{ height: 34, paddingHorizontal: 10 }} />
             </View>
           </VCard>
         ))}
       </ScrollView>
+
+      <Modal visible={Boolean(editTarget)} transparent animationType="slide" onRequestClose={() => setEditTarget(null)}>
+        <View style={styles.modalBackdrop}>
+          <VCard style={{ width: '90%', gap: 10 }}>
+            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>Edit Draft Campaign</Text>
+            <VInput label="Campaign Title *" value={editTitle} onChangeText={setEditTitle} />
+            <VInput label="Budget (INR) *" keyboardType="numeric" value={editBudget} onChangeText={setEditBudget} />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <VButton title="Cancel" variant="outline" onPress={() => setEditTarget(null)} style={{ flex: 1 }} />
+              <VButton title="Save" onPress={() => void handleSaveEdit()} style={{ flex: 1 }} />
+            </View>
+          </VCard>
+        </View>
+      </Modal>
+
+      <Modal visible={Boolean(campStats)} transparent animationType="fade" onRequestClose={() => setCampStats(null)}>
+        <View style={styles.modalBackdrop}>
+          {campStats && (
+            <VCard style={{ width: '92%', gap: 8 }}>
+              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>{campStats.campaignTitle} · Performance</Text>
+              <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                Impressions: {campStats.impressionsCount} · Qualified Views: {campStats.qualifiedViewsCount} · Engagements: {campStats.engagementCount}
+              </Text>
+              <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                Affiliate Clicks (Unique Valid): {campStats.affiliateUniqueClicks} (Excluded Spam: {campStats.affiliateSuspiciousClicksExcluded}) · CTR: {campStats.ctrPercent}%
+              </Text>
+              <Text style={{ fontSize: 12, color: theme.secondary, fontWeight: '700' }}>
+                CRM Enquiries: {campStats.enquiriesGenerated} · Lead Conversions: {campStats.leadConversions} · Revenue: {formatCurrencyInr(campStats.convertedRevenueInr)}
+              </Text>
+              <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                Verified Spend: {formatCurrencyInr(campStats.verifiedSpendInr)} · Manual External: {formatCurrencyInr(campStats.manualRecordedSpendInr)}
+              </Text>
+              <Text style={{ fontSize: 12, color: theme.textPrimary }}>
+                Cost/Enquiry: {campStats.costPerEnquiryInr !== null ? formatCurrencyInr(campStats.costPerEnquiryInr) : 'N/A'} · Verified ROI: {campStats.verifiedRoiPercent !== null ? `${campStats.verifiedRoiPercent}%` : 'Pending Verified Spend'} · Est. ROI: {campStats.estimatedAttributedRoiPercent !== null ? `${campStats.estimatedAttributedRoiPercent}%` : 'N/A'}
+              </Text>
+              <VButton title="Close" onPress={() => setCampStats(null)} />
+            </VCard>
+          )}
+        </View>
+      </Modal>
 
       <Modal visible={Boolean(affCampaignId)} transparent animationType="slide" onRequestClose={() => setAffCampaignId(null)}>
         <View style={styles.modalBackdrop}>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { VToastProvider } from './components/ui';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { NavigationContainer } from '@react-navigation/native';
@@ -27,6 +28,10 @@ import { ProjectWorkspaceScreen } from './screens/ProjectWorkspaceScreen';
 import { PublicProfileScreen } from './screens/PublicProfileScreen';
 import { RegisterScreen } from './screens/RegisterScreen';
 import { RewardsHubScreen } from './screens/RewardsHubScreen';
+import { BusinessLeadsDashboardScreen } from './screens/BusinessLeadsDashboardScreen';
+import { LeadDetailScreen } from './screens/LeadDetailScreen';
+import { LeadCrmSettingsScreen } from './screens/LeadCrmSettingsScreen';
+import { MyEnquiriesScreen } from './screens/MyEnquiriesScreen';
 import { RoleSelectionScreen } from './screens/RoleSelectionScreen';
 import { SavedVideosScreen } from './screens/SavedVideosScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
@@ -112,6 +117,10 @@ type MainStackParamList = {
   SubscriptionBilling: { initialTab?: 'payments' | 'invoices' | 'cancel' | 'recovery' } | undefined;
   VideoTranslationManager: { videoId?: string; initialTab?: 'tracks' | 'transcript' | 'preferences' | 'usage' } | undefined;
   RewardsHub: undefined;
+  BusinessLeads: undefined;
+  LeadDetail: { leadId: string };
+  LeadCrmSettings: undefined;
+  MyEnquiries: undefined;
 };
 
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
@@ -150,7 +159,7 @@ const MainTabs: React.FC<{
           tabBarIcon: ({ color, size }) => <Ionicons name="home-outline" color={color} size={size} />,
         }}
       >
-        {() => (
+        {({ navigation: tabNav }) => (
           <HomeScreen
             onOpenNotifications={() => navigation.navigate('Notifications')}
             onOpenMessages={() => navigation.navigate('MessagesInbox')}
@@ -158,6 +167,9 @@ const MainTabs: React.FC<{
             onOpenLanguagePrefs={() =>
               navigation.navigate('VideoTranslationManager', { initialTab: 'preferences' })
             }
+            onOpenDiscover={() => tabNav.navigate('Discover')}
+            onOpenOpportunities={() => tabNav.navigate('Opportunities')}
+            onOpenOwnProfile={() => tabNav.navigate('Profile')}
           />
         )}
       </Tab.Screen>
@@ -188,11 +200,12 @@ const MainTabs: React.FC<{
           ),
         }}
       >
-        {() => (
+        {({ navigation: tabNav }) => (
           <UploadVideoScreen
             onOpenTranslationManager={(videoId) =>
               navigation.navigate('VideoTranslationManager', { videoId })
             }
+            onUploadSuccess={() => tabNav.navigate('Home')}
           />
         )}
       </Tab.Screen>
@@ -237,6 +250,9 @@ const MainTabs: React.FC<{
             onOpenBrandProfile={() => navigation.navigate('BrandProfile', {})}
             onOpenSubscription={() => navigation.navigate('SubscriptionHub')}
             onOpenRewards={() => navigation.navigate('RewardsHub')}
+            onOpenBusinessLeads={() => navigation.navigate('BusinessLeads')}
+            onOpenMyEnquiries={() => navigation.navigate('MyEnquiries')}
+            onOpenPublicProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
           />
         )}
       </Tab.Screen>
@@ -342,6 +358,7 @@ const RootNavigator: React.FC = () => {
                 userId={route.params.userId}
                 onBack={() => navigation.goBack()}
                 onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
+                onOpenProfile={(targetUserId) => navigation.push('PublicProfile', { userId: targetUserId })}
               />
             )}
           </MainStack.Screen>
@@ -404,6 +421,7 @@ const RootNavigator: React.FC = () => {
                 }
                 onOpenProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
                 onOpenProject={(projectId) => navigation.navigate('ProjectDetails', { projectId })}
+                onOpenLead={(leadId) => navigation.navigate('LeadDetail', { leadId })}
               />
             )}
           </MainStack.Screen>
@@ -511,6 +529,7 @@ const RootNavigator: React.FC = () => {
                   navigation.navigate('ContentSubmission', { collaborationId, deliverableId })
                 }
                 onOpenPayments={() => navigation.navigate('CampaignPaymentHistory')}
+                onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
               />
             )}
           </MainStack.Screen>
@@ -552,6 +571,7 @@ const RootNavigator: React.FC = () => {
                 onOpenWorkspace={(collaborationId) =>
                   navigation.navigate('CampaignWorkspace', { collaborationId })
                 }
+                onOpenRewards={() => navigation.navigate('RewardsHub')}
               />
             )}
           </MainStack.Screen>
@@ -630,6 +650,37 @@ const RootNavigator: React.FC = () => {
           <MainStack.Screen name="RewardsHub">
             {({ navigation }) => <RewardsHubScreen onBack={() => navigation.goBack()} />}
           </MainStack.Screen>
+          <MainStack.Screen name="BusinessLeads">
+            {({ navigation }) => (
+              <BusinessLeadsDashboardScreen
+                onBack={() => navigation.goBack()}
+                onOpenLead={(leadId) => navigation.navigate('LeadDetail', { leadId })}
+                onOpenSettings={() => navigation.navigate('LeadCrmSettings')}
+                onOpenSubscription={() => navigation.navigate('SubscriptionHub')}
+              />
+            )}
+          </MainStack.Screen>
+          <MainStack.Screen name="LeadDetail">
+            {({ navigation, route }) => (
+              <LeadDetailScreen
+                leadId={route.params.leadId}
+                onBack={() => navigation.goBack()}
+                onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
+              />
+            )}
+          </MainStack.Screen>
+          <MainStack.Screen name="LeadCrmSettings">
+            {({ navigation }) => <LeadCrmSettingsScreen onBack={() => navigation.goBack()} />}
+          </MainStack.Screen>
+          <MainStack.Screen name="MyEnquiries">
+            {({ navigation }) => (
+              <MyEnquiriesScreen
+                onBack={() => navigation.goBack()}
+                onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
+                onOpenBusinessProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+              />
+            )}
+          </MainStack.Screen>
         </MainStack.Navigator>
       )}
     </NavigationContainer>
@@ -657,7 +708,9 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <AppShell />
+        <VToastProvider>
+          <AppShell />
+        </VToastProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );

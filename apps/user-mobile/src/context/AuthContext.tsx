@@ -1,7 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { AccountRole, PermissionKey, UserProfile } from '@vyonex/shared-types';
 import { RegisterPayload, UpdateProfilePayload } from '@vyonex/api-client';
-import { userApi } from '../lib/api';
+import { initRuntimeApiBaseUrl, userApi } from '../lib/api';
+import { registerUserPushDevice, unregisterUserPushDevice } from '../lib/pushNotifications';
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -26,6 +27,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isInitializing, setIsInitializing] = useState(true);
 
   const refreshSession = useCallback(async () => {
+    await initRuntimeApiBaseUrl();
     const tokens = await userApi.getTokens();
     if (!tokens?.accessToken) {
       setUser(null);
@@ -38,6 +40,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const me = await userApi.auth.me();
       setUser(me.data.user);
       setPermissions(me.data.permissions);
+      void registerUserPushDevice();
     } catch {
       await userApi.clearTokens();
       setUser(null);
@@ -57,6 +60,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await new Promise((r) => setTimeout(r, 650));
     setPermissions(me.data.permissions);
     setUser(res.data.user);
+    void registerUserPushDevice();
   };
 
   const register = async (payload: RegisterPayload) => {
@@ -65,6 +69,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await new Promise((r) => setTimeout(r, 650));
     setPermissions(me.data.permissions);
     setUser(res.data.user);
+    void registerUserPushDevice();
   };
 
   const updateProfile = async (payload: UpdateProfilePayload) => {
@@ -89,6 +94,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     try {
+      await unregisterUserPushDevice();
       await userApi.auth.logout();
     } finally {
       setUser(null);
@@ -98,6 +104,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logoutAll = async () => {
     try {
+      await unregisterUserPushDevice();
       await userApi.auth.logoutAll();
     } finally {
       setUser(null);

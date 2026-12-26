@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import multer from 'multer';
 import { z } from 'zod';
 import {
   conversationListQuerySchema,
@@ -42,8 +43,15 @@ export function createMessageSendRateLimiter() {
 
 export const messagingRouter = Router();
 const messageLimiter = createMessageSendRateLimiter();
+const attachmentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024 },
+});
 
 messagingRouter.use(authenticate);
+
+// Bulk read
+messagingRouter.post('/read-all', messagingController.markAllRead);
 
 // Presence
 messagingRouter.get('/presence', messagingController.getPresence);
@@ -102,6 +110,18 @@ messagingRouter.get(
   messagingController.listMessages,
 );
 messagingRouter.post(
+  '/conversations/:id/attachments',
+  messageLimiter,
+  validateRequest({ params: idParam }),
+  attachmentUpload.single('file'),
+  messagingController.uploadAttachment,
+);
+messagingRouter.get(
+  '/conversations/:id/attachments',
+  validateRequest({ params: idParam }),
+  messagingController.listAttachments,
+);
+messagingRouter.post(
   '/conversations/:id/messages',
   messageLimiter,
   validateRequest({ params: idParam, body: sendMessageSchema }),
@@ -130,6 +150,16 @@ messagingRouter.delete(
   '/:messageId',
   validateRequest({ params: msgIdParam }),
   messagingController.deleteMessage,
+);
+messagingRouter.post(
+  '/:messageId/pin',
+  validateRequest({ params: msgIdParam }),
+  messagingController.pinMessage,
+);
+messagingRouter.delete(
+  '/:messageId/pin',
+  validateRequest({ params: msgIdParam }),
+  messagingController.unpinMessage,
 );
 messagingRouter.post(
   '/:messageId/reactions',

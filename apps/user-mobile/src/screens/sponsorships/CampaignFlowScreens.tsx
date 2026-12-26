@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
   Modal,
   RefreshControl,
   ScrollView,
@@ -17,7 +16,7 @@ import {
   CampaignNegotiationItem,
 } from '@vyonex/shared-types';
 import { formatCompactCount, formatCurrencyInr } from '@vyonex/shared-utils';
-import { VBadge, VButton, VCard, VEmptyState, VHeader, VInput } from '../../components/ui';
+import { VBadge, VButton, VCard, VEmptyState, VHeader, VInput, useVToast } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { userApi } from '../../lib/api';
@@ -29,6 +28,7 @@ export const CampaignApplyScreen: React.FC<{
   onSubmitted: () => void;
 }> = ({ campaignId, onBack, onSubmitted }) => {
   const { theme } = useTheme();
+  const { showToast } = useVToast();
   const [introduction, setIntroduction] = useState('');
   const [suitabilityReason, setSuitabilityReason] = useState('');
   const [proposedPrice, setProposedPrice] = useState('15000');
@@ -57,7 +57,7 @@ export const CampaignApplyScreen: React.FC<{
         previousWorkNotes: previousWorkNotes.trim() || undefined,
         availability: availability.trim(),
       });
-      Alert.alert('Application Sent', 'Your campaign proposal has been submitted.');
+      showToast('Application Sent', 'Your campaign proposal has been submitted.', 'success');
       onSubmitted();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit application');
@@ -143,6 +143,11 @@ export const CampaignApplicationsScreen: React.FC<{
     await load();
   };
 
+  const handleRespondOffer = async (applicationId: string, accept: boolean) => {
+    await userApi.sponsorships.respondToDirectOffer(applicationId, { accept });
+    await load();
+  };
+
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
       <ScrollView
@@ -224,7 +229,7 @@ export const CampaignApplicationsScreen: React.FC<{
               )}
 
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                {['SUBMITTED', 'UNDER_REVIEW', 'SHORTLISTED', 'NEGOTIATION', 'ACCEPTED'].includes(a.status) && (
+                {['SUBMITTED', 'UNDER_REVIEW', 'SHORTLISTED', 'NEGOTIATION', 'OFFER_SENT', 'ACCEPTED'].includes(a.status) && (
                   <VButton
                     title="Negotiation & Terms"
                     variant="secondary"
@@ -242,9 +247,25 @@ export const CampaignApplicationsScreen: React.FC<{
                 )}
               </View>
 
+              {!isBrandMode && a.status === 'OFFER_SENT' && (
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <VButton
+                    title="Accept Agreement & Start"
+                    onPress={() => void handleRespondOffer(a.id, true)}
+                    style={{ flex: 1, height: 36 }}
+                  />
+                  <VButton
+                    title="Decline Offer"
+                    variant="outline"
+                    onPress={() => void handleRespondOffer(a.id, false)}
+                    style={{ height: 36, paddingHorizontal: 12 }}
+                  />
+                </View>
+              )}
+
               {isBrandMode && !['ACCEPTED', 'REJECTED', 'WITHDRAWN'].includes(a.status) && (
                 <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {a.status !== 'SHORTLISTED' && (
+                  {a.status !== 'SHORTLISTED' && a.status !== 'OFFER_SENT' && (
                     <VButton
                       title="Shortlist"
                       variant="outline"
@@ -252,11 +273,13 @@ export const CampaignApplicationsScreen: React.FC<{
                       style={{ flex: 1, height: 34 }}
                     />
                   )}
-                  <VButton
-                    title="Accept"
-                    onPress={() => void handleStatusChange(a.id, 'ACCEPTED')}
-                    style={{ flex: 1, height: 34 }}
-                  />
+                  {a.status !== 'OFFER_SENT' && (
+                    <VButton
+                      title="Send Formal Offer"
+                      onPress={() => void handleStatusChange(a.id, 'OFFER_SENT')}
+                      style={{ flex: 1, height: 34 }}
+                    />
+                  )}
                   <VButton
                     title="Reject"
                     variant="outline"
@@ -398,11 +421,17 @@ export const CampaignNegotiationScreen: React.FC<{
             {agreement && (
               <VCard style={{ gap: 6, borderColor: '#16A34A', borderWidth: 1.5 }}>
                 <Text style={{ fontSize: 14, fontWeight: '800', color: '#16A34A' }}>
-                  Confirmed Collaboration Agreement
+                  Collaboration Agreement v{agreement.agreementVersion ?? 1}{' '}
+                  {agreement.isFullyAccepted ? '· Confirmed' : '· Awaiting Creator Acceptance'}
                 </Text>
                 <Text style={{ fontSize: 12, color: theme.textPrimary }}>
                   {agreement.brandCompanyName} ↔ {agreement.creatorDisplayName} · {formatCurrencyInr(agreement.finalCompensation)}
                 </Text>
+                {agreement.ownershipAndUsageRights && (
+                  <Text style={{ fontSize: 11, color: theme.secondary }}>
+                    Rights: {agreement.ownershipAndUsageRights.usageLicense.replace(/_/g, ' ')}
+                  </Text>
+                )}
                 <Text style={{ fontSize: 11, color: theme.textSecondary }}>{agreement.approvalRequirements}</Text>
                 <Text style={{ fontSize: 10, color: theme.textMuted }}>{agreement.disclaimerNote}</Text>
               </VCard>

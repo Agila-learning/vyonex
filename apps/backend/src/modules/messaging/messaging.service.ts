@@ -1,8 +1,13 @@
+import crypto from 'crypto';
 import mongoose from 'mongoose';
 import {
   ConversationItem,
+  ConversationLeadContext,
   ConversationMemberInfo,
+  ConversationProjectContext,
   MESSAGE_EDIT_WINDOW_MINUTES,
+  MessageAttachment,
+  MessageAttachmentKind,
   MessageItem,
   MessageReactionSummary,
   MessageReplySnippet,
@@ -20,10 +25,19 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../common/errors/AppError';
+import { appendLocalMediaTokenIfNeeded } from '../../common/storage/mediaAccessToken';
+import { getStorageAdapter } from '../../common/storage/storage.factory';
+import { verifySafeMediaMagicBytes } from '../../common/utils/fileValidation';
 import { notificationService } from '../notifications/notification.service';
+import { blockService } from '../interactions/block.service';
 import { ProfileModel } from '../profiles/profile.model';
+import { BusinessLeadModel } from '../leads/models/businessLead.model';
+import { BusinessTeamMemberModel } from '../leads/models/businessTeamMember.model';
 import { ProjectModel } from '../projects/models/project.model';
 import { ProjectCollaboratorModel } from '../projects/models/projectCollaborator.model';
+import { ProjectTaskModel } from '../projects/models/projectTask.model';
+import { SponsorshipCampaignModel } from '../sponsorships/models/campaign.model';
+import { CampaignCollaborationModel } from '../sponsorships/models/collaboration.model';
 import { UserModel } from '../users/user.model';
 import { ConversationDocument, ConversationModel } from './models/conversation.model';
 import {
@@ -108,13 +122,18 @@ async function hydrateMessages(
     MessageReactionModel.find({ messageId: { $in: messageIds } }).lean(),
   ]);
 
-  // Also load sender names for replied-to messages
+  // Also load sender names for replied-to and pinned-by users
   const replySenderIds = Array.from(
     new Set(replyDocs.map((r) => r.senderId?.toString()).filter((id): id is string => Boolean(id))),
   ).filter((id) => !senderIds.includes(id));
 
-  const extraUsers = replySenderIds.length
-    ? await UserModel.find({ _id: { $in: replySenderIds } }).select('fullName').lean()
+  const pinnedByIds = Array.from(
+    new Set(docs.map((d) => d.pinnedBy?.toString()).filter((id): id is string => Boolean(id))),
+  ).filter((id) => !senderIds.includes(id) && !replySenderIds.includes(id));
+
+  const extraIds = [...replySenderIds, ...pinnedByIds];
+  const extraUsers = extraIds.length
+    ? await UserModel.find({ _id: { $in: extraIds } }).select('fullName').lean()
     : [];
 
   const userMap = new Map([...users, ...extraUsers].map((u) => [u._id.toString(), u]));
@@ -166,6 +185,23 @@ async function hydrateMessages(
     }
 
     const readByIds = (doc.readByUserIds ?? []).map((id) => id.toString());
+    const pinnedByStr = doc.pinnedBy?.toString();
+    const pinnedByUser = pinnedByStr ? userMap.get(pinnedByStr) : undefined;
+    const rawAttachments = doc.isDeleted ? [] : doc.attachments ?? [];
+    const attachments: MessageAttachment[] = rawAttachments.map((att) => ({
+      id: att.id,
+      kind: att.kind,
+      fileName: att.fileName,
+      mimeType: att.mimeType,
+      sizeBytes: att.sizeBytes,
+      storageKey: att.storageKey,
+      url: viewerUserId
+        ? appendLocalMediaTokenIfNeeded(att.url, att.storageKey, {
+            userId: viewerUserId,
+            scope: 'USER',
+          }) ?? att.url
+        : att.url,
+    }));
 
     return {
       id: mid,
@@ -179,10 +215,15 @@ async function hydrateMessages(
       content: doc.isDeleted ? '[Message deleted]' : doc.content,
       clientMessageId: doc.clientMessageId,
       replyTo,
+      attachments,
       reactions,
       deliveredToCount: doc.deliveredToUserIds?.length ?? 0,
       readByCount: readByIds.length,
       isReadByMe: Boolean(viewerUserId && readByIds.includes(viewerUserId)),
+      isPinned: Boolean(doc.isPinned && !doc.isDeleted),
+      pinnedBy: doc.isDeleted ? undefined : pinnedByStr,
+      pinnedByName: doc.isDeleted ? undefined : pinnedByUser?.fullName,
+      pinnedAt: doc.isDeleted ? undefined : doc.pinnedAt?.toISOString(),
       isEdited: doc.isEdited,
       editedAt: doc.editedAt?.toISOString(),
       isDeleted: doc.isDeleted,
@@ -208,27 +249,93 @@ async function hydrateConversations(
       convDocs.map((c) => c.projectId?.toString()).filter((id): id is string => Boolean(id)),
     ),
   );
+  const leadIds = Array.from(
+    new Set(
+      convDocs.map((c) => c.leadId?.toString()).filter((id): id is string => Boolean(id)),
+    ),
+  );
+  const collabIds = Array.from(
+    new Set(
+      convDocs
+        .map((c) => c.campaignCollaborationId?.toString())
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
 
-  const [memberships, users, profiles, presences, projects] = await Promise.all([
-    ConversationMemberModel.find({ conversationId: { $in: convIds } }).lean(),
-    allParticipantIds.length
-      ? UserModel.find({ _id: { $in: allParticipantIds } }).lean()
-      : Promise.resolve([]),
-    allParticipantIds.length
-      ? ProfileModel.find({ userId: { $in: allParticipantIds } }).lean()
-      : Promise.resolve([]),
-    allParticipantIds.length
-      ? UserPresenceModel.find({ userId: { $in: allParticipantIds } }).lean()
-      : Promise.resolve([]),
-    projectIds.length
-      ? ProjectModel.find({ _id: { $in: projectIds } }).select('title').lean()
-      : Promise.resolve([]),
-  ]);
+  const [memberships, users, profiles, presences, projects, openTaskCounts, leads, collabs, pinnedDocs] =
+    await Promise.all([
+      ConversationMemberModel.find({ conversationId: { $in: convIds } }).lean(),
+      allParticipantIds.length
+        ? UserModel.find({ _id: { $in: allParticipantIds } }).lean()
+        : Promise.resolve([]),
+      allParticipantIds.length
+        ? ProfileModel.find({ userId: { $in: allParticipantIds } }).lean()
+        : Promise.resolve([]),
+      allParticipantIds.length
+        ? UserPresenceModel.find({ userId: { $in: allParticipantIds } }).lean()
+        : Promise.resolve([]),
+      projectIds.length
+        ? ProjectModel.find({ _id: { $in: projectIds } })
+            .select('title status progressPercent')
+            .lean()
+        : Promise.resolve([]),
+      projectIds.length
+        ? ProjectTaskModel.aggregate<{ _id: mongoose.Types.ObjectId; count: number }>([
+            {
+              $match: {
+                projectId: { $in: projectIds.map((id) => new mongoose.Types.ObjectId(id)) },
+                status: { $ne: 'COMPLETED' },
+              },
+            },
+            { $group: { _id: '$projectId', count: { $sum: 1 } } },
+          ])
+        : Promise.resolve([]),
+      leadIds.length
+        ? BusinessLeadModel.find({ _id: { $in: leadIds } })
+            .select('referenceNumber businessUserId sourceLabel productOrService status')
+            .lean()
+        : Promise.resolve([]),
+      collabIds.length
+        ? CampaignCollaborationModel.find({ _id: { $in: collabIds } })
+            .select('campaignId status')
+            .lean()
+        : Promise.resolve([]),
+      MessageModel.find({ conversationId: { $in: convIds }, isPinned: true, isDeleted: false })
+        .sort({ pinnedAt: -1 }),
+    ]);
+
+  const collabCampaignIds = Array.from(new Set(collabs.map((c) => c.campaignId.toString())));
+  const collabCampaigns = collabCampaignIds.length
+    ? await SponsorshipCampaignModel.find({ _id: { $in: collabCampaignIds } }).select('title').lean()
+    : [];
+  const collabCampaignMap = new Map(collabCampaigns.map((c) => [c._id.toString(), c.title]));
+  const collabMap = new Map(collabs.map((c) => [c._id.toString(), c]));
+
+  // Resolve business names for safe CRM leadContext (strictly non-confidential fields only)
+  const leadBizIds = Array.from(
+    new Set(leads.map((l) => l.businessUserId.toString())),
+  ).filter((id) => !allParticipantIds.includes(id));
+  const extraBizUsers = leadBizIds.length
+    ? await UserModel.find({ _id: { $in: leadBizIds } }).select('fullName businessName').lean()
+    : [];
 
   const userMap = new Map(users.map((u) => [u._id.toString(), u]));
+  const bizNameMap = new Map<string, string>();
+  for (const u of [...users, ...extraBizUsers]) {
+    bizNameMap.set(u._id.toString(), u.businessName || u.fullName || 'VYONEX Business');
+  }
   const profileMap = new Map(profiles.map((p) => [p.userId.toString(), p]));
   const presenceMap = new Map(presences.map((pr) => [pr.userId.toString(), pr]));
-  const projectMap = new Map(projects.map((p) => [p._id.toString(), p.title]));
+  const projectMap = new Map(projects.map((p) => [p._id.toString(), p]));
+  const openTasksMap = new Map(openTaskCounts.map((t) => [t._id.toString(), t.count]));
+  const leadMap = new Map(leads.map((l) => [l._id.toString(), l]));
+  const hydratedPinned = await hydrateMessages(pinnedDocs, viewerUserId);
+  const pinnedByConv = new Map<string, MessageItem>();
+  for (const pm of hydratedPinned) {
+    if (!pinnedByConv.has(pm.conversationId)) {
+      pinnedByConv.set(pm.conversationId, pm);
+    }
+  }
 
   const membersByConv = new Map<string, typeof memberships>();
   for (const m of memberships) {
@@ -267,11 +374,48 @@ async function hydrateConversations(
         ? participants.find((p) => p.userId !== viewerUserId) ?? participants[0]
         : undefined;
 
-    const projectTitle = conv.projectId ? projectMap.get(conv.projectId.toString()) : undefined;
+    const projectDoc = conv.projectId ? projectMap.get(conv.projectId.toString()) : undefined;
+    const projectTitle = projectDoc?.title;
+    const projectContext: ConversationProjectContext | undefined = projectDoc
+      ? {
+          projectId: conv.projectId!.toString(),
+          title: projectDoc.title,
+          status: projectDoc.status,
+          progressPercent: projectDoc.progressPercent ?? 0,
+          openTasksCount: openTasksMap.get(conv.projectId!.toString()) ?? 0,
+        }
+      : undefined;
+
+    const leadDoc = conv.leadId ? leadMap.get(conv.leadId.toString()) : undefined;
+    // Strictly sanitized customer-safe CRM context (never exposes internalNotes, deal values, or team fields)
+    const leadContext: ConversationLeadContext | undefined = leadDoc
+      ? {
+          leadId: conv.leadId!.toString(),
+          referenceNumber: leadDoc.referenceNumber,
+          businessUserId: leadDoc.businessUserId.toString(),
+          businessName: bizNameMap.get(leadDoc.businessUserId.toString()) ?? 'VYONEX Business',
+          sourceLabel: leadDoc.sourceLabel,
+          productOrService: leadDoc.productOrService,
+          status: leadDoc.status,
+        }
+      : undefined;
+
     const displayTitle =
       conv.type === 'DIRECT'
         ? otherDirect?.fullName ?? 'Direct Message'
         : conv.title || projectTitle || 'Project Chat';
+
+    const collabDoc = conv.campaignCollaborationId
+      ? collabMap.get(conv.campaignCollaborationId.toString())
+      : undefined;
+    const campaignContext = collabDoc
+      ? {
+          collaborationId: conv.campaignCollaborationId!.toString(),
+          campaignId: collabDoc.campaignId.toString(),
+          campaignTitle: collabCampaignMap.get(collabDoc.campaignId.toString()) ?? 'Sponsorship Campaign',
+          status: collabDoc.status,
+        }
+      : undefined;
 
     return {
       id: cid,
@@ -279,6 +423,12 @@ async function hydrateConversations(
       title: displayTitle,
       projectId: conv.projectId?.toString(),
       projectTitle,
+      leadId: conv.leadId?.toString(),
+      leadContext,
+      campaignCollaborationId: conv.campaignCollaborationId?.toString(),
+      campaignContext,
+      projectContext,
+      pinnedMessage: pinnedByConv.get(cid) ?? null,
       participants,
       lastMessagePreview: conv.lastMessagePreview,
       lastMessageAt: conv.lastMessageAt?.toISOString(),
@@ -332,6 +482,40 @@ export const messagingService = {
       }
     }
 
+    // For CRM lead-linked conversations, enforce live business ownership / active team membership
+    if (conversation.leadId) {
+      const lead = await BusinessLeadModel.findById(conversation.leadId)
+        .select('businessUserId customerUserId assignedToUserId')
+        .lean();
+      if (lead) {
+        const isCustomer = lead.customerUserId?.toString() === userId;
+        const isOwner = lead.businessUserId.toString() === userId;
+        if (!isCustomer && !isOwner) {
+          const activeMember = await BusinessTeamMemberModel.findOne({
+            businessUserId: lead.businessUserId,
+            memberUserId: userId,
+            isActive: true,
+            revokedAt: { $exists: false },
+          }).lean();
+          const hasLeadScope = Boolean(
+            activeMember &&
+              (activeMember.canViewAllLeads || lead.assignedToUserId?.toString() === userId),
+          );
+          if (!hasLeadScope) {
+            await ConversationMemberModel.deleteOne({ conversationId: conversation._id, userId });
+            await ConversationModel.updateOne(
+              { _id: conversation._id },
+              { $pull: { participantIds: userId } },
+            );
+            throw new ForbiddenError(
+              'Access revoked: you are no longer an active CRM team member for this lead',
+              'LEAD_CHAT_ACCESS_DENIED',
+            );
+          }
+        }
+      }
+    }
+
     const membership = await ConversationMemberModel.findOne({
       conversationId: conversation._id,
       userId,
@@ -349,6 +533,7 @@ export const messagingService = {
   async createOrGetDirectConversation(
     userId: string,
     participantId: string,
+    leadId?: string,
   ): Promise<ConversationItem> {
     if (userId === participantId) {
       throw new BadRequestError('Cannot start a direct conversation with yourself', 'INVALID_PARTICIPANT');
@@ -364,6 +549,14 @@ export const messagingService = {
     if (target.status === 'BLOCKED' || target.status === 'SUSPENDED') {
       throw new ForbiddenError('Cannot message a suspended or blocked account', 'USER_UNAVAILABLE');
     }
+    await blockService.assertNotBlocked(
+      userId,
+      participantId,
+      'Direct messaging is unavailable because one user has blocked the other',
+    );
+
+    const validLeadObjectId =
+      leadId && mongoose.isValidObjectId(leadId) ? new mongoose.Types.ObjectId(leadId) : undefined;
 
     const directKey = [userId, participantId].sort().join(':');
     let conversation = await ConversationModel.findOne({ directKey });
@@ -373,6 +566,7 @@ export const messagingService = {
         conversation = await ConversationModel.create({
           type: 'DIRECT',
           directKey,
+          ...(validLeadObjectId ? { leadId: validLeadObjectId } : {}),
           participantIds: [userId, participantId],
         });
       } catch (err) {
@@ -380,6 +574,9 @@ export const messagingService = {
         conversation = await ConversationModel.findOne({ directKey });
         if (!conversation) throw err;
       }
+    } else if (validLeadObjectId && conversation.leadId?.toString() !== validLeadObjectId.toString()) {
+      conversation.leadId = validLeadObjectId;
+      await conversation.save();
     }
 
     await Promise.all([
@@ -605,6 +802,36 @@ export const messagingService = {
       );
     }
 
+    // Filter out any lead-linked conversations where user lost CRM team access
+    const leadConvIds = hydrated.filter((c) => Boolean(c.leadId)).map((c) => c.leadId!);
+    if (leadConvIds.length > 0) {
+      const leadDocs = await BusinessLeadModel.find({ _id: { $in: leadConvIds } })
+        .select('businessUserId customerUserId assignedToUserId')
+        .lean();
+      const leadMap = new Map(leadDocs.map((l) => [l._id.toString(), l]));
+      const bizIds = Array.from(new Set(leadDocs.map((l) => l.businessUserId.toString())));
+      const memberships = bizIds.length
+        ? await BusinessTeamMemberModel.find({
+            businessUserId: { $in: bizIds },
+            memberUserId: userId,
+            isActive: true,
+            revokedAt: { $exists: false },
+          }).lean()
+        : [];
+      const memberByBiz = new Map(memberships.map((m) => [m.businessUserId.toString(), m]));
+
+      hydrated = hydrated.filter((c) => {
+        if (!c.leadId) return true;
+        const l = leadMap.get(c.leadId);
+        if (!l) return true;
+        if (l.customerUserId?.toString() === userId || l.businessUserId.toString() === userId) {
+          return true;
+        }
+        const m = memberByBiz.get(l.businessUserId.toString());
+        return Boolean(m && (m.canViewAllLeads || l.assignedToUserId?.toString() === userId));
+      });
+    }
+
     if (query.search) {
       const q = query.search.trim().toLowerCase();
       hydrated = hydrated.filter(
@@ -710,6 +937,142 @@ export const messagingService = {
     };
   },
 
+  async uploadConversationAttachment(params: {
+    conversationId: string;
+    senderId: string;
+    file?: Express.Multer.File;
+  }): Promise<MessageAttachment> {
+    const sender = await UserModel.findById(params.senderId);
+    if (!sender) throw new NotFoundError('Sender not found', 'USER_NOT_FOUND');
+    if (sender.messagingSuspended) {
+      throw new ForbiddenError(
+        'Your messaging privileges are currently suspended by an administrator',
+        'MESSAGING_SUSPENDED',
+      );
+    }
+
+    await this.assertConversationAccess(params.conversationId, params.senderId);
+
+    const file = params.file;
+    if (!file) {
+      throw new BadRequestError('Attachment file is required', 'NO_FILE_UPLOADED');
+    }
+    if (file.size <= 0 || file.size > 15 * 1024 * 1024) {
+      throw new BadRequestError('Attachment must be between 1 byte and 15 MB', 'INVALID_FILE_SIZE');
+    }
+
+    const mime = file.mimetype.toLowerCase();
+    let kind: MessageAttachmentKind | null = null;
+    if (['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mime)) {
+      kind = 'IMAGE';
+    } else if (mime === 'application/pdf') {
+      kind = 'PDF';
+    } else if (
+      [
+        'text/plain',
+        'text/csv',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      ].includes(mime)
+    ) {
+      kind = 'DOCUMENT';
+    }
+
+    if (!kind) {
+      throw new BadRequestError(
+        'Unsupported attachment format. Only JPEG/PNG/WEBP images, PDF, TXT, CSV, and DOC/DOCX files are allowed.',
+        'UNSUPPORTED_ATTACHMENT_TYPE',
+      );
+    }
+
+    verifySafeMediaMagicBytes(file.buffer, kind === 'IMAGE' ? 'image' : 'document');
+
+    const storage = getStorageAdapter();
+    const stored = await storage.saveFile({
+      folder: 'messages',
+      originalName: file.originalname || `attachment-${Date.now()}`,
+      mimeType: file.mimetype,
+      buffer: file.buffer,
+    });
+
+    return {
+      id: crypto.randomUUID(),
+      kind,
+      fileName: file.originalname.slice(0, 180) || 'attachment',
+      mimeType: stored.mimeType,
+      sizeBytes: stored.sizeBytes,
+      storageKey: stored.key,
+      url:
+        appendLocalMediaTokenIfNeeded(stored.url, stored.key, {
+          userId: params.senderId,
+          scope: 'USER',
+        }) ?? stored.url,
+    };
+  },
+
+  async listConversationAttachments(
+    conversationId: string,
+    userId: string,
+    page = 1,
+    limit = 30,
+  ): Promise<
+    PaginatedResponse<{
+      messageId: string;
+      senderId?: string;
+      senderName: string;
+      createdAt: string;
+      attachment: MessageAttachment;
+    }>
+  > {
+    const { membership } = await this.assertConversationAccess(conversationId, userId);
+
+    const filter: Record<string, unknown> = {
+      conversationId,
+      isDeleted: false,
+      'attachments.0': { $exists: true },
+    };
+    if (membership.deletedForUserAt) {
+      filter.createdAt = { $gt: membership.deletedForUserAt };
+    }
+
+    const docs = await MessageModel.find(filter).sort({ createdAt: -1 }).limit(150);
+    const hydrated = await hydrateMessages(docs, userId);
+
+    const flat: Array<{
+      messageId: string;
+      senderId?: string;
+      senderName: string;
+      createdAt: string;
+      attachment: MessageAttachment;
+    }> = [];
+    for (const m of hydrated) {
+      for (const att of m.attachments) {
+        flat.push({
+          messageId: m.id,
+          senderId: m.senderId,
+          senderName: m.senderName,
+          createdAt: m.createdAt,
+          attachment: att,
+        });
+      }
+    }
+
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(50, Math.max(1, limit));
+    const start = (safePage - 1) * safeLimit;
+    const total = flat.length;
+
+    return {
+      items: flat.slice(start, start + safeLimit),
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+      },
+    };
+  },
+
   async sendMessage(params: {
     conversationId: string;
     senderId: string;
@@ -717,6 +1080,7 @@ export const messagingService = {
     type?: MessageType;
     replyToMessageId?: string;
     clientMessageId?: string;
+    attachments?: MessageAttachment[];
   }): Promise<MessageItem> {
     const sender = await UserModel.findById(params.senderId);
     if (!sender) throw new NotFoundError('Sender not found', 'USER_NOT_FOUND');
@@ -731,6 +1095,18 @@ export const messagingService = {
       params.conversationId,
       params.senderId,
     );
+    if (conversation.type === 'DIRECT') {
+      const otherIds = conversation.participantIds
+        .map((id) => id.toString())
+        .filter((id) => id !== params.senderId);
+      for (const recipientId of otherIds) {
+        await blockService.assertNotBlocked(
+          params.senderId,
+          recipientId,
+          'Direct messaging is unavailable because one user has blocked the other',
+        );
+      }
+    }
 
     // Duplicate event / retry prevention via clientMessageId
     if (params.clientMessageId) {
@@ -755,8 +1131,14 @@ export const messagingService = {
       }
     }
 
-    const sanitized = sanitizeMessageContent(params.content);
-    if (!sanitized) {
+    const sanitized = sanitizeMessageContent(params.content ?? '');
+    const safeAttachments = (params.attachments ?? []).slice(0, 5);
+    for (const att of safeAttachments) {
+      if (!att.storageKey.startsWith('messages/') || att.storageKey.includes('..')) {
+        throw new BadRequestError('Invalid attachment storage reference', 'INVALID_ATTACHMENT_KEY');
+      }
+    }
+    if (!sanitized && safeAttachments.length === 0) {
       throw new BadRequestError('Message content cannot be empty', 'EMPTY_MESSAGE');
     }
 
@@ -783,12 +1165,15 @@ export const messagingService = {
       content: sanitized,
       clientMessageId: params.clientMessageId,
       replyToMessageId: params.replyToMessageId,
+      attachments: safeAttachments,
       deliveredToUserIds: onlineRecipientIds,
       readByUserIds: [sender._id],
     });
 
+    const previewText =
+      sanitized || (safeAttachments.length > 0 ? `[Attachment] ${safeAttachments[0].fileName}` : '');
     conversation.lastMessageId = msg._id;
-    conversation.lastMessagePreview = sanitized.slice(0, 140);
+    conversation.lastMessagePreview = previewText.slice(0, 140);
     conversation.lastMessageAt = msg.createdAt;
     conversation.lastMessageSenderId = sender._id;
     await conversation.save();
@@ -829,9 +1214,10 @@ export const messagingService = {
             conversation.type === 'PROJECT_GROUP'
               ? `New message in ${conversation.title ?? 'Project Chat'}`
               : `Message from ${sender.fullName}`,
-          message: sanitized.slice(0, 140),
+          message: (sanitized || previewText).slice(0, 140),
           entityType: 'CONVERSATION',
           entityId: conversation._id.toString(),
+          idempotencyKey: `msg_notif_${msg._id.toString()}_${uid}`,
         });
         if (notif) {
           emitToUser(uid, SOCKET_EVENTS.NOTIFICATION_NEW, notif);
@@ -889,6 +1275,9 @@ export const messagingService = {
     }
 
     msg.isDeleted = true;
+    msg.isPinned = false;
+    msg.pinnedBy = undefined;
+    msg.pinnedAt = undefined;
     msg.deletedAt = new Date();
     msg.deletedBy = userId as unknown as typeof msg.deletedBy;
     msg.content = '[Message deleted]';
@@ -896,6 +1285,45 @@ export const messagingService = {
 
     const [hydrated] = await hydrateMessages([msg], userId);
     emitToConversation(msg.conversationId.toString(), SOCKET_EVENTS.MESSAGE_DELETED, hydrated);
+    return hydrated;
+  },
+
+  async pinMessage(
+    messageId: string,
+    userId: string,
+    shouldPin: boolean,
+  ): Promise<MessageItem> {
+    const msg = await MessageModel.findById(messageId);
+    if (!msg) throw new NotFoundError('Message not found', 'MESSAGE_NOT_FOUND');
+    if (msg.isDeleted) {
+      throw new BadRequestError('Deleted messages cannot be pinned', 'MESSAGE_DELETED');
+    }
+
+    const { conversation, membership } = await this.assertConversationAccess(
+      msg.conversationId.toString(),
+      userId,
+    );
+
+    if (conversation.type === 'PROJECT_GROUP') {
+      const canModeratePin =
+        membership.roleInChat === 'OWNER' ||
+        membership.roleInChat === 'ADMIN' ||
+        msg.senderId?.toString() === userId;
+      if (!canModeratePin) {
+        throw new ForbiddenError(
+          'Only project owners, admins, or the message author can pin messages',
+          'PIN_PERMISSION_DENIED',
+        );
+      }
+    }
+
+    msg.isPinned = shouldPin;
+    msg.pinnedBy = shouldPin ? (userId as unknown as typeof msg.pinnedBy) : undefined;
+    msg.pinnedAt = shouldPin ? new Date() : undefined;
+    await msg.save();
+
+    const [hydrated] = await hydrateMessages([msg], userId);
+    emitToConversation(msg.conversationId.toString(), SOCKET_EVENTS.MESSAGE_PINNED, hydrated);
     return hydrated;
   },
 
@@ -980,6 +1408,32 @@ export const messagingService = {
     });
 
     return { readCount: unreadMessages.length };
+  },
+
+  async markAllConversationsRead(
+    userId: string,
+  ): Promise<{ conversationsCleared: number; messagesMarkedRead: number }> {
+    const unreadMemberships = await ConversationMemberModel.find({
+      userId,
+      unreadCount: { $gt: 0 },
+      deletedForUserAt: { $exists: false },
+    })
+      .select('conversationId')
+      .lean();
+
+    let conversationsCleared = 0;
+    let messagesMarkedRead = 0;
+    for (const m of unreadMemberships) {
+      try {
+        const res = await this.markConversationRead(m.conversationId.toString(), userId);
+        conversationsCleared += 1;
+        messagesMarkedRead += res.readCount;
+      } catch {
+        // Skip conversations where access was revoked (assertConversationAccess cleans membership)
+      }
+    }
+
+    return { conversationsCleared, messagesMarkedRead };
   },
 
   async reportMessage(params: {

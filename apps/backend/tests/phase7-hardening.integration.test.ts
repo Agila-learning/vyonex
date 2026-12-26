@@ -200,13 +200,24 @@ describe('VYONEX Phase 7 Production Hardening, Security, Workers & Compliance Te
     expect(missingCodeLogin.status).toBe(401);
     expect(missingCodeLogin.body.code).toBe('ADMIN_MFA_REQUIRED');
 
-    // Login with valid TOTP succeeds
+    // Reusing the onboarding step code immediately at login must fail replay prevention
+    const replayLogin = await request(serverUrl)
+      .post('/api/v1/admin/auth/login')
+      .send({
+        email: 'mfa.admin@vyonex.com',
+        password: 'AdminPass@123',
+        mfaCode: totp,
+      });
+    expect(replayLogin.status).toBe(401);
+    expect(replayLogin.body.code).toBe('MFA_CODE_REPLAYED');
+
+    // Login with next valid TOTP step succeeds
     const validMfaLogin = await request(serverUrl)
       .post('/api/v1/admin/auth/login')
       .send({
         email: 'mfa.admin@vyonex.com',
         password: 'AdminPass@123',
-        mfaCode: generateTotpCode(secret),
+        mfaCode: generateTotpCode(secret, 1),
       });
     expect(validMfaLogin.status).toBe(200);
 

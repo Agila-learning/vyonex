@@ -33,3 +33,20 @@ export function createAuthRateLimiter() {
     },
   });
 }
+
+export function createAiTranslationRateLimiter() {
+  const windowMs = Number(process.env.AI_RATE_LIMIT_WINDOW_MS ?? 15 * 60 * 1000);
+  const max = Number(process.env.AI_RATE_LIMIT_MAX_REQUESTS ?? 10);
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: () => process.env.NODE_ENV === 'test',
+    message: {
+      success: false,
+      code: 'AI_RATE_LIMIT_EXCEEDED',
+      message: 'Too many AI translation requests. Please wait before submitting another job.',
+    },
+  });
+}

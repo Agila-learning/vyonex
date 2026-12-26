@@ -15,12 +15,14 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   COMPENSATION_LABELS,
   PARTICIPATION_ROLE_LABELS,
+  ProjectCommissionDisclosureResponse,
   ProjectDetailResponse,
   ProjectParticipationRole,
 } from '@vyonex/shared-types';
-import { formatLocation } from '@vyonex/shared-utils';
+import { formatLocation, formatPaiseInr } from '@vyonex/shared-utils';
 import { submitApplicationSchema } from '@vyonex/validation';
-import { VBadge, VButton, VCard, VHeader, VInput } from '../components/ui';
+import { VBadge, VButton, VCard, VCardSkeleton, VHeader, VInput, VTintedBand } from '../components/ui';
+import { EnquiryFormModal } from '../components/EnquiryFormModal';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
 
@@ -45,6 +47,7 @@ export const ProjectDetailsScreen: React.FC<ProjectDetailsScreenProps> = ({
 }) => {
   const { theme } = useTheme();
   const [detail, setDetail] = useState<ProjectDetailResponse | null>(null);
+  const [disclosure, setDisclosure] = useState<ProjectCommissionDisclosureResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -61,14 +64,19 @@ export const ProjectDetailsScreen: React.FC<ProjectDetailsScreenProps> = ({
 
   // Report Modal
   const [reportOpen, setReportOpen] = useState(false);
+  const [enquiryOpen, setEnquiryOpen] = useState(false);
   const [reportReason, setReportReason] = useState('');
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await userApi.projects.getById(projectId);
+      const [res, discRes] = await Promise.all([
+        userApi.projects.getById(projectId),
+        userApi.projects.getCommissionDisclosure(projectId).catch(() => null),
+      ]);
       setDetail(res.data);
+      if (discRes) setDisclosure(discRes.data);
       if (res.data.project.requiredRoles.length > 0) {
         setAppliedRole(res.data.project.requiredRoles[0]);
       }
@@ -179,6 +187,13 @@ export const ProjectDetailsScreen: React.FC<ProjectDetailsScreenProps> = ({
           }
         />
 
+        {loading && !project && (
+          <View style={{ gap: 10 }}>
+            <VCardSkeleton />
+            <VCardSkeleton />
+          </View>
+        )}
+
         {feedback && (
           <View style={[styles.banner, { backgroundColor: theme.infoSoft }]}>
             <Text style={{ color: theme.secondary, fontSize: 12, fontWeight: '700' }}>
@@ -252,6 +267,29 @@ export const ProjectDetailsScreen: React.FC<ProjectDetailsScreenProps> = ({
               </VCard>
             </TouchableOpacity>
 
+            {/* Platform Commission Disclosure */}
+            {disclosure && (
+              <VTintedBand tone="navy" style={{ gap: 6 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+                    VYONEX Commission Disclosure ({disclosure.commissionRatePercent}%)
+                  </Text>
+                  <VBadge
+                    label={disclosure.hasActiveAcceptedAgreement ? 'Agreement Accepted' : 'Disclosure Active'}
+                    tone={disclosure.hasActiveAcceptedAgreement ? 'success' : 'blue'}
+                  />
+                </View>
+                <Text style={{ fontSize: 12, color: theme.textSecondary, lineHeight: 17 }}>
+                  {disclosure.termsSnapshot}
+                </Text>
+                <Text style={{ fontSize: 11, fontWeight: '600', color: theme.secondary }}>
+                  Example ({formatPaiseInr(disclosure.exampleBreakdown.grossPaise)} verified milestone):{' '}
+                  {formatPaiseInr(disclosure.exampleBreakdown.commissionPaise)} commission ·{' '}
+                  {formatPaiseInr(disclosure.exampleBreakdown.ownerNetPaise)} owner net share
+                </Text>
+              </VTintedBand>
+            )}
+
             {/* Actions */}
             <VCard style={{ gap: 10 }}>
               {detail.canManage && project.status === 'DRAFT' && (
@@ -291,11 +329,18 @@ export const ProjectDetailsScreen: React.FC<ProjectDetailsScreenProps> = ({
                 />
               )}
               {!detail.canManage && !detail.canAccessWorkspace && (
-                <VButton
-                  title={project.hasApplied ? 'Proposal Submitted' : 'Apply / Send Proposal'}
-                  disabled={project.hasApplied && !project.allowMultipleApplicationsPerUser}
-                  onPress={() => setApplyOpen(true)}
-                />
+                <>
+                  <VButton
+                    title={project.hasApplied ? 'Proposal Submitted' : 'Apply / Send Proposal'}
+                    disabled={project.hasApplied && !project.allowMultipleApplicationsPerUser}
+                    onPress={() => setApplyOpen(true)}
+                  />
+                  <VButton
+                    title="Send Business Enquiry"
+                    variant="outline"
+                    onPress={() => setEnquiryOpen(true)}
+                  />
+                </>
               )}
             </VCard>
 
@@ -427,6 +472,19 @@ export const ProjectDetailsScreen: React.FC<ProjectDetailsScreenProps> = ({
           </VCard>
         </View>
       </Modal>
+
+      {project && (
+        <EnquiryFormModal
+          visible={enquiryOpen}
+          onClose={() => setEnquiryOpen(false)}
+          businessUserId={project.ownerId}
+          businessName={project.owner?.businessName || project.owner?.fullName || 'Project Owner'}
+          source="PROJECT_MARKETPLACE"
+          sourceEntityId={project.id}
+          sourceLabel={`Project: ${project.title}`}
+          defaultCategory={project.category}
+        />
+      )}
     </SafeAreaView>
   );
 };

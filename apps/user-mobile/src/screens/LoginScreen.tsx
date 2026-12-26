@@ -1,21 +1,23 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
-  Animated,
-  ScrollView,
+  ActivityIndicator,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { VyonexApiError } from '@vyonex/api-client';
-import { VYONEX_BRAND } from '@vyonex/design-tokens';
+import { RADII, SHADOWS, VYONEX_BRAND } from '@vyonex/design-tokens';
 import { loginSchema } from '@vyonex/validation';
-import { VButton, VCard, VInput } from '../components/ui';
+import { UserAuthBackdrop, VFormContainer } from '../components/auth/MobileAuthVisuals';
+import { VButton, VInput, VSuccessBanner, useVToast } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { getRuntimeApiBaseUrl, setRuntimeApiBaseUrl } from '../lib/api';
+import { socketManager } from '../lib/socket';
 
 interface LoginScreenProps {
   onBack: () => void;
@@ -25,6 +27,19 @@ interface LoginScreenProps {
 
 type AuthPhase = 'idle' | 'loading' | 'success' | 'error';
 
+const REMEMBER_EMAIL_KEY = 'vyonex_remembered_user_email';
+
+interface SimpleStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, val: string): void;
+  removeItem(key: string): void;
+}
+
+function getWebStorage(): SimpleStorage | undefined {
+  if (Platform.OS !== 'web') return undefined;
+  return (globalThis as { localStorage?: SimpleStorage }).localStorage;
+}
+
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   onBack,
   onForgotPassword,
@@ -32,47 +47,54 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 }) => {
   const { login } = useAuth();
   const { theme } = useTheme();
-  const [email, setEmail] = useState('');
+  const { showToast } = useVToast();
+
+  const [email, setEmail] = useState(() => getWebStorage()?.getItem(REMEMBER_EMAIL_KEY) ?? '');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(Boolean(email));
   const [phase, setPhase] = useState<AuthPhase>('idle');
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | undefined>();
+  const [passwordError, setPasswordError] = useState<string | undefined>();
+  const [serverEditorOpen, setServerEditorOpen] = useState(false);
+  const [serverUrlInput, setServerUrlInput] = useState(() => getRuntimeApiBaseUrl());
 
-  const pulseAnim = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    if (phase !== 'loading') {
-      pulseAnim.setValue(1);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 1.08, duration: 500, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 0.96, duration: 500, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [phase, pulseAnim]);
+  const handleSaveServerUrl = async () => {
+    const saved = await setRuntimeApiBaseUrl(serverUrlInput);
+    socketManager.disconnect();
+    setServerUrlInput(saved);
+    setServerEditorOpen(false);
+    setFeedbackMsg(null);
+    setPhase('idle');
+    showToast(`API server updated to ${saved}`, 'success');
+  };
 
   const handleLogin = async () => {
     setFeedbackMsg(null);
+    setEmailError(undefined);
+    setPasswordError(undefined);
+
     const parsed = loginSchema.safeParse({ email, password });
     if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        if (issue.path[0] === 'email') setEmailError(issue.message);
+        if (issue.path[0] === 'password') setPasswordError(issue.message);
+      }
       setPhase('error');
       setFeedbackMsg(parsed.error.issues[0]?.message ?? 'Enter a valid email and password');
       return;
     }
 
+    const webStorage = getWebStorage();
+    if (webStorage) {
+      if (rememberMe) webStorage.setItem(REMEMBER_EMAIL_KEY, parsed.data.email);
+      else webStorage.removeItem(REMEMBER_EMAIL_KEY);
+    }
+
     setPhase('loading');
     setFeedbackMsg('Verifying credentials with VYONEX Security...');
     try {
-      const promise = login(parsed.data.email, parsed.data.password);
-      // Display success state briefly before RootNavigator switches stack
-      setTimeout(() => {
-        setPhase((cur) => (cur === 'loading' ? 'success' : cur));
-      }, 280);
-      await promise;
+      await login(parsed.data.email, parsed.data.password);
       setPhase('success');
       setFeedbackMsg('Authentication verified! Opening your business dashboard...');
     } catch (err) {
@@ -80,205 +102,294 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       if (err instanceof VyonexApiError) {
         setFeedbackMsg(err.message);
       } else {
-        setFeedbackMsg('Unable to reach VYONEX backend. Verify server connectivity.');
+        setFeedbackMsg(`Cannot reach server (${getRuntimeApiBaseUrl()}). Tap "Server URL" below if your API IP changed.`);
       }
     }
   };
 
   return (
-    <SafeAreaView
-      edges={['top', 'bottom', 'left', 'right']}
-      style={[styles.safe, { backgroundColor: theme.background }]}
+    <UserAuthBackdrop
+      headlineTop="Welcome"
+      headlineAccent="Back!"
+      subtitle="Access your video feed, opportunities, messages & workspaces."
+      backLabel="Home"
+      onBack={onBack}
     >
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        <LinearGradient
-          colors={['#14213D', '#1E3158', '#356DF3']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.heroBanner}
-        >
-          <View style={styles.heroTopRow}>
-            <TouchableOpacity onPress={onBack} style={styles.backPill}>
-              <Ionicons name="chevron-back" size={18} color="#FFFFFF" />
-              <Text style={styles.backPillText}>Back</Text>
-            </TouchableOpacity>
-            <View style={styles.tagPill}>
-              <Text style={styles.tagText}>SECURE ACCESS</Text>
-            </View>
-          </View>
+      <View style={styles.cardHeader}>
+        <Text style={styles.cardHeading}>Sign in to {VYONEX_BRAND.name}</Text>
+        <Text style={styles.cardSub}>Access your account to explore new opportunities</Text>
+      </View>
 
-          <View style={styles.brandHeroRow}>
-            <Animated.View style={[styles.emblemBox, { transform: [{ scale: pulseAnim }] }]}>
-              <Text style={styles.emblemLetter}>V</Text>
-            </Animated.View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.heroTitle}>{VYONEX_BRAND.name}</Text>
-              <Text style={styles.heroSub}>{VYONEX_BRAND.tagline}</Text>
-            </View>
-          </View>
-        </LinearGradient>
-
-        <VCard style={styles.card}>
-          <Text style={[styles.formHeading, { color: theme.textPrimary }]}>
-            Sign In to Workspace
-          </Text>
-          <Text style={[styles.formSub, { color: theme.textSecondary }]}>
-            Access your videos, marketplace projects, sponsorships & rewards.
-          </Text>
-
+      <VFormContainer onSubmit={handleLogin} style={styles.formStack}>
+        <View style={styles.formFields}>
           <VInput
-            label="Business or Personal Email"
-            value={email}
-            onChangeText={setEmail}
-            placeholder="founder@company.com"
+            label="Business Email"
+            placeholder="you@company.com"
             keyboardType="email-address"
             autoCapitalize="none"
+            autoComplete="email"
+            textContentType="emailAddress"
+            leftIcon="mail-outline"
+            value={email}
+            error={emailError}
+            onChangeText={(val) => {
+              setEmail(val);
+              if (emailError) setEmailError(undefined);
+            }}
           />
 
-          <View style={{ gap: 6 }}>
-            <VInput
-              label="Password"
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Enter your password"
-              secureTextEntry={!showPassword}
-            />
+          <VInput
+            label="Password"
+            placeholder="Enter your password"
+            secureTextEntry
+            showPasswordToggle
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="current-password"
+            textContentType="password"
+            leftIcon="lock-closed-outline"
+            value={password}
+            error={passwordError}
+            onChangeText={(val) => {
+              setPassword(val);
+              if (passwordError) setPasswordError(undefined);
+            }}
+          />
+
+          <View style={styles.optionsRow}>
             <TouchableOpacity
-              onPress={() => setShowPassword((v) => !v)}
-              style={styles.eyeRow}
+              onPress={() => setRememberMe((v) => !v)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: rememberMe }}
+              style={styles.rememberRow}
             >
               <Ionicons
-                name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                size={16}
-                color={theme.secondary}
+                name={rememberMe ? 'checkbox' : 'square-outline'}
+                size={19}
+                color={rememberMe ? '#2563EB' : '#94A3B8'}
               />
-              <Text style={{ fontSize: 12, fontWeight: '600', color: theme.secondary }}>
-                {showPassword ? 'Hide password' : 'Show password'}
-              </Text>
+              <Text style={styles.rememberLabel}>Remember me</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity onPress={onForgotPassword} style={styles.forgotLinkBtn}>
+              <Text style={styles.linkText}>Forgot password?</Text>
             </TouchableOpacity>
           </View>
 
-          <TouchableOpacity onPress={onForgotPassword} style={styles.forgotLink}>
-            <Text style={[styles.linkText, { color: theme.secondary }]}>Forgot password?</Text>
-          </TouchableOpacity>
-
-          {phase === 'loading' && (
-            <View style={[styles.statusBanner, { backgroundColor: theme.infoSoft, borderColor: theme.secondary }]}>
-              <Ionicons name="sync-outline" size={18} color={theme.secondary} />
-              <Text style={[styles.statusText, { color: theme.secondary }]}>
-                {feedbackMsg ?? 'Signing in...'}
-              </Text>
+          {phase === 'loading' && feedbackMsg && (
+            <View
+              style={[
+                styles.statusBanner,
+                { backgroundColor: theme.infoSoft, borderColor: '#93C5FD' },
+              ]}
+            >
+              <ActivityIndicator size="small" color={theme.secondary} />
+              <Text style={[styles.statusText, { color: '#1D4ED8' }]}>{feedbackMsg}</Text>
             </View>
           )}
 
-          {phase === 'success' && (
-            <View style={[styles.statusBanner, { backgroundColor: theme.successSoft, borderColor: theme.success }]}>
-              <Ionicons name="checkmark-circle" size={18} color={theme.success} />
-              <Text style={[styles.statusText, { color: theme.success }]}>
-                {feedbackMsg ?? 'Authenticated! Entering VYONEX dashboard...'}
-              </Text>
-            </View>
+          {phase === 'success' && feedbackMsg && (
+            <VSuccessBanner title="Login Verified" subtitle={feedbackMsg} />
           )}
 
           {phase === 'error' && feedbackMsg && (
-            <View style={[styles.statusBanner, { backgroundColor: theme.dangerSoft, borderColor: theme.danger }]}>
-              <Ionicons name="alert-circle" size={18} color={theme.danger} />
-              <Text style={[styles.statusText, { color: theme.danger }]}>{feedbackMsg}</Text>
+            <View
+              accessibilityRole="alert"
+              style={[
+                styles.statusBanner,
+                { backgroundColor: '#FEECEC', borderColor: '#F5B8B8' },
+              ]}
+            >
+              <Ionicons name="alert-circle" size={19} color="#DC2626" />
+              <Text style={[styles.statusText, { color: '#B91C1C' }]}>{feedbackMsg}</Text>
             </View>
           )}
 
-          <VButton
-            title={
-              phase === 'loading'
-                ? 'Authenticating...'
-                : phase === 'success'
-                  ? 'Entering Dashboard...'
-                  : 'Sign In to Dashboard'
-            }
-            onPress={() => void handleLogin()}
-            loading={phase === 'loading'}
+          <TouchableOpacity
+            onPress={handleLogin}
             disabled={phase === 'loading' || phase === 'success'}
-          />
-        </VCard>
-
-        <View style={styles.footerRow}>
-          <Text style={{ color: theme.textSecondary }}>New to VYONEX?</Text>
-          <TouchableOpacity onPress={onRegister}>
-            <Text style={[styles.linkText, { color: theme.secondary }]}>Create business account</Text>
+            accessibilityRole="button"
+            activeOpacity={0.9}
+            style={[SHADOWS.md, (phase === 'loading' || phase === 'success') && { opacity: 0.7 }]}
+          >
+            <LinearGradient
+              colors={['#1760F0', '#5E4AE8', '#7B3FE4']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.submitBtn}
+            >
+              {phase === 'loading' ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Ionicons name="log-in-outline" size={19} color="#FFFFFF" />
+              )}
+              <Text style={styles.submitText}>
+                {phase === 'loading'
+                  ? 'Signing In...'
+                  : phase === 'success'
+                    ? 'Verified — Opening Dashboard'
+                    : 'Sign In'}
+              </Text>
+            </LinearGradient>
           </TouchableOpacity>
         </View>
-      </ScrollView>
-    </SafeAreaView>
+      </VFormContainer>
+
+      {/* Hairline-flanked Account Switch Footer */}
+      <View style={styles.dividerFooter}>
+        <View style={styles.hairline} />
+        <Text style={styles.footerPrefix}>New to {VYONEX_BRAND.name}?</Text>
+        <TouchableOpacity onPress={onRegister}>
+          <Text style={styles.footerAction}>Create Business Account</Text>
+        </TouchableOpacity>
+        <View style={styles.hairline} />
+      </View>
+
+      <TouchableOpacity
+        onPress={() => setServerEditorOpen((v) => !v)}
+        style={{ alignSelf: 'center', paddingVertical: 4 }}
+      >
+        <Text style={{ fontSize: 11, fontWeight: '600', color: '#64748B' }}>
+          Server URL: {getRuntimeApiBaseUrl().replace('/api/v1', '')} ·{' '}
+          <Text style={{ color: '#2563EB', fontWeight: '700' }}>
+            {serverEditorOpen ? 'Hide' : 'Configure'}
+          </Text>
+        </Text>
+      </TouchableOpacity>
+
+      {serverEditorOpen && (
+        <View style={{ gap: 8, backgroundColor: '#F8FAFC', padding: 10, borderRadius: 12, borderWidth: 1, borderColor: '#DCE4F2' }}>
+          <VInput
+            label="Backend Server URL (LAN IP or HTTPS URL)"
+            placeholder="http://10.114.250.7:5000/api/v1"
+            autoCapitalize="none"
+            autoCorrect={false}
+            value={serverUrlInput}
+            onChangeText={setServerUrlInput}
+          />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <VButton
+              title="Reset"
+              variant="outline"
+              onPress={async () => {
+                const reset = await setRuntimeApiBaseUrl('');
+                socketManager.disconnect();
+                setServerUrlInput(reset);
+                setServerEditorOpen(false);
+                showToast(`Reset to ${reset}`, 'info');
+              }}
+              style={{ flex: 1, minHeight: 38 }}
+            />
+            <VButton
+              title="Save Server"
+              onPress={() => void handleSaveServerUrl()}
+              style={{ flex: 1.4, minHeight: 38 }}
+            />
+          </View>
+        </View>
+      )}
+    </UserAuthBackdrop>
   );
 };
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  scroll: { padding: 18, gap: 16, paddingBottom: 32 },
-  heroBanner: {
-    borderRadius: 22,
-    padding: 18,
-    gap: 14,
+  cardHeader: {
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 4,
   },
-  heroTopRow: {
+  cardHeading: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#111E3C',
+  },
+  cardSub: {
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
+  },
+  formStack: {
+    width: '100%',
+  },
+  formFields: {
+    gap: 13,
+    width: '100%',
+  },
+  optionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginTop: -2,
   },
-  backPill: {
+  rememberRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  backPillText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
-  tagPill: {
-    backgroundColor: 'rgba(53,201,208,0.2)',
-    paddingHorizontal: 10,
+    gap: 7,
     paddingVertical: 4,
-    borderRadius: 999,
   },
-  tagText: { color: '#35C9D0', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
-  brandHeroRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  emblemBox: {
-    width: 46,
-    height: 46,
-    borderRadius: 15,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(53,201,208,0.6)',
-    alignItems: 'center',
-    justifyContent: 'center',
+  rememberLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#475569',
   },
-  emblemLetter: { color: '#FFFFFF', fontSize: 22, fontWeight: '900' },
-  heroTitle: { color: '#FFFFFF', fontSize: 22, fontWeight: '900', letterSpacing: 1 },
-  heroSub: { color: '#E2E8F0', fontSize: 12, fontWeight: '500', marginTop: 2 },
-  card: { gap: 14 },
-  formHeading: { fontSize: 18, fontWeight: '800' },
-  formSub: { fontSize: 12, lineHeight: 17, marginTop: -8 },
-  eyeRow: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-end' },
-  forgotLink: { alignSelf: 'flex-end', marginTop: -4 },
-  linkText: { fontSize: 13, fontWeight: '700' },
+  forgotLinkBtn: {
+    paddingVertical: 4,
+  },
+  linkText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#2563EB',
+  },
   statusBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: RADII.md,
     borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
   },
-  statusText: { flex: 1, fontSize: 13, fontWeight: '600' },
-  footerRow: {
+  statusText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    flex: 1,
+    lineHeight: 17,
+  },
+  submitBtn: {
+    minHeight: 48,
+    borderRadius: RADII.pill,
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  submitText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  dividerFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     marginTop: 4,
+    flexWrap: 'wrap',
+  },
+  hairline: {
+    flex: 1,
+    minWidth: 14,
+    height: 1,
+    backgroundColor: '#E2E8F0',
+  },
+  footerPrefix: {
+    fontSize: 12,
+    color: '#64748B',
+  },
+  footerAction: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#1D4ED8',
   },
 });

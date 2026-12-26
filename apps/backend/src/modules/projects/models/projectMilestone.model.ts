@@ -14,8 +14,22 @@ export interface ProjectMilestoneDocument extends Document {
   status: MilestoneStatus;
   approvalNotes?: string;
   paymentProvider: 'NONE' | 'MANUAL_RECORD' | 'RAZORPAY';
-  paymentTrackingStatus: 'NOT_APPLICABLE' | 'PENDING_CONFIRMATION' | 'CONFIRMED_EXTERNALLY';
+  paymentTrackingStatus:
+    | 'NOT_APPLICABLE'
+    | 'PENDING_CONFIRMATION'
+    | 'CONFIRMED_EXTERNALLY'
+    | 'PROCESSING'
+    | 'VERIFIED'
+    | 'FAILED'
+    | 'REFUND_PENDING'
+    | 'PARTIALLY_REFUNDED'
+    | 'REFUNDED'
+    | 'REVERSED';
   externalPaymentRef?: string;
+  verifiedTransactionId?: mongoose.Types.ObjectId;
+  paidAmountPaise?: number;
+  commissionAmountPaise?: number;
+  netOwnerAmountPaise?: number;
   approvedAt?: Date;
   paidRecordedAt?: Date;
   createdAt: Date;
@@ -42,10 +56,25 @@ const projectMilestoneSchema = new Schema<ProjectMilestoneDocument>(
     },
     paymentTrackingStatus: {
       type: String,
-      enum: ['NOT_APPLICABLE', 'PENDING_CONFIRMATION', 'CONFIRMED_EXTERNALLY'],
+      enum: [
+        'NOT_APPLICABLE',
+        'PENDING_CONFIRMATION',
+        'CONFIRMED_EXTERNALLY',
+        'PROCESSING',
+        'VERIFIED',
+        'FAILED',
+        'REFUND_PENDING',
+        'PARTIALLY_REFUNDED',
+        'REFUNDED',
+        'REVERSED',
+      ],
       default: 'NOT_APPLICABLE',
     },
     externalPaymentRef: { type: String, trim: true, maxlength: 120 },
+    verifiedTransactionId: { type: Schema.Types.ObjectId, ref: 'ProjectPaymentTransaction' },
+    paidAmountPaise: { type: Number, min: 0 },
+    commissionAmountPaise: { type: Number, min: 0 },
+    netOwnerAmountPaise: { type: Number, min: 0 },
     approvedAt: { type: Date },
     paidRecordedAt: { type: Date },
   },

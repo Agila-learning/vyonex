@@ -19,6 +19,7 @@ export const messagingController = {
     const conv = await messagingService.createOrGetDirectConversation(
       req.auth!.userId,
       req.body.participantId,
+      req.body.leadId,
     );
     return sendSuccess(res, conv, 'Direct conversation ready', 201);
   }),
@@ -46,6 +47,32 @@ export const messagingController = {
       req.auth!.userId,
     );
     return sendSuccess(res, result, 'Conversation marked as read');
+  }),
+
+  markAllRead: asyncHandler(async (req: Request, res: Response) => {
+    const result = await messagingService.markAllConversationsRead(req.auth!.userId);
+    return sendSuccess(res, result, 'All accessible conversations marked as read');
+  }),
+
+  uploadAttachment: asyncHandler(async (req: Request, res: Response) => {
+    const attachment = await messagingService.uploadConversationAttachment({
+      conversationId: String(req.params.id),
+      senderId: req.auth!.userId,
+      file: req.file,
+    });
+    return sendSuccess(res, attachment, 'Attachment uploaded securely', 201);
+  }),
+
+  listAttachments: asyncHandler(async (req: Request, res: Response) => {
+    const page = Number(req.query.page ?? 1) || 1;
+    const limit = Number(req.query.limit ?? 30) || 30;
+    const result = await messagingService.listConversationAttachments(
+      String(req.params.id),
+      req.auth!.userId,
+      page,
+      limit,
+    );
+    return sendSuccess(res, result, 'Shared media & documents retrieved');
   }),
 
   archive: asyncHandler(async (req: Request, res: Response) => {
@@ -87,12 +114,31 @@ export const messagingController = {
     const msg = await messagingService.sendMessage({
       conversationId: String(req.params.id),
       senderId: req.auth!.userId,
-      content: req.body.content,
+      content: req.body.content ?? '',
       type: req.body.type,
       replyToMessageId: req.body.replyToMessageId,
       clientMessageId: req.body.clientMessageId,
+      attachments: req.body.attachments,
     });
     return sendSuccess(res, msg, 'Message sent', 201);
+  }),
+
+  pinMessage: asyncHandler(async (req: Request, res: Response) => {
+    const msg = await messagingService.pinMessage(
+      String(req.params.messageId),
+      req.auth!.userId,
+      true,
+    );
+    return sendSuccess(res, msg, 'Message pinned');
+  }),
+
+  unpinMessage: asyncHandler(async (req: Request, res: Response) => {
+    const msg = await messagingService.pinMessage(
+      String(req.params.messageId),
+      req.auth!.userId,
+      false,
+    );
+    return sendSuccess(res, msg, 'Message unpinned');
   }),
 
   editMessage: asyncHandler(async (req: Request, res: Response) => {

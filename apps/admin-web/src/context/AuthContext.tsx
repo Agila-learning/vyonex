@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { ACCOUNT_ROLES, PermissionKey, UserProfile } from '@vyonex/shared-types';
+import { AdminRegisterPayload } from '@vyonex/api-client';
 import { adminApi } from '../lib/api';
 
 interface AuthContextValue {
@@ -7,7 +8,8 @@ interface AuthContextValue {
   permissions: PermissionKey[];
   isLoading: boolean;
   isAuthenticated: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, mfaCode?: string) => Promise<void>;
+  registerAdmin: (payload: AdminRegisterPayload) => Promise<void>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<void>;
 }
@@ -51,8 +53,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void refreshSession();
   }, [refreshSession]);
 
-  const login = async (email: string, password: string) => {
-    const res = await adminApi.admin.login({ email, password });
+  const login = async (email: string, password: string, mfaCode?: string) => {
+    const res = await adminApi.admin.login({ email, password, ...(mfaCode ? { mfaCode } : {}) });
+    setUser(res.data.user);
+    const me = await adminApi.auth.me();
+    setPermissions(me.data.permissions);
+  };
+
+  const registerAdmin = async (payload: AdminRegisterPayload) => {
+    const res = await adminApi.admin.register(payload);
     setUser(res.data.user);
     const me = await adminApi.auth.me();
     setPermissions(me.data.permissions);
@@ -75,6 +84,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         isAuthenticated: Boolean(user),
         login,
+        registerAdmin,
         logout,
         refreshSession,
       }}

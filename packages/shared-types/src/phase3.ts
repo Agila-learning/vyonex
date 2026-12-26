@@ -184,6 +184,9 @@ export interface ProjectItem {
   isSaved: boolean;
   hasApplied: boolean;
   isMember: boolean;
+  commissionRequiredForAcceptance?: boolean;
+  commissionAgreementAcceptedAt?: string;
+  latestCommissionAgreementId?: string;
   removalReason?: string;
   publishedAt?: string;
   createdAt: string;
@@ -298,10 +301,24 @@ export interface ProjectMilestoneItem {
   submissionNotes?: string;
   status: MilestoneStatus;
   approvalNotes?: string;
-  // Payment tracking metadata only (prepared for future Razorpay integration)
+  // Payment tracking metadata (legacy MANUAL_RECORD preserved alongside verified Razorpay transactions)
   paymentProvider: 'NONE' | 'MANUAL_RECORD' | 'RAZORPAY';
-  paymentTrackingStatus: 'NOT_APPLICABLE' | 'PENDING_CONFIRMATION' | 'CONFIRMED_EXTERNALLY';
+  paymentTrackingStatus:
+    | 'NOT_APPLICABLE'
+    | 'PENDING_CONFIRMATION'
+    | 'CONFIRMED_EXTERNALLY'
+    | 'PROCESSING'
+    | 'VERIFIED'
+    | 'FAILED'
+    | 'REFUND_PENDING'
+    | 'PARTIALLY_REFUNDED'
+    | 'REFUNDED'
+    | 'REVERSED';
   externalPaymentRef?: string;
+  verifiedTransactionId?: string;
+  paidAmountPaise?: number;
+  commissionAmountPaise?: number;
+  netOwnerAmountPaise?: number;
   approvedAt?: string;
   paidRecordedAt?: string;
   createdAt: string;

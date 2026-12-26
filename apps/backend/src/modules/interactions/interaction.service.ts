@@ -15,6 +15,7 @@ import { profileService } from '../profiles/profile.service';
 import { UserModel } from '../users/user.model';
 import { VideoModel } from '../videos/video.model';
 import { CommentDocument, CommentModel } from './comment.model';
+import { blockService } from './block.service';
 import { FollowModel } from './follow.model';
 import { LikeModel } from './like.model';
 import { SavedVideoModel } from './savedVideo.model';
@@ -236,6 +237,11 @@ export const interactionService = {
     parentCommentId?: string,
   ): Promise<VideoCommentItem> {
     const video = await assertPublishedVideo(videoId);
+    await blockService.assertNotBlocked(
+      authorId,
+      video.creatorId.toString(),
+      'You cannot comment on this creator’s video due to a block',
+    );
     const actor = await UserModel.findById(authorId);
     if (!actor) throw new NotFoundError('User not found', 'USER_NOT_FOUND');
     await profileService.ensureProfileForUser(actor);
@@ -250,6 +256,11 @@ export const interactionService = {
       if (!parentComment) {
         throw new NotFoundError('Parent comment not found', 'PARENT_COMMENT_NOT_FOUND');
       }
+      await blockService.assertNotBlocked(
+        authorId,
+        parentComment.authorId.toString(),
+        'You cannot reply to this user due to a block',
+      );
     }
 
     const comment = await CommentModel.create({
@@ -386,6 +397,11 @@ export const interactionService = {
     if (followerId === targetUserId) {
       throw new BadRequestError('You cannot follow your own account', 'CANNOT_FOLLOW_SELF');
     }
+    await blockService.assertNotBlocked(
+      followerId,
+      targetUserId,
+      'Follow is unavailable because one user has blocked the other',
+    );
 
     const [follower, targetUser] = await Promise.all([
       UserModel.findById(followerId),
@@ -467,10 +483,15 @@ export const interactionService = {
     limit = 20,
     viewerUserId?: string,
   ): Promise<PaginatedResponse<FollowUserItem>> {
+    const blockedIds = await blockService.getBlockedUserIdsFor(viewerUserId);
+    const query: Record<string, unknown> = { followingId: userId };
+    if (blockedIds.length > 0) {
+      query.followerId = { $nin: blockedIds };
+    }
     const skip = (page - 1) * limit;
     const [docs, total] = await Promise.all([
-      FollowModel.find({ followingId: userId }).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
-      FollowModel.countDocuments({ followingId: userId }),
+      FollowModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      FollowModel.countDocuments(query),
     ]);
     const userIds = docs.map((d) => d.followerId);
     const items = await hydrateFollowUsers(userIds, viewerUserId);
@@ -486,10 +507,15 @@ export const interactionService = {
     limit = 20,
     viewerUserId?: string,
   ): Promise<PaginatedResponse<FollowUserItem>> {
+    const blockedIds = await blockService.getBlockedUserIdsFor(viewerUserId);
+    const query: Record<string, unknown> = { followerId: userId };
+    if (blockedIds.length > 0) {
+      query.followingId = { $nin: blockedIds };
+    }
     const skip = (page - 1) * limit;
     const [docs, total] = await Promise.all([
-      FollowModel.find({ followerId: userId }).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
-      FollowModel.countDocuments({ followerId: userId }),
+      FollowModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      FollowModel.countDocuments(query),
     ]);
     const userIds = docs.map((d) => d.followingId);
     const items = await hydrateFollowUsers(userIds, viewerUserId);

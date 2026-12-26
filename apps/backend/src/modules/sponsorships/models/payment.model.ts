@@ -9,6 +9,13 @@ export interface CampaignPaymentDocument extends Document {
   agreedAmount: number;
   platformCommissionAmount: number;
   netCreatorAmount: number;
+  agreedAmountPaise?: number;
+  platformCommissionPaise?: number;
+  netCreatorAmountPaise?: number;
+  refundedAmount?: number;
+  refundedAmountPaise?: number;
+  refundRequestedBy?: mongoose.Types.ObjectId;
+  refundRequestedAt?: Date;
   currency: string;
   status: CampaignPaymentStatus;
   paymentProvider: 'NONE' | 'MANUAL_EXTERNAL' | 'RAZORPAY';
@@ -46,6 +53,13 @@ const campaignPaymentSchema = new Schema<CampaignPaymentDocument>(
     agreedAmount: { type: Number, required: true, min: 0 },
     platformCommissionAmount: { type: Number, required: true, min: 0 },
     netCreatorAmount: { type: Number, required: true, min: 0 },
+    agreedAmountPaise: { type: Number, min: 0 },
+    platformCommissionPaise: { type: Number, min: 0 },
+    netCreatorAmountPaise: { type: Number, min: 0 },
+    refundedAmount: { type: Number, default: 0, min: 0 },
+    refundedAmountPaise: { type: Number, default: 0, min: 0 },
+    refundRequestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    refundRequestedAt: { type: Date },
     currency: { type: String, default: 'INR' },
     status: {
       type: String,

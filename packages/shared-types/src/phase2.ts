@@ -1,4 +1,12 @@
 import { AccountRole, UserLocation } from './index';
+import type {
+  BusinessCategoryItem,
+  BusinessOperatingAddress,
+  BusinessProfileType,
+  BusinessServiceAreas,
+  BusinessVerificationStatus,
+  IndiaEligibilityStatus,
+} from './phase1India';
 
 export const VIDEO_CATEGORIES = [
   'Startup Ideas',
@@ -50,6 +58,7 @@ export const VIDEO_STATUSES = [
 ] as const;
 
 export type VideoStatus = (typeof VIDEO_STATUSES)[number];
+export type VideoProcessingStatus = 'NONE' | 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
 
 export type VideoFeedTab =
   | 'for_you'
@@ -116,10 +125,21 @@ export interface ProfessionalProfile {
   roles: AccountRole[];
   activeRole: AccountRole;
   isVerified: boolean;
+  businessProfileType?: BusinessProfileType;
+  businessCategorySlug?: string;
+  businessSubcategory?: string;
+  productsAndServices?: string[];
+  operatingAddress?: BusinessOperatingAddress;
+  serviceAreas?: BusinessServiceAreas;
+  businessIntroVideoId?: string;
+  businessVerificationStatus?: BusinessVerificationStatus;
+  businessVerificationNotes?: string;
+  indiaEligibilityStatus?: IndiaEligibilityStatus;
   privacy: ProfilePrivacySettings;
   email?: string;
   phoneNumber?: string;
   isFollowing?: boolean;
+  isBlockedByMe?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -150,10 +170,15 @@ export interface VideoItem {
   videoUrl?: string;
   thumbnailUrl?: string;
   durationSeconds: number;
+  trimStartSeconds?: number;
+  trimEndSeconds?: number;
+  processingStatus?: VideoProcessingStatus;
+  processingError?: string;
+  processingAttempts?: number;
   fileSizeBytes: number;
   mimeType?: string;
   storageKey?: string;
-  storageProvider: 'local' | 's3';
+  storageProvider: 'local' | 's3' | 'cloudinary';
   likesCount: number;
   commentsCount: number;
   sharesCount: number;
@@ -166,6 +191,7 @@ export interface VideoItem {
   rejectionReason?: string;
   moderationNotes?: string;
   appealMessage?: string;
+  enquiriesEnabled?: boolean;
   translationEnabled?: boolean;
   detectedLanguageCode?: string;
   availableSubtitleLanguages?: string[];
@@ -226,6 +252,33 @@ export interface FollowUserItem {
   isVerified: boolean;
   followersCount: number;
   isFollowing: boolean;
+}
+
+export interface BlockedUserItem {
+  userId: string;
+  fullName: string;
+  username: string;
+  avatarUrl?: string;
+  reason?: string;
+  blockedAt: string;
+}
+
+export interface ChunkedUploadInitResponse {
+  sessionId: string;
+  videoId: string;
+  chunkSizeBytes: number;
+  totalChunks: number;
+  maxFileSizeBytes: number;
+  expiresAt: string;
+}
+
+export interface ChunkedUploadChunkResponse {
+  sessionId: string;
+  chunkIndex: number;
+  receivedChunks: number;
+  totalChunks: number;
+  uploadedBytes: number;
+  duplicate: boolean;
 }
 
 export type VideoAnalyticsEventType =
@@ -289,6 +342,8 @@ export interface DiscoverResponse {
   recentVideos: VideoItem[];
   trendingHashtags: Array<{ tag: string; usageCount: number }>;
   categories: readonly VideoCategory[];
+  businessCategories?: BusinessCategoryItem[];
+  matchedBusinesses?: ProfessionalProfile[];
 }
 
 export type NotificationType =
@@ -311,7 +366,15 @@ export type NotificationType =
   | 'MILESTONE_SUBMITTED'
   | 'MILESTONE_APPROVED'
   | 'MILESTONE_REJECTED'
+  | 'PROJECT_COMMISSION_AGREEMENT'
+  | 'MILESTONE_PAYMENT_VERIFIED'
+  | 'MILESTONE_REFUND_UPDATED'
   | 'PROJECT_COMPLETED'
+  | 'LEAD_ENQUIRY_RECEIVED'
+  | 'LEAD_ASSIGNED'
+  | 'LEAD_FOLLOWUP_REMINDER'
+  | 'LEAD_STATUS_UPDATED'
+  | 'LEAD_CONVERTED'
   | 'PROJECT_ADMIN_ACTION'
   | 'NEW_DIRECT_MESSAGE'
   | 'NEW_PROJECT_MESSAGE'
@@ -403,7 +466,8 @@ export interface NotificationItem {
     | 'REWARD_COUPON'
     | 'REWARD_ACHIEVEMENT'
     | 'REFERRAL'
-    | 'REWARD_EXPERIENCE';
+    | 'REWARD_EXPERIENCE'
+    | 'LEAD';
   entityId?: string;
   isRead: boolean;
   readAt?: string;

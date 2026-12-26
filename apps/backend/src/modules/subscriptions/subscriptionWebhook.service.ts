@@ -3,6 +3,7 @@ import { PaymentMethodCategory } from '@vyonex/shared-types';
 import { BadRequestError } from '../../common/errors/AppError';
 import { logger } from '../../config/logger';
 import { notificationService } from '../notifications/notification.service';
+import { projectPaymentService } from '../projects/services/projectPayment.service';
 import {
   SubscriptionPaymentModel,
   SubscriptionRefundModel,
@@ -75,6 +76,20 @@ interface RazorpayWebhookPayload {
         status?: string;
       };
     };
+    order?: {
+      entity?: {
+        id: string;
+      };
+    };
+    dispute?: {
+      entity?: {
+        id?: string;
+        payment_id?: string;
+        amount?: number;
+        status?: string;
+        reason_description?: string;
+      };
+    };
   };
 }
 
@@ -103,6 +118,8 @@ export const subscriptionWebhookService = {
     const payEntity = params.parsedBody?.payload?.payment?.entity;
     const refundEntity = params.parsedBody?.payload?.refund?.entity;
     const tokenEntity = params.parsedBody?.payload?.token?.entity;
+    const orderEntity = params.parsedBody?.payload?.order?.entity;
+    const disputeEntity = params.parsedBody?.payload?.dispute?.entity;
 
     const eventId =
       params.eventIdHeader?.trim() ||
@@ -110,6 +127,24 @@ export const subscriptionWebhookService = {
     const eventCreatedAt = params.parsedBody?.created_at
       ? new Date(params.parsedBody.created_at * 1000)
       : new Date();
+
+    // Check if this webhook belongs to a Phase 2 Project Milestone Payment before touching subscription webhook log
+    const projResult = await projectPaymentService.processProjectWebhookEvent({
+      eventId,
+      eventName,
+      eventCreatedAt,
+      orderId: orderEntity?.id ?? payEntity?.order_id,
+      paymentEntity: payEntity,
+      refundEntity,
+      disputeEntity,
+    });
+    if (projResult.handledAsProjectEvent) {
+      return {
+        accepted: true,
+        status: projResult.status === 'IGNORED_DUPLICATE' ? 'IGNORED_DUPLICATE' : 'PROCESSED',
+        eventId,
+      };
+    }
 
     // Idempotent duplicate check using unique eventId index
     let eventDoc;

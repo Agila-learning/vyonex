@@ -5,6 +5,7 @@ import {
   CampaignApplicationStatus,
   CampaignAttachment,
   CampaignCompensationType,
+  CampaignOwnershipRights,
 } from '@vyonex/shared-types';
 
 export interface CampaignApplicationDocument extends Document {
@@ -201,6 +202,7 @@ export interface CampaignAgreementDocument extends Document {
   brandCompanyName: string;
   creatorUserId: mongoose.Types.ObjectId;
   creatorDisplayName: string;
+  agreementVersion: number;
   finalCompensation: number;
   currency: string;
   compensationType: CampaignCompensationType;
@@ -208,11 +210,12 @@ export interface CampaignAgreementDocument extends Document {
   startDate?: Date;
   endDate?: Date;
   contentRequirements?: string;
+  ownershipAndUsageRights?: CampaignOwnershipRights;
   approvalRequirements: string;
   cancellationTerms: string;
   disclaimerNote: string;
   brandAcceptedAt: Date;
-  creatorAcceptedAt: Date;
+  creatorAcceptedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -225,6 +228,7 @@ const campaignAgreementSchema = new Schema<CampaignAgreementDocument>(
     brandCompanyName: { type: String, required: true },
     creatorUserId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     creatorDisplayName: { type: String, required: true },
+    agreementVersion: { type: Number, default: 1, min: 1 },
     finalCompensation: { type: Number, required: true, min: 0 },
     currency: { type: String, default: 'INR' },
     compensationType: { type: String, enum: CAMPAIGN_COMPENSATION_TYPES, required: true },
@@ -232,6 +236,17 @@ const campaignAgreementSchema = new Schema<CampaignAgreementDocument>(
     startDate: { type: Date },
     endDate: { type: Date },
     contentRequirements: { type: String, trim: true },
+    ownershipAndUsageRights: {
+      usageLicense: {
+        type: String,
+        enum: ['NON_EXCLUSIVE_SOCIAL', 'EXCLUSIVE_CAMPAIGN_WINDOW', 'PERPETUAL_BRAND_REPOST'],
+        default: 'NON_EXCLUSIVE_SOCIAL',
+      },
+      exclusivityDays: { type: Number, min: 0 },
+      allowPaidBoosting: { type: Boolean, default: false },
+      creatorRetainsIp: { type: Boolean, default: true },
+      termsNote: { type: String, trim: true },
+    },
     approvalRequirements: {
       type: String,
       default: 'Deliverables must be reviewed and approved by the brand before completion.',
@@ -246,7 +261,7 @@ const campaignAgreementSchema = new Schema<CampaignAgreementDocument>(
         'Platform collaboration agreement record confirming mutually accepted terms on VYONEX. Not a substitute for independent legal counsel.',
     },
     brandAcceptedAt: { type: Date, required: true },
-    creatorAcceptedAt: { type: Date, required: true },
+    creatorAcceptedAt: { type: Date },
   },
   { collection: 'campaignAgreements', timestamps: true },
 );

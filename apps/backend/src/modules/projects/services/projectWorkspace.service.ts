@@ -171,6 +171,10 @@ async function hydrateMilestones(
     paymentProvider: doc.paymentProvider,
     paymentTrackingStatus: doc.paymentTrackingStatus,
     externalPaymentRef: doc.externalPaymentRef,
+    verifiedTransactionId: doc.verifiedTransactionId?.toString(),
+    paidAmountPaise: doc.paidAmountPaise,
+    commissionAmountPaise: doc.commissionAmountPaise,
+    netOwnerAmountPaise: doc.netOwnerAmountPaise,
     approvedAt: doc.approvedAt?.toISOString(),
     paidRecordedAt: doc.paidRecordedAt?.toISOString(),
     createdAt: doc.createdAt.toISOString(),
@@ -483,8 +487,8 @@ export const projectWorkspaceService = {
       status?: MilestoneStatus;
       approvalNotes?: string;
       paymentProvider?: 'NONE' | 'MANUAL_RECORD' | 'RAZORPAY';
-      paymentTrackingStatus?: 'NOT_APPLICABLE' | 'PENDING_CONFIRMATION' | 'CONFIRMED_EXTERNALLY';
-      externalPaymentRef?: string;
+    paymentTrackingStatus?: ProjectMilestoneDocument['paymentTrackingStatus'];
+    externalPaymentRef?: string;
     },
   ): Promise<ProjectMilestoneItem> {
     const { project, membership } = await assertWorkspaceMember(projectId, userId);

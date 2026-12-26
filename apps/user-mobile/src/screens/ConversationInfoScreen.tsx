@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
+  Image,
+  Linking,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -11,12 +12,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { ConversationItem, UserPresenceInfo } from '@vyonex/shared-types';
+import { ConversationItem, MessageAttachment, UserPresenceInfo } from '@vyonex/shared-types';
 import { getRoleLabel } from '@vyonex/shared-utils';
-import { VBadge, VButton, VCard, VHeader } from '../components/ui';
+import { VBadge, VButton, VCard, VConfirmModal, VHeader, VTintedBand, useVToast } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { userApi } from '../lib/api';
+import { resolveMediaUrl, userApi } from '../lib/api';
 
 interface ConversationInfoScreenProps {
   conversationId: string;
@@ -35,18 +36,32 @@ export const ConversationInfoScreen: React.FC<ConversationInfoScreenProps> = ({
 }) => {
   const { theme } = useTheme();
   const { user } = useAuth();
+  const { showToast } = useVToast();
   const [conv, setConv] = useState<ConversationItem | null>(null);
+  const [sharedAttachments, setSharedAttachments] = useState<
+    Array<{
+      messageId: string;
+      senderId?: string;
+      senderName: string;
+      createdAt: string;
+      attachment: MessageAttachment;
+    }>
+  >([]);
   const [myPresence, setMyPresence] = useState<UserPresenceInfo | null>(null);
   const [loading, setLoading] = useState(true);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [cRes, pRes] = await Promise.all([
+      const [cRes, aRes, pRes] = await Promise.all([
         userApi.messages.getConversation(conversationId),
+        userApi.messages.listAttachments(conversationId, 1, 20).catch(() => null),
         user?.id ? userApi.messages.getPresence([user.id]) : Promise.resolve({ data: [] }),
       ]);
       setConv(cRes.data);
+      if (aRes) setSharedAttachments(aRes.data.items);
       setMyPresence(pRes.data[0] ?? null);
     } finally {
       setLoading(false);
@@ -79,21 +94,19 @@ export const ConversationInfoScreen: React.FC<ConversationInfoScreenProps> = ({
   };
 
   const handleDeleteForMe = () => {
-    Alert.alert(
-      'Delete from Inbox',
-      'Remove this conversation from your personal inbox view?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: async () => {
-            await userApi.messages.deleteConversationForMe(conversationId);
-            onDeletedConversation();
-          },
-        },
-      ],
-    );
+    setConfirmDeleteOpen(true);
+  };
+
+  const confirmDelete = async () => {
+    setDeleting(true);
+    try {
+      await userApi.messages.deleteConversationForMe(conversationId);
+      setConfirmDeleteOpen(false);
+      showToast('Removed', 'Conversation removed from your inbox view.', 'info');
+      onDeletedConversation();
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -176,6 +189,61 @@ export const ConversationInfoScreen: React.FC<ConversationInfoScreenProps> = ({
                 onPress={handleDeleteForMe}
               />
             </VCard>
+
+            {conv.leadContext && (
+              <VTintedBand tone="blue" style={{ gap: 4 }}>
+                <Text style={{ fontSize: 12, fontWeight: '800', color: theme.textPrimary }}>
+                  Enquiry Context · {conv.leadContext.referenceNumber}
+                </Text>
+                <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                  {conv.leadContext.businessName} · Status: {conv.leadContext.status}
+                </Text>
+              </VTintedBand>
+            )}
+
+            <VCard style={{ gap: 10 }}>
+              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                Shared Media &amp; Documents ({sharedAttachments.length})
+              </Text>
+              {sharedAttachments.length === 0 ? (
+                <Text style={{ fontSize: 12, color: theme.textMuted }}>
+                  No images, PDFs, or business documents shared in this conversation yet.
+                </Text>
+              ) : (
+                sharedAttachments.map(({ messageId, senderName, createdAt, attachment }) => {
+                  const resolved = resolveMediaUrl(attachment.url) ?? attachment.url;
+                  return (
+                    <TouchableOpacity
+                      key={`${messageId}_${attachment.id}`}
+                      onPress={() => void Linking.openURL(resolved)}
+                      style={[styles.memberRow, { borderColor: theme.border, gap: 10 }]}
+                    >
+                      {attachment.kind === 'IMAGE' ? (
+                        <Image
+                          source={{ uri: resolved }}
+                          style={{ width: 40, height: 40, borderRadius: 8 }}
+                        />
+                      ) : (
+                        <Ionicons
+                          name={attachment.kind === 'PDF' ? 'document-text-outline' : 'attach-outline'}
+                          size={24}
+                          color={theme.secondary}
+                        />
+                      )}
+                      <View style={{ flex: 1 }}>
+                        <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+                          {attachment.fileName}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: theme.textMuted }}>
+                          {senderName} · {Math.max(1, Math.round(attachment.sizeBytes / 1024))} KB · {new Date(createdAt).toLocaleDateString()}
+                        </Text>
+                      </View>
+                      <Ionicons name="open-outline" size={16} color={theme.secondary} />
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </VCard>
           </>
         )}
 
@@ -233,6 +301,16 @@ export const ConversationInfoScreen: React.FC<ConversationInfoScreenProps> = ({
           </VCard>
         )}
       </ScrollView>
+      <VConfirmModal
+        visible={confirmDeleteOpen}
+        title="Delete from Inbox"
+        description="Remove this conversation from your personal inbox view?"
+        confirmLabel="Remove"
+        destructive
+        loading={deleting}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
     </SafeAreaView>
   );
 };

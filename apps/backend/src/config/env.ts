@@ -45,11 +45,16 @@ const envSchema = z.object({
   SEED_ADMIN_EMAIL: z.string().email().optional(),
   SEED_ADMIN_PASSWORD: z.string().min(8).optional(),
   SEED_ADMIN_NAME: z.string().min(2).optional(),
-  STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
+  ADMIN_INVITE_CODE: z.string().min(8).optional(),
+  STORAGE_PROVIDER: z.enum(['local', 's3', 'cloudinary']).default('local'),
   LOCAL_STORAGE_DIR: z.string().default('uploads'),
   MAX_VIDEO_SIZE_MB: z.coerce.number().positive().default(200),
   MAX_IMAGE_SIZE_MB: z.coerce.number().positive().default(10),
   PUBLIC_BASE_URL: z.string().default('http://localhost:5000'),
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional(),
+  CLOUDINARY_FOLDER_PREFIX: z.string().default('vyonex'),
   S3_BUCKET: z.string().optional(),
   S3_REGION: z.string().optional(),
   S3_ACCESS_KEY_ID: z.string().optional(),
@@ -83,6 +88,12 @@ const envSchema = z.object({
   SENTRY_DSN: z.string().optional(),
   ALERT_WEBHOOK_URL: z.string().optional(),
   METRICS_AUTH_TOKEN: z.string().optional(),
+  BREVO_API_KEY: z.string().optional(),
+  EMAIL_FROM_ADDRESS: z.string().optional(),
+  EMAIL_FROM_NAME: z.string().optional(),
+  FIREBASE_PROJECT_ID: z.string().optional(),
+  FIREBASE_CLIENT_EMAIL: z.string().optional(),
+  FIREBASE_PRIVATE_KEY: z.string().optional(),
 });
 
 export interface AppEnv {
@@ -106,11 +117,16 @@ export interface AppEnv {
   SEED_ADMIN_EMAIL?: string;
   SEED_ADMIN_PASSWORD?: string;
   SEED_ADMIN_NAME?: string;
-  STORAGE_PROVIDER: 'local' | 's3';
+  ADMIN_INVITE_CODE?: string;
+  STORAGE_PROVIDER: 'local' | 's3' | 'cloudinary';
   LOCAL_STORAGE_DIR: string;
   MAX_VIDEO_SIZE_MB: number;
   MAX_IMAGE_SIZE_MB: number;
   PUBLIC_BASE_URL: string;
+  CLOUDINARY_CLOUD_NAME?: string;
+  CLOUDINARY_API_KEY?: string;
+  CLOUDINARY_API_SECRET?: string;
+  CLOUDINARY_FOLDER_PREFIX: string;
   S3_BUCKET?: string;
   S3_REGION?: string;
   S3_ACCESS_KEY_ID?: string;
@@ -138,6 +154,12 @@ export interface AppEnv {
   SENTRY_DSN?: string;
   ALERT_WEBHOOK_URL?: string;
   METRICS_AUTH_TOKEN?: string;
+  BREVO_API_KEY?: string;
+  EMAIL_FROM_ADDRESS?: string;
+  EMAIL_FROM_NAME?: string;
+  FIREBASE_PROJECT_ID?: string;
+  FIREBASE_CLIENT_EMAIL?: string;
+  FIREBASE_PRIVATE_KEY?: string;
   INSTANCE_ID: string;
 }
 
@@ -168,12 +190,25 @@ function validateStrictEnvironment(env: AppEnv): void {
     errors.push('RAZORPAY_MODE=live is forbidden in staging environment');
   }
 
+  if (!env.ADMIN_MFA_REQUIRED) {
+    errors.push('ADMIN_MFA_REQUIRED=true is mandatory in staging/production');
+  }
+
+  if (env.STORAGE_PROVIDER === 'local') {
+    errors.push('STORAGE_PROVIDER=s3 or cloudinary is required in staging/production (local disk is ephemeral)');
+  } else if (env.STORAGE_PROVIDER === 'cloudinary') {
+    if (!env.CLOUDINARY_CLOUD_NAME || !env.CLOUDINARY_API_KEY || !env.CLOUDINARY_API_SECRET) {
+      errors.push(
+        'STORAGE_PROVIDER=cloudinary requires CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET',
+      );
+    }
+  } else if (env.STORAGE_PROVIDER === 's3' && (!env.S3_BUCKET || !env.S3_REGION)) {
+    errors.push('STORAGE_PROVIDER=s3 requires S3_BUCKET and S3_REGION in staging/production');
+  }
+
   if (env.NODE_ENV === 'production') {
     if (!env.PUBLIC_BASE_URL.startsWith('https://')) {
       errors.push('PUBLIC_BASE_URL must use https:// in production');
-    }
-    if (env.STORAGE_PROVIDER !== 's3' || !env.S3_BUCKET || !env.S3_REGION) {
-      errors.push('STORAGE_PROVIDER=s3 with S3_BUCKET and S3_REGION is required in production');
     }
     if (env.MONGODB_URI.includes('127.0.0.1') || env.MONGODB_URI.includes('localhost')) {
       errors.push('Production MONGODB_URI must point to MongoDB Atlas, not localhost');
@@ -222,11 +257,16 @@ export function getEnv(): AppEnv {
     SEED_ADMIN_EMAIL: data.SEED_ADMIN_EMAIL,
     SEED_ADMIN_PASSWORD: data.SEED_ADMIN_PASSWORD,
     SEED_ADMIN_NAME: data.SEED_ADMIN_NAME,
+    ADMIN_INVITE_CODE: data.ADMIN_INVITE_CODE,
     STORAGE_PROVIDER: data.STORAGE_PROVIDER,
     LOCAL_STORAGE_DIR: data.LOCAL_STORAGE_DIR,
     MAX_VIDEO_SIZE_MB: data.MAX_VIDEO_SIZE_MB,
     MAX_IMAGE_SIZE_MB: data.MAX_IMAGE_SIZE_MB,
     PUBLIC_BASE_URL: data.PUBLIC_BASE_URL.replace(/\/+$/, ''),
+    CLOUDINARY_CLOUD_NAME: data.CLOUDINARY_CLOUD_NAME,
+    CLOUDINARY_API_KEY: data.CLOUDINARY_API_KEY,
+    CLOUDINARY_API_SECRET: data.CLOUDINARY_API_SECRET,
+    CLOUDINARY_FOLDER_PREFIX: data.CLOUDINARY_FOLDER_PREFIX,
     S3_BUCKET: data.S3_BUCKET,
     S3_REGION: data.S3_REGION,
     S3_ACCESS_KEY_ID: data.S3_ACCESS_KEY_ID,
@@ -254,6 +294,12 @@ export function getEnv(): AppEnv {
     SENTRY_DSN: data.SENTRY_DSN,
     ALERT_WEBHOOK_URL: data.ALERT_WEBHOOK_URL,
     METRICS_AUTH_TOKEN: data.METRICS_AUTH_TOKEN,
+    BREVO_API_KEY: data.BREVO_API_KEY,
+    EMAIL_FROM_ADDRESS: data.EMAIL_FROM_ADDRESS,
+    EMAIL_FROM_NAME: data.EMAIL_FROM_NAME,
+    FIREBASE_PROJECT_ID: data.FIREBASE_PROJECT_ID,
+    FIREBASE_CLIENT_EMAIL: data.FIREBASE_CLIENT_EMAIL,
+    FIREBASE_PRIVATE_KEY: data.FIREBASE_PRIVATE_KEY,
     INSTANCE_ID,
   };
 

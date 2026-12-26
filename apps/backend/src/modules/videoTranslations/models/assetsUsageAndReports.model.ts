@@ -12,7 +12,7 @@ export interface VideoSubtitleAssetDocument extends Document {
   languageCode: TranslationLanguageCode;
   format: 'VTT' | 'SRT';
   storageKey: string;
-  storageProvider: 'local' | 's3';
+  storageProvider: 'local' | 's3' | 'cloudinary';
   url?: string;
   sizeBytes: number;
   cueCount: number;
@@ -38,7 +38,7 @@ const subtitleAssetSchema = new Schema<VideoSubtitleAssetDocument>(
     },
     format: { type: String, enum: ['VTT', 'SRT'], required: true },
     storageKey: { type: String, required: true },
-    storageProvider: { type: String, enum: ['local', 's3'], required: true },
+    storageProvider: { type: String, enum: ['local', 's3', 'cloudinary'], required: true },
     url: { type: String },
     sizeBytes: { type: Number, required: true, min: 0 },
     cueCount: { type: Number, required: true, min: 0 },
@@ -63,7 +63,7 @@ export interface VideoDubbedAudioAssetDocument extends Document {
   translationId: mongoose.Types.ObjectId;
   languageCode: TranslationLanguageCode;
   storageKey: string;
-  storageProvider: 'local' | 's3';
+  storageProvider: 'local' | 's3' | 'cloudinary';
   url?: string;
   durationSeconds: number;
   sizeBytes: number;
@@ -90,7 +90,7 @@ const dubbedAudioAssetSchema = new Schema<VideoDubbedAudioAssetDocument>(
       index: true,
     },
     storageKey: { type: String, required: true },
-    storageProvider: { type: String, enum: ['local', 's3'], required: true },
+    storageProvider: { type: String, enum: ['local', 's3', 'cloudinary'], required: true },
     url: { type: String },
     durationSeconds: { type: Number, required: true, min: 0 },
     sizeBytes: { type: Number, required: true, min: 0 },

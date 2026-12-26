@@ -12,7 +12,7 @@ import {
   TranslationReportItem,
   TranslationUsageHistoryItem,
 } from '@vyonex/shared-types';
-import { Badge, Button, Card, EmptyState, Input, Modal, Select } from '../components/ui';
+import { Badge, Button, Card, EmptyState, FilterBar, Input, Modal, Select, Skeleton } from '../components/ui';
 import { adminApi } from '../lib/api';
 
 type TrTab = 'overview' | 'jobs' | 'providers' | 'languages' | 'usage' | 'reports';
@@ -235,24 +235,48 @@ export const TranslationsManagementPage: React.FC = () => {
 
       {/* JOBS QUEUE */}
       {tab === 'jobs' && (
-        <Card className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-base font-bold text-[#14213D] dark:text-white">
-              Background Translation Worker Queue
-            </h2>
-            <div className="w-56">
-              <Select
-                value={jobStatusFilter}
-                onChange={(e) => setJobStatusFilter(e.target.value)}
-                options={[
-                  { value: '', label: 'All Job Statuses' },
-                  ...TRANSLATION_JOB_STATUSES.map((s) => ({ value: s, label: s })),
-                ]}
-              />
+        <div className="space-y-4">
+          <FilterBar
+            searchValue=""
+            onSearchChange={() => undefined}
+            searchPlaceholder="Filter background jobs by status..."
+            quickChips={[
+              { label: 'All Jobs', value: '' },
+              { label: 'Queued', value: 'QUEUED' },
+              { label: 'Completed', value: 'COMPLETED' },
+              { label: 'Failed', value: 'FAILED' },
+              { label: 'Cancelled', value: 'CANCELLED' },
+            ]}
+            selectedQuickChip={jobStatusFilter}
+            onSelectQuickChip={setJobStatusFilter}
+            activeFilterCount={jobStatusFilter ? 1 : 0}
+            onClearAll={() => setJobStatusFilter('')}
+            onReset={() => setJobStatusFilter('')}
+          />
+          <Card className="space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-heading text-base font-bold text-[#14213D] dark:text-white">
+                Background Translation Worker Queue
+              </h2>
+              <div className="w-56">
+                <Select
+                  value={jobStatusFilter}
+                  onChange={(e) => setJobStatusFilter(e.target.value)}
+                  options={[
+                    { value: '', label: 'All Job Statuses' },
+                    ...TRANSLATION_JOB_STATUSES.map((s) => ({ value: s, label: s })),
+                  ]}
+                />
+              </div>
             </div>
-          </div>
 
-          {jobs.length === 0 ? (
+            {loading ? (
+              <div className="space-y-3 py-3">
+                {[1, 2, 3].map((n) => (
+                  <Skeleton key={n} className="h-12 w-full" />
+                ))}
+              </div>
+            ) : jobs.length === 0 ? (
             <EmptyState
               icon={<Languages className="h-8 w-8" />}
               title="No translation jobs matching filter"
@@ -317,8 +341,9 @@ export const TranslationsManagementPage: React.FC = () => {
                 </div>
               ))}
             </div>
-          )}
-        </Card>
+            )}
+          </Card>
+        </div>
       )}
 
       {/* PROVIDERS & QUOTAS */}

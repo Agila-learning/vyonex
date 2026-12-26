@@ -6,10 +6,11 @@ import {
   PermissionKey,
   RoleDefinition,
 } from '@vyonex/shared-types';
-import { Badge, Button, Card } from '../components/ui';
+import { Badge, Button, Card, Skeleton, useToast } from '../components/ui';
 import { adminApi } from '../lib/api';
 
 export const RolesPage: React.FC = () => {
+  const { showToast } = useToast();
   const [roles, setRoles] = useState<RoleDefinition[]>([]);
   const [permissions, setPermissions] = useState<PermissionDefinition[]>([]);
   const [selectedRole, setSelectedRole] = useState<AccountRole | null>(null);
@@ -62,6 +63,7 @@ export const RolesPage: React.FC = () => {
       const res = await adminApi.admin.updateRolePermissions(activeRoleObj.key, draftPerms);
       setRoles((prev) => prev.map((r) => (r.key === res.data.key ? res.data : r)));
       setFeedback(`Permissions updated for ${res.data.name}`);
+      showToast('RBAC Updated', `Permissions updated for ${res.data.name}`, 'success');
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Failed to update permissions');
     } finally {
@@ -72,18 +74,23 @@ export const RolesPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-2xl font-bold text-[#172033] dark:text-slate-100">
-          Role & Permission Management
+        <h2 className="font-heading text-2xl font-bold text-[#172033] dark:text-slate-100">
+          Role &amp; Permission Management
         </h2>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+        <p className="mt-1 text-sm text-[#64748B] dark:text-slate-400">
           Configure backend-enforced RBAC permissions for every VYONEX account role.
         </p>
       </div>
 
       {loading ? (
-        <Card>
-          <p className="text-sm text-slate-500">Loading roles and permissions...</p>
-        </Card>
+        <div className="grid gap-6 lg:grid-cols-3">
+          <Card>
+            <Skeleton className="h-64 w-full" />
+          </Card>
+          <Card className="lg:col-span-2">
+            <Skeleton className="h-64 w-full" />
+          </Card>
+        </div>
       ) : (
         <div className="grid gap-6 lg:grid-cols-3">
           <Card title="Platform Roles" subtitle="Select a role to inspect permissions">

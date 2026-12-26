@@ -5,12 +5,25 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
+import {
+  BUSINESS_PROFILE_TYPE_LABELS,
+  BUSINESS_PROFILE_TYPES,
+  BUSINESS_SERVICE_SCOPE_LABELS,
+  BUSINESS_SERVICE_SCOPES,
+  BusinessProfileType,
+  BusinessServiceScope,
+  BusinessVerificationStatus,
+  IndiaEligibilityStatus,
+  VideoItem,
+} from '@vyonex/shared-types';
 import { upsertProfessionalProfileSchema } from '@vyonex/validation';
-import { VButton, VCard, VHeader, VInput } from '../components/ui';
+import { VBusinessCategoryPicker, VIndiaLocationPicker } from '../components/VIndiaPickers';
+import { VBadge, VButton, VCard, VHeader, VInput, VTintedBand, useVToast } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
@@ -18,46 +31,76 @@ import { userApi } from '../lib/api';
 export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const { refreshSession } = useAuth();
   const { theme } = useTheme();
+  const { showToast } = useVToast();
 
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [usernameStatus, setUsernameStatus] = useState<string | null>(null);
+  const [businessProfileType, setBusinessProfileType] = useState<BusinessProfileType>('BUSINESS_OWNER');
+  const [businessCategorySlug, setBusinessCategorySlug] = useState<string | undefined>(undefined);
+  const [businessSubcategory, setBusinessSubcategory] = useState<string | undefined>(undefined);
   const [professionalCategory, setProfessionalCategory] = useState('');
   const [industry, setIndustry] = useState('');
   const [bio, setBio] = useState('');
   const [city, setCity] = useState('');
+  const [district, setDistrict] = useState('');
   const [state, setState] = useState('');
-  const [country, setCountry] = useState('');
+  const [pinCode, setPinCode] = useState('');
+  const [addressLine, setAddressLine] = useState('');
+  const [serviceScope, setServiceScope] = useState<BusinessServiceScope>('DISTRICT');
+  const [serviceStatesText, setServiceStatesText] = useState('');
+  const [productsText, setProductsText] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [teamSize, setTeamSize] = useState('');
   const [website, setWebsite] = useState('');
   const [linkedin, setLinkedin] = useState('');
   const [skillsText, setSkillsText] = useState('');
+  const [businessIntroVideoId, setBusinessIntroVideoId] = useState<string | undefined>(undefined);
+  const [myVideos, setMyVideos] = useState<VideoItem[]>([]);
+  const [verificationStatus, setVerificationStatus] = useState<BusinessVerificationStatus>('UNVERIFIED');
+  const [indiaEligibility, setIndiaEligibility] = useState<IndiaEligibilityStatus>('ELIGIBLE');
+  const [verificationNotes, setVerificationNotes] = useState('');
   const [portfolioTitle, setPortfolioTitle] = useState('');
   const [portfolioDesc, setPortfolioDesc] = useState('');
   const [showEmail, setShowEmail] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [requestingVerification, setRequestingVerification] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     void (async () => {
       try {
-        const res = await userApi.profiles.getMine();
-        const p = res.data;
+        const [profileRes, videosRes] = await Promise.all([
+          userApi.profiles.getMine(),
+          userApi.videos.getMine(1, 15).catch(() => null),
+        ]);
+        const p = profileRes.data;
         setFullName(p.fullName);
         setUsername(p.username);
+        if (p.businessProfileType) setBusinessProfileType(p.businessProfileType);
+        setBusinessCategorySlug(p.businessCategorySlug);
+        setBusinessSubcategory(p.businessSubcategory);
         setProfessionalCategory(p.professionalCategory ?? '');
         setIndustry(p.industry ?? '');
         setBio(p.bio ?? '');
         setCity(p.location.city ?? '');
+        setDistrict(p.location.district ?? '');
         setState(p.location.state ?? '');
-        setCountry(p.location.country ?? '');
+        setPinCode(p.location.pinCode ?? '');
+        setAddressLine(p.operatingAddress?.addressLine ?? '');
+        if (p.serviceAreas?.scope) setServiceScope(p.serviceAreas.scope);
+        setServiceStatesText((p.serviceAreas?.states ?? []).join(', '));
+        setProductsText((p.productsAndServices ?? []).join(', '));
         setCompanyName(p.companyDetails?.companyName ?? '');
         setTeamSize(p.companyDetails?.teamSize ?? '');
         setWebsite(p.website ?? '');
         setLinkedin(p.socialLinks?.linkedin ?? '');
         setSkillsText((p.skills ?? []).join(', '));
+        setBusinessIntroVideoId(p.businessIntroVideoId);
+        if (p.businessVerificationStatus) setVerificationStatus(p.businessVerificationStatus);
+        if (p.indiaEligibilityStatus) setIndiaEligibility(p.indiaEligibilityStatus);
         setShowEmail(Boolean(p.privacy?.showEmail));
+        if (videosRes?.data.items) setMyVideos(videosRes.data.items);
       } catch {
         // Ignore initial load error
       }
@@ -102,18 +145,48 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
 
   const handleSave = async () => {
     setError(null);
+    const splitCsv = (raw: string) =>
+      raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
     const payload: Record<string, unknown> = {
       fullName: fullName.trim() || undefined,
       username: username.trim().toLowerCase() || undefined,
+      businessProfileType,
+      businessCategorySlug,
+      businessSubcategory,
       professionalCategory: professionalCategory.trim() || undefined,
       industry: industry.trim() || undefined,
       bio: bio.trim() || undefined,
       website: website.trim() || undefined,
+      productsAndServices: splitCsv(productsText),
       location: {
         city: city.trim() || undefined,
+        district: district.trim() || undefined,
         state: state.trim() || undefined,
-        country: country.trim() || undefined,
+        country: 'India',
+        pinCode: pinCode.trim() || undefined,
       },
+      operatingAddress:
+        addressLine.trim() || state.trim() || city.trim() || pinCode.trim()
+          ? {
+              addressLine: addressLine.trim() || undefined,
+              city: city.trim() || undefined,
+              district: district.trim() || undefined,
+              state: state.trim() || undefined,
+              pinCode: pinCode.trim() || undefined,
+              country: 'India',
+            }
+          : undefined,
+      serviceAreas: {
+        scope: serviceScope,
+        states: splitCsv(serviceStatesText),
+        districts: district.trim() ? [district.trim()] : [],
+        cities: city.trim() ? [city.trim()] : [],
+      },
+      businessIntroVideoId: businessIntroVideoId || undefined,
       companyDetails: {
         companyName: companyName.trim() || undefined,
         teamSize: teamSize.trim() || undefined,
@@ -121,10 +194,7 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
       socialLinks: {
         linkedin: linkedin.trim() || undefined,
       },
-      skills: skillsText
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
+      skills: splitCsv(skillsText),
       privacy: { showEmail },
     };
 
@@ -146,6 +216,7 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
     try {
       await userApi.profiles.updateMine(parsed.data);
       await refreshSession();
+      showToast('Business profile saved', 'success');
       onBack();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save profile');
@@ -154,10 +225,66 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
     }
   };
 
+  const handleRequestVerification = async () => {
+    setError(null);
+    setRequestingVerification(true);
+    try {
+      const res = await userApi.profiles.requestBusinessVerification(
+        verificationNotes.trim() || undefined,
+      );
+      if (res.data.businessVerificationStatus) {
+        setVerificationStatus(res.data.businessVerificationStatus);
+      }
+      if (res.data.indiaEligibilityStatus) {
+        setIndiaEligibility(res.data.indiaEligibilityStatus);
+      }
+      showToast('Business verification submitted for Super Admin review', 'success');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to submit verification request');
+    } finally {
+      setRequestingVerification(false);
+    }
+  };
+
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <VHeader title="Edit Professional Profile" onBack={onBack} />
+        <VHeader title="Edit India Business Profile" onBack={onBack} />
+
+        <VTintedBand tone="blue" style={{ gap: 8 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+            <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+              Verification &amp; India Eligibility
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <VBadge
+                label={verificationStatus}
+                tone={verificationStatus === 'VERIFIED' ? 'success' : verificationStatus === 'PENDING' ? 'warning' : 'cyan'}
+              />
+              <VBadge label={indiaEligibility} tone="blue" />
+            </View>
+          </View>
+          {verificationStatus !== 'VERIFIED' && (
+            <View style={{ gap: 8 }}>
+              <VInput
+                label="Verification Note (GST / Udyam / Business Info - Optional)"
+                placeholder="Share Indian business registration details for faster admin review"
+                value={verificationNotes}
+                onChangeText={setVerificationNotes}
+              />
+              <VButton
+                title={
+                  verificationStatus === 'PENDING'
+                    ? 'Update Verification Request'
+                    : 'Request Business Verification'
+                }
+                variant="outline"
+                loading={requestingVerification}
+                onPress={() => void handleRequestVerification()}
+              />
+            </View>
+          )}
+        </VTintedBand>
 
         <VCard style={{ gap: 12 }}>
           <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -185,23 +312,153 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
           {usernameStatus && (
             <Text style={{ fontSize: 12, color: theme.secondary }}>{usernameStatus}</Text>
           )}
+
+          <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+            Business Profile Type
+          </Text>
+          <View style={styles.chipWrap}>
+            {BUSINESS_PROFILE_TYPES.map((typeKey) => {
+              const active = businessProfileType === typeKey;
+              return (
+                <TouchableOpacity
+                  key={typeKey}
+                  onPress={() => setBusinessProfileType(typeKey)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active ? theme.secondary : theme.surfaceSubtle,
+                      borderColor: active ? theme.secondary : theme.border,
+                    },
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: active ? '#FFF' : theme.textSecondary }}>
+                    {BUSINESS_PROFILE_TYPE_LABELS[typeKey]}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <VBusinessCategoryPicker
+            categorySlug={businessCategorySlug}
+            subcategory={businessSubcategory}
+            onChange={(slug, name, sub) => {
+              setBusinessCategorySlug(slug);
+              setBusinessSubcategory(sub);
+              if (name && !professionalCategory.trim()) setProfessionalCategory(name);
+            }}
+          />
+
           <VInput
-            label="Professional Category"
+            label="Professional Headline / Category"
             value={professionalCategory}
             onChangeText={setProfessionalCategory}
             placeholder="e.g. SaaS Founder, Full-Stack Architect"
           />
           <VInput label="Industry" value={industry} onChangeText={setIndustry} />
+          <VInput
+            label="Products & Services (comma-separated)"
+            value={productsText}
+            onChangeText={setProductsText}
+            placeholder="Custom ERP, Cloud Migration, Logistics Consulting"
+          />
           <VInput label="Bio" value={bio} onChangeText={setBio} multiline />
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <View style={{ flex: 1 }}>
-              <VInput label="City" value={city} onChangeText={setCity} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <VInput label="State" value={state} onChangeText={setState} />
-            </View>
+
+          <VIndiaLocationPicker
+            value={{ state, district, city, pinCode }}
+            onChange={(loc) => {
+              setState(loc.state ?? '');
+              setDistrict(loc.district ?? '');
+              setCity(loc.city ?? '');
+              setPinCode(loc.pinCode ?? '');
+            }}
+          />
+
+          <VInput
+            label="Business Operating Address"
+            value={addressLine}
+            onChangeText={setAddressLine}
+            placeholder="Building, Street, Industrial Estate / Tech Park"
+          />
+
+          <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+            Service Coverage Area
+          </Text>
+          <View style={styles.chipWrap}>
+            {BUSINESS_SERVICE_SCOPES.map((scopeKey) => {
+              const active = serviceScope === scopeKey;
+              return (
+                <TouchableOpacity
+                  key={scopeKey}
+                  onPress={() => setServiceScope(scopeKey)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active ? theme.accent : theme.surfaceSubtle,
+                      borderColor: active ? theme.accent : theme.border,
+                    },
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: active ? '#FFF' : theme.textSecondary }}>
+                    {BUSINESS_SERVICE_SCOPE_LABELS[scopeKey]}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
-          <VInput label="Country" value={country} onChangeText={setCountry} />
+          {serviceScope === 'STATE' && (
+            <VInput
+              label="Indian States Served (comma-separated)"
+              value={serviceStatesText}
+              onChangeText={setServiceStatesText}
+              placeholder="Tamil Nadu, Karnataka"
+            />
+          )}
+
+          {myVideos.length > 0 && (
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+                Business Introduction Video (Featured on Profile)
+              </Text>
+              <View style={styles.chipWrap}>
+                <TouchableOpacity
+                  onPress={() => setBusinessIntroVideoId(undefined)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: !businessIntroVideoId ? theme.primary : theme.surfaceSubtle,
+                      borderColor: !businessIntroVideoId ? theme.primary : theme.border,
+                    },
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, color: !businessIntroVideoId ? '#FFF' : theme.textSecondary }}>
+                    None
+                  </Text>
+                </TouchableOpacity>
+                {myVideos.slice(0, 6).map((vid) => {
+                  const active = businessIntroVideoId === vid.id;
+                  return (
+                    <TouchableOpacity
+                      key={vid.id}
+                      onPress={() => setBusinessIntroVideoId(vid.id)}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: active ? theme.secondary : theme.surfaceSubtle,
+                          borderColor: active ? theme.secondary : theme.border,
+                        },
+                      ]}
+                    >
+                      <Text numberOfLines={1} style={{ fontSize: 12, color: active ? '#FFF' : theme.textSecondary }}>
+                        {vid.title}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
           <VInput label="Company Name" value={companyName} onChangeText={setCompanyName} />
           <VInput label="Team Size" value={teamSize} onChangeText={setTeamSize} placeholder="e.g. 11-50" />
           <VInput label="Website" value={website} onChangeText={setWebsite} placeholder="https://..." />
@@ -227,7 +484,7 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
           </View>
 
           {error && <Text style={{ color: theme.danger, fontSize: 12 }}>{error}</Text>}
-          <VButton title="Save Professional Profile" onPress={() => void handleSave()} loading={saving} />
+          <VButton title="Save India Business Profile" onPress={() => void handleSave()} loading={saving} />
         </VCard>
       </ScrollView>
     </SafeAreaView>
@@ -237,5 +494,8 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: { padding: 16, gap: 12 },
+  sectionLabel: { fontSize: 12, fontWeight: '700' },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1 },
   switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
 });

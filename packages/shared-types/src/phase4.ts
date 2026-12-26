@@ -6,6 +6,37 @@ export type ConversationType = (typeof CONVERSATION_TYPES)[number];
 export const MESSAGE_TYPES = ['TEXT', 'SYSTEM', 'PROJECT_UPDATE'] as const;
 export type MessageType = (typeof MESSAGE_TYPES)[number];
 
+export const MESSAGE_ATTACHMENT_KINDS = ['IMAGE', 'PDF', 'DOCUMENT'] as const;
+export type MessageAttachmentKind = (typeof MESSAGE_ATTACHMENT_KINDS)[number];
+
+export interface MessageAttachment {
+  id: string;
+  kind: MessageAttachmentKind;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  storageKey: string;
+  url: string;
+}
+
+export interface ConversationLeadContext {
+  leadId: string;
+  referenceNumber: string;
+  businessUserId: string;
+  businessName: string;
+  sourceLabel?: string;
+  productOrService?: string;
+  status: string;
+}
+
+export interface ConversationProjectContext {
+  projectId: string;
+  title: string;
+  status: string;
+  progressPercent: number;
+  openTasksCount: number;
+}
+
 export const PREDEFINED_REACTIONS = ['👍', '❤️', '🚀', '👏', '💡', '✅'] as const;
 export type PredefinedReaction = (typeof PREDEFINED_REACTIONS)[number];
 
@@ -49,10 +80,15 @@ export interface MessageItem {
   content: string;
   clientMessageId?: string;
   replyTo?: MessageReplySnippet | null;
+  attachments: MessageAttachment[];
   reactions: MessageReactionSummary[];
   deliveredToCount: number;
   readByCount: number;
   isReadByMe: boolean;
+  isPinned: boolean;
+  pinnedBy?: string;
+  pinnedByName?: string;
+  pinnedAt?: string;
   isEdited: boolean;
   editedAt?: string;
   isDeleted: boolean;
@@ -67,6 +103,17 @@ export interface ConversationItem {
   title: string;
   projectId?: string;
   projectTitle?: string;
+  leadId?: string;
+  leadContext?: ConversationLeadContext;
+  campaignCollaborationId?: string;
+  campaignContext?: {
+    collaborationId: string;
+    campaignId: string;
+    campaignTitle: string;
+    status: string;
+  };
+  projectContext?: ConversationProjectContext;
+  pinnedMessage?: MessageItem | null;
   participants: ConversationMemberInfo[];
   lastMessagePreview?: string;
   lastMessageAt?: string;
@@ -107,6 +154,7 @@ export interface AdminMessagingAnalyticsSummary {
   totalConversations: number;
   directConversations: number;
   projectGroupConversations: number;
+  leadConversations: number;
   totalMessages: number;
   messagesLast24h: number;
   openMessageReports: number;
@@ -122,6 +170,7 @@ export const SOCKET_EVENTS = {
   NEW_MESSAGE: 'message:new',
   MESSAGE_UPDATED: 'message:updated',
   MESSAGE_DELETED: 'message:deleted',
+  MESSAGE_PINNED: 'message:pinned',
   REACTION_UPDATED: 'message:reaction',
   TYPING_START: 'typing:start',
   TYPING_STOP: 'typing:stop',

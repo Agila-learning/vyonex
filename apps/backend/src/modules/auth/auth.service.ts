@@ -9,7 +9,8 @@ import {
   TokenScope,
 } from '@vyonex/shared-types';
 import { isUserAssignableRole } from '@vyonex/shared-utils';
-import { LoginInput, RegisterInput } from '@vyonex/validation';
+import { AdminRegisterInput, LoginInput, RegisterInput } from '@vyonex/validation';
+import { emailService } from '../../common/email/email.service';
 import {
   BadRequestError,
   ConflictError,
@@ -36,7 +37,7 @@ import {
   decryptMfaSecret,
   encryptMfaSecret,
   generateBase32Secret,
-  verifyTotpCode,
+  verifyTotpCodeWithStep,
 } from './totp';
 
 const BCRYPT_ROUNDS = 12;
@@ -162,12 +163,92 @@ export const authService = {
       });
     }
 
+    // Dispatch verification email non-blockingly so registration works offline/without Brevo keys
+    void emailService
+      .sendVerificationEmail({
+        toEmail: normalizedEmail,
+        fullName: user.fullName,
+        verificationToken: rawVerifyToken,
+        idempotencyKey: `verify-email:${user._id.toString()}`,
+      })
+      .catch(() => {});
+
     const tokens = await issueTokenPair(user, 'USER', metadata);
 
     return {
       user: toUserProfileDTO(user),
       tokens,
       scope: 'USER',
+    };
+  },
+
+  async getAdminBootstrapStatus(): Promise<{
+    hasSuperAdmin: boolean;
+    inviteRequired: boolean;
+  }> {
+    const env = getEnv();
+    const adminCount = await UserModel.countDocuments({ roles: ACCOUNT_ROLES.SUPER_ADMIN });
+    const hasSuperAdmin = adminCount > 0;
+    const inviteRequired =
+      Boolean(env.ADMIN_INVITE_CODE) || (hasSuperAdmin && env.NODE_ENV !== 'development');
+    return { hasSuperAdmin, inviteRequired };
+  },
+
+  async registerAdmin(
+    input: AdminRegisterInput,
+    metadata: RequestMetadata,
+  ): Promise<AuthSessionResponse> {
+    await roleService.ensureDefaultRolesAndPermissions();
+    const env = getEnv();
+
+    const existingAdmins = await UserModel.countDocuments({ roles: ACCOUNT_ROLES.SUPER_ADMIN });
+    if (env.ADMIN_INVITE_CODE) {
+      const provided = input.inviteCode ?? '';
+      const expectedDigest = crypto.createHash('sha256').update(env.ADMIN_INVITE_CODE).digest();
+      const providedDigest = crypto.createHash('sha256').update(provided).digest();
+      if (!provided || !crypto.timingSafeEqual(expectedDigest, providedDigest)) {
+        monitoringService.recordAuthFailure({
+          email: input.email.trim().toLowerCase(),
+          ip: metadata.ipAddress,
+          reason: 'INVALID_ADMIN_INVITE_CODE',
+        });
+        throw new ForbiddenError('A valid administrator invite code is required', 'ADMIN_INVITE_INVALID');
+      }
+    } else if (existingAdmins > 0 && env.NODE_ENV !== 'development') {
+      throw new ForbiddenError(
+        'Super Admin signup requires a configured ADMIN_INVITE_CODE outside development',
+        'ADMIN_SIGNUP_LOCKED',
+      );
+    }
+
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const existing = await UserModel.findOne({ email: normalizedEmail });
+    if (existing) {
+      throw new ConflictError('An account with this email already exists', 'EMAIL_ALREADY_EXISTS');
+    }
+
+    const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
+    const user = await UserModel.create({
+      fullName: input.fullName.trim(),
+      email: normalizedEmail,
+      passwordHash,
+      roles: [ACCOUNT_ROLES.SUPER_ADMIN],
+      activeRole: ACCOUNT_ROLES.SUPER_ADMIN,
+      status: 'ACTIVE',
+      isVerified: true,
+      isEmailVerified: env.NODE_ENV === 'development',
+      onboardingCompleted: true,
+      preferredLanguage: 'English',
+      authProviders: ['EMAIL'],
+      lastLoginAt: new Date(),
+    });
+
+    const tokens = await issueTokenPair(user, 'ADMIN', metadata);
+
+    return {
+      user: toUserProfileDTO(user),
+      tokens,
+      scope: 'ADMIN',
     };
   },
 
@@ -220,7 +301,8 @@ export const authService = {
         );
       }
       const decryptedSecret = decryptMfaSecret(user.adminMfaSecretEncrypted);
-      if (!verifyTotpCode(decryptedSecret, mfaCode)) {
+      const totpMatch = verifyTotpCodeWithStep(decryptedSecret, mfaCode);
+      if (!totpMatch.valid || totpMatch.step === undefined) {
         monitoringService.recordAuthFailure({
           email: normalizedEmail,
           ip: metadata.ipAddress,
@@ -228,14 +310,48 @@ export const authService = {
         });
         throw new UnauthorizedError('Invalid Super Admin TOTP verification code', 'INVALID_MFA_CODE');
       }
-    }
 
-    if (scope === 'ADMIN') {
+      const claimed = await UserModel.findOneAndUpdate(
+        {
+          _id: user._id,
+          $or: [
+            { adminMfaLastUsedStep: { $exists: false } },
+            { adminMfaLastUsedStep: null },
+            { adminMfaLastUsedStep: { $lt: totpMatch.step } },
+          ],
+        },
+        {
+          $set: {
+            adminMfaLastUsedStep: totpMatch.step,
+            activeRole: ACCOUNT_ROLES.SUPER_ADMIN,
+            lastLoginAt: new Date(),
+          },
+        },
+        { new: true },
+      );
+
+      if (!claimed) {
+        monitoringService.recordAuthFailure({
+          email: normalizedEmail,
+          ip: metadata.ipAddress,
+          reason: 'TOTP_STEP_REPLAY',
+        });
+        throw new UnauthorizedError(
+          'TOTP verification code has already been used. Wait for the next 30-second code.',
+          'MFA_CODE_REPLAYED',
+        );
+      }
+      user.adminMfaLastUsedStep = totpMatch.step;
       user.activeRole = ACCOUNT_ROLES.SUPER_ADMIN;
-    }
+      user.lastLoginAt = claimed.lastLoginAt;
+    } else {
+      if (scope === 'ADMIN') {
+        user.activeRole = ACCOUNT_ROLES.SUPER_ADMIN;
+      }
 
-    user.lastLoginAt = new Date();
-    await user.save();
+      user.lastLoginAt = new Date();
+      await user.save();
+    }
 
     const tokens = await issueTokenPair(user, scope, metadata);
 
@@ -322,7 +438,7 @@ export const authService = {
 
   async requestPasswordReset(
     email: string,
-  ): Promise<{ accepted: boolean; resetTokenPreview?: string }> {
+  ): Promise<{ accepted: boolean; emailDelivered?: boolean; resetTokenPreview?: string }> {
     const normalizedEmail = email.trim().toLowerCase();
     const user = await UserModel.findOne({ email: normalizedEmail });
 
@@ -336,8 +452,16 @@ export const authService = {
     await user.save();
 
     const env = getEnv();
+    const dispatch = await emailService.sendPasswordResetEmail({
+      toEmail: normalizedEmail,
+      fullName: user.fullName,
+      resetToken: rawResetToken,
+      idempotencyKey: `pw-reset:${user._id.toString()}:${user.passwordResetTokenHash.slice(0, 12)}`,
+    });
+
     return {
       accepted: true,
+      emailDelivered: dispatch.delivered,
       ...(env.NODE_ENV === 'test' ? { resetTokenPreview: rawResetToken } : {}),
     };
   },
@@ -417,14 +541,43 @@ export const authService = {
       throw new BadRequestError('Initiate MFA setup first before verifying code', 'MFA_NOT_INITIATED');
     }
     const secret = decryptMfaSecret(user.adminMfaPendingSecretEncrypted);
-    if (!verifyTotpCode(secret, code)) {
+    const totpMatch = verifyTotpCodeWithStep(secret, code);
+    if (!totpMatch.valid || totpMatch.step === undefined) {
       throw new UnauthorizedError('Invalid TOTP verification code', 'INVALID_MFA_CODE');
     }
-    user.adminMfaSecretEncrypted = user.adminMfaPendingSecretEncrypted;
-    user.adminMfaPendingSecretEncrypted = undefined;
-    user.adminMfaEnabled = true;
-    user.adminMfaVerifiedAt = new Date();
-    await user.save();
+
+    const updated = await UserModel.findOneAndUpdate(
+      {
+        _id: user._id,
+        adminMfaPendingSecretEncrypted: user.adminMfaPendingSecretEncrypted,
+      },
+      {
+        $set: {
+          adminMfaSecretEncrypted: user.adminMfaPendingSecretEncrypted,
+          adminMfaEnabled: true,
+          adminMfaVerifiedAt: new Date(),
+          adminMfaLastUsedStep: totpMatch.step,
+        },
+        $unset: { adminMfaPendingSecretEncrypted: 1 },
+      },
+      { new: true },
+    );
+
+    if (!updated) {
+      throw new ConflictError('Pending MFA setup changed concurrently. Please retry setup.', 'MFA_SETUP_RACE');
+    }
+
+    void emailService
+      .sendSecurityAlertEmail({
+        toEmail: user.email,
+        fullName: user.fullName,
+        eventTitle: 'Super Admin TOTP MFA Enabled',
+        eventSummary:
+          'Two-factor authenticator verification has been activated on your VYONEX administrator account.',
+        idempotencyKey: `mfa-enabled:${user._id.toString()}:${totpMatch.step}`,
+      })
+      .catch(() => {});
+
     return { enabled: true };
   },
 
@@ -437,12 +590,37 @@ export const authService = {
       return { enabled: false };
     }
     const secret = decryptMfaSecret(user.adminMfaSecretEncrypted);
-    if (!verifyTotpCode(secret, code)) {
+    const totpMatch = verifyTotpCodeWithStep(secret, code);
+    if (!totpMatch.valid || totpMatch.step === undefined) {
       throw new UnauthorizedError('Invalid TOTP verification code', 'INVALID_MFA_CODE');
     }
-    user.adminMfaEnabled = false;
-    user.adminMfaSecretEncrypted = undefined;
-    await user.save();
+
+    const updated = await UserModel.findOneAndUpdate(
+      {
+        _id: user._id,
+        adminMfaEnabled: true,
+        $or: [
+          { adminMfaLastUsedStep: { $exists: false } },
+          { adminMfaLastUsedStep: null },
+          { adminMfaLastUsedStep: { $lt: totpMatch.step } },
+        ],
+      },
+      {
+        $set: {
+          adminMfaEnabled: false,
+          adminMfaLastUsedStep: totpMatch.step,
+        },
+        $unset: { adminMfaSecretEncrypted: 1 },
+      },
+      { new: true },
+    );
+
+    if (!updated) {
+      throw new UnauthorizedError(
+        'TOTP verification code has already been used. Wait for the next 30-second code.',
+        'MFA_CODE_REPLAYED',
+      );
+    }
     return { enabled: false };
   },
 };

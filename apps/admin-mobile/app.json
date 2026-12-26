@@ -21,11 +21,21 @@
       "adaptiveIcon": {
         "backgroundColor": "#14213D"
       },
-      "permissions": ["android.permission.INTERNET"]
+      "permissions": [
+        "android.permission.INTERNET"
+      ]
     },
-    "plugins": ["expo-secure-store"],
+    "plugins": [
+      "expo-secure-store",
+      "expo-notifications",
+      "./plugins/withCleartextTraffic"
+    ],
     "extra": {
-      "environment": "production"
-    }
+      "environment": "production",
+      "eas": {
+        "projectId": "ddfa6f72-f167-4891-9155-02e02f39241a"
+      }
+    },
+    "owner": "agila-g"
   }
 }

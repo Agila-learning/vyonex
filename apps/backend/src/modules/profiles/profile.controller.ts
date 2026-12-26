@@ -40,4 +40,10 @@ export const profileController = {
     );
     return sendSuccess(res, profile, 'Public profile retrieved');
   }),
+
+  requestBusinessVerification: asyncHandler(async (req: Request, res: Response) => {
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes : undefined;
+    const updated = await profileService.requestBusinessVerification(req.auth!.userId, notes);
+    return sendSuccess(res, updated, 'Business verification request submitted for Super Admin review');
+  }),
 };

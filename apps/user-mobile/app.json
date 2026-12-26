@@ -32,9 +32,17 @@
         "android.permission.READ_MEDIA_VIDEO"
       ]
     },
-    "plugins": ["expo-secure-store"],
+    "plugins": [
+      "expo-secure-store",
+      "expo-notifications",
+      "./plugins/withCleartextTraffic"
+    ],
     "extra": {
-      "environment": "production"
-    }
+      "environment": "production",
+      "eas": {
+        "projectId": "5d6d5e71-d1a0-412f-884a-bb17fb0ef251"
+      }
+    },
+    "owner": "agila-g"
   }
 }

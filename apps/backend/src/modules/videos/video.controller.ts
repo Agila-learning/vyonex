@@ -1,7 +1,10 @@
 import { Request, Response } from 'express';
 import { ACCOUNT_ROLES } from '@vyonex/shared-types';
+import { BadRequestError } from '../../common/errors/AppError';
 import { sendSuccess } from '../../common/utils/apiResponse';
 import { asyncHandler } from '../../common/utils/asyncHandler';
+import { chunkUploadService } from './chunkUpload.service';
+import { videoProcessingService } from './videoProcessing.service';
 import { videoService } from './video.service';
 
 export const videoController = {
@@ -122,5 +125,82 @@ export const videoController = {
   remove: asyncHandler(async (req: Request, res: Response) => {
     await videoService.deleteVideo(String(req.params.id), req.auth!.userId);
     return sendSuccess(res, { deleted: true }, 'Video deleted');
+  }),
+
+  initChunkUpload: asyncHandler(async (req: Request, res: Response) => {
+    const session = await chunkUploadService.initSession({
+      videoId: String(req.params.id),
+      creatorId: req.auth!.userId,
+      originalName: String(req.body?.originalName ?? ''),
+      mimeType: String(req.body?.mimeType ?? ''),
+      totalSizeBytes: Number(req.body?.totalSizeBytes),
+      chunkSizeBytes: req.body?.chunkSizeBytes !== undefined ? Number(req.body.chunkSizeBytes) : undefined,
+    });
+    return sendSuccess(res, session, 'Chunked upload session initialized', 201);
+  }),
+
+  uploadChunkPart: asyncHandler(async (req: Request, res: Response) => {
+    const rawIdx = req.query.chunkIndex ?? req.body?.chunkIndex;
+    const chunkIndex = Number(rawIdx);
+    const buffer = req.file?.buffer ?? (Buffer.isBuffer(req.body) ? req.body : undefined);
+    if (!buffer) {
+      throw new BadRequestError('Chunk binary payload is required', 'MISSING_CHUNK_PAYLOAD');
+    }
+    const sha256 =
+      typeof (req.query.sha256 ?? req.body?.sha256) === 'string'
+        ? String(req.query.sha256 ?? req.body?.sha256)
+        : undefined;
+    const result = await chunkUploadService.uploadChunkPart({
+      sessionId: String(req.params.sessionId),
+      creatorId: req.auth!.userId,
+      chunkIndex,
+      buffer,
+      sha256,
+    });
+    return sendSuccess(res, result, 'Video chunk uploaded');
+  }),
+
+  completeChunkUpload: asyncHandler(async (req: Request, res: Response) => {
+    const submitFlag = req.body?.submitForReview !== 'false' && req.body?.submitForReview !== false;
+    const trimStartSeconds =
+      req.body?.trimStartSeconds !== undefined ? Number(req.body.trimStartSeconds) : undefined;
+    const trimEndSeconds =
+      req.body?.trimEndSeconds !== undefined ? Number(req.body.trimEndSeconds) : undefined;
+    const applyServerTrim =
+      req.body?.applyServerTrim !== undefined
+        ? req.body.applyServerTrim === true || req.body.applyServerTrim === 'true'
+        : undefined;
+    const video = await chunkUploadService.completeSession({
+      sessionId: String(req.params.sessionId),
+      creatorId: req.auth!.userId,
+      creatorEmail: req.auth!.email,
+      submitForReview: submitFlag,
+      trimStartSeconds,
+      trimEndSeconds,
+      applyServerTrim,
+    });
+    return sendSuccess(res, video, 'Chunked video upload completed and validated');
+  }),
+
+  retryProcessing: asyncHandler(async (req: Request, res: Response) => {
+    const video = await videoProcessingService.retryProcessing({
+      videoId: String(req.params.id),
+      creatorId: req.auth!.userId,
+      creatorEmail: req.auth!.email,
+      trimStartSeconds:
+        req.body?.trimStartSeconds !== undefined ? Number(req.body.trimStartSeconds) : undefined,
+      trimEndSeconds:
+        req.body?.trimEndSeconds !== undefined ? Number(req.body.trimEndSeconds) : undefined,
+      submitForReview: req.body?.submitForReview !== false,
+    });
+    return sendSuccess(res, video, 'Video processing completed');
+  }),
+
+  abortChunkUpload: asyncHandler(async (req: Request, res: Response) => {
+    const result = await chunkUploadService.abortSession(
+      String(req.params.sessionId),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, result, 'Chunked upload session aborted');
   }),
 };

@@ -7,7 +7,11 @@ import {
   ContentReportStatus,
   ExperienceAppStatus,
   FraudCaseStatus,
+  LeadSource,
+  LeadStatus,
   PermissionKey,
+  ProjectPaymentStatus,
+  ProjectRefundStatus,
   ProjectStatus,
   RedemptionStatus,
   RewardLevelKey,
@@ -17,6 +21,7 @@ import {
 } from '@vyonex/shared-types';
 import { sendSuccess } from '../../common/utils/apiResponse';
 import { asyncHandler } from '../../common/utils/asyncHandler';
+import { runScheduledHousekeeping } from '../../common/workers/housekeeping.service';
 import { WorkerHeartbeatModel } from '../../common/workers/workerCoordinator';
 import { getDatabaseHealth } from '../../config/database';
 import { getEnv } from '../../config/env';
@@ -24,7 +29,10 @@ import { monitoringService } from '../../config/monitoring';
 import { analyticsService } from '../analytics/analytics.service';
 import { authService } from '../auth/auth.service';
 import { messagingAdminService } from '../messaging/messagingAdmin.service';
+import { platformService } from '../platform/platform.service';
 import { projectAdminService } from '../projects/services/projectAdmin.service';
+import { projectCommissionService } from '../projects/services/projectCommission.service';
+import { projectPaymentService } from '../projects/services/projectPayment.service';
 import { reportService } from '../reports/report.service';
 import { rewardAdminService } from '../rewards/services/rewardAdmin.service';
 import { rewardReconciliationService } from '../rewards/services/rewardReconciliation.service';
@@ -37,6 +45,7 @@ import { VideoTranslationJobModel } from '../videoTranslations/models/translatio
 import { translationAdminService } from '../videoTranslations/translationAdmin.service';
 import { videoService } from '../videos/video.service';
 import { adminService, AuditActor } from './admin.service';
+import { leadAdminService } from '../leads/services/leadAdmin.service';
 
 function getActor(req: Request): AuditActor {
   return {
@@ -47,6 +56,31 @@ function getActor(req: Request): AuditActor {
 }
 
 export const adminController = {
+  bootstrapStatus: asyncHandler(async (_req: Request, res: Response) => {
+    const status = await authService.getAdminBootstrapStatus();
+    return sendSuccess(res, status, 'Admin bootstrap status retrieved');
+  }),
+
+  register: asyncHandler(async (req: Request, res: Response) => {
+    const session = await authService.registerAdmin(req.body, {
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+
+    await adminService.recordAuditLog({
+      actor: {
+        userId: session.user.id,
+        email: session.user.email,
+        ipAddress: req.ip,
+      },
+      action: 'ADMIN_REGISTER',
+      targetType: 'AUTH',
+      targetId: session.user.id,
+    });
+
+    return sendSuccess(res, session, 'Super Admin account created successfully', 201);
+  }),
+
   login: asyncHandler(async (req: Request, res: Response) => {
     const session = await authService.login(req.body, 'ADMIN', {
       ipAddress: req.ip,
@@ -304,6 +338,7 @@ export const adminController = {
     const context = await messagingAdminService.inspectReportedContext(
       getActor(req),
       String(req.params.reportId),
+      typeof req.query.reason === 'string' ? req.query.reason : undefined,
     );
     return sendSuccess(
       res,
@@ -441,6 +476,25 @@ export const adminController = {
       req.body.resolutionNotes,
     );
     return sendSuccess(res, report, 'Sponsorship report resolved');
+  }),
+
+  listAdminSubmissions: asyncHandler(async (req: Request, res: Response) => {
+    const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 25) || 25));
+    const status = req.query.status
+      ? (String(req.query.status) as 'PENDING' | 'APPROVED' | 'FLAGGED' | 'REMOVED')
+      : undefined;
+    const result = await sponsorshipAdminService.listSubmissionsForAdmin(page, limit, status);
+    return sendSuccess(res, result, 'Campaign submissions retrieved');
+  }),
+
+  moderateCampaignSubmission: asyncHandler(async (req: Request, res: Response) => {
+    const submission = await sponsorshipAdminService.moderateSubmission(
+      getActor(req),
+      String(req.params.submissionId),
+      req.body,
+    );
+    return sendSuccess(res, submission, 'Campaign submission moderated');
   }),
 
   setCampaignPublishingPrivilege: asyncHandler(async (req: Request, res: Response) => {
@@ -936,6 +990,10 @@ export const adminController = {
           heapUsed: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
         },
         database: getDatabaseHealth(),
+        storage: {
+          driver: env.STORAGE_PROVIDER,
+          status: 'ok' as const,
+        },
         monitoring: monitoringService.getSnapshot(),
         workers: workers.map((w) => ({
           workerKey: w.workerKey,
@@ -953,5 +1011,182 @@ export const adminController = {
       },
       'Operational health snapshot retrieved',
     );
+  }),
+
+  runOperationsMaintenance: asyncHandler(async (req: Request, res: Response) => {
+    const summary = await runScheduledHousekeeping();
+    await adminService.recordAuditLog({
+      actor: getActor(req),
+      action: 'ADMIN_OPERATIONS_MAINTENANCE_RUN',
+      targetType: 'SYSTEM_WORKERS',
+      metadata: summary as unknown as Record<string, unknown>,
+    });
+    return sendSuccess(res, summary, 'Lease-guarded maintenance sweeps executed cleanly');
+  }),
+
+  // --- Phase 1 Business Platform: Categories, India Locations, Policies & Verification ---
+  listAdminBusinessCategories: asyncHandler(async (req: Request, res: Response) => {
+    const q = req.query.q ? String(req.query.q) : undefined;
+    const list = await platformService.listBusinessCategories({ q, includeInactive: true });
+    return sendSuccess(res, list, 'Admin business categories retrieved');
+  }),
+
+  createBusinessCategory: asyncHandler(async (req: Request, res: Response) => {
+    const created = await platformService.createBusinessCategory(getActor(req), req.body);
+    return sendSuccess(res, created, 'Business category created', 201);
+  }),
+
+  updateBusinessCategory: asyncHandler(async (req: Request, res: Response) => {
+    const updated = await platformService.updateBusinessCategory(
+      getActor(req),
+      String(req.params.categoryId),
+      req.body,
+    );
+    return sendSuccess(res, updated, 'Business category updated');
+  }),
+
+  reorderBusinessCategories: asyncHandler(async (req: Request, res: Response) => {
+    const list = await platformService.reorderBusinessCategories(
+      getActor(req),
+      req.body.orderedIds,
+    );
+    return sendSuccess(res, list, 'Business categories reordered');
+  }),
+
+  listAdminIndiaLocations: asyncHandler(async (req: Request, res: Response) => {
+    const state = req.query.state ? String(req.query.state) : undefined;
+    const list = await platformService.listIndiaLocations({ state, includeInactive: true });
+    return sendSuccess(res, list, 'Admin India locations retrieved');
+  }),
+
+  updateIndiaLocation: asyncHandler(async (req: Request, res: Response) => {
+    const updated = await platformService.updateIndiaLocation(
+      getActor(req),
+      String(req.params.locationId),
+      req.body,
+    );
+    return sendSuccess(res, updated, 'India location updated');
+  }),
+
+  getAdminPlatformPolicies: asyncHandler(async (_req: Request, res: Response) => {
+    const policies = await platformService.getPlatformPolicies();
+    return sendSuccess(res, policies, 'Platform policies retrieved');
+  }),
+
+  updateAdminPlatformPolicies: asyncHandler(async (req: Request, res: Response) => {
+    const updated = await platformService.updatePlatformPolicies(getActor(req), req.body);
+    return sendSuccess(res, updated, 'Platform policies updated');
+  }),
+
+  verifyBusinessProfile: asyncHandler(async (req: Request, res: Response) => {
+    const result = await platformService.verifyBusinessProfile(
+      getActor(req),
+      String(req.params.userId),
+      req.body,
+    );
+    return sendSuccess(res, result, 'Business verification updated');
+  }),
+
+  // --- Phase 2 Project Commission, Payments & Refund Governance ---
+  getProjectCommissionConfig: asyncHandler(async (_req: Request, res: Response) => {
+    const cfg = await projectCommissionService.getAdminCommissionConfig();
+    return sendSuccess(res, cfg, 'Project commission configuration retrieved');
+  }),
+
+  updateProjectCommissionConfig: asyncHandler(async (req: Request, res: Response) => {
+    const cfg = await projectCommissionService.updateCommissionConfig(getActor(req), req.body);
+    return sendSuccess(res, cfg, 'Project commission configuration updated');
+  }),
+
+  listAdminProjectCommissionLedger: asyncHandler(async (req: Request, res: Response) => {
+    const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 25) || 25));
+    const projectId = req.query.projectId ? String(req.query.projectId) : undefined;
+    const result = await projectPaymentService.listAdminLedger({ page, limit, projectId });
+    return sendSuccess(res, result, 'Project commission ledger retrieved');
+  }),
+
+  listAdminProjectPayments: asyncHandler(async (req: Request, res: Response) => {
+    const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 25) || 25));
+    const projectId = req.query.projectId ? String(req.query.projectId) : undefined;
+    const status = req.query.status ? (String(req.query.status) as ProjectPaymentStatus) : undefined;
+    const result = await projectPaymentService.listAdminPayments({ page, limit, projectId, status });
+    return sendSuccess(res, result, 'Project payment transactions retrieved');
+  }),
+
+  listAdminProjectAgreements: asyncHandler(async (req: Request, res: Response) => {
+    const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 25) || 25));
+    const projectId = req.query.projectId ? String(req.query.projectId) : undefined;
+    const result = await projectCommissionService.listAdminAgreements({ page, limit, projectId });
+    return sendSuccess(res, result, 'Project commission agreements retrieved');
+  }),
+
+  listAdminProjectRefunds: asyncHandler(async (req: Request, res: Response) => {
+    const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 25) || 25));
+    const status = req.query.status ? (String(req.query.status) as ProjectRefundStatus) : undefined;
+    const result = await projectPaymentService.listAdminRefunds({ page, limit, status });
+    return sendSuccess(res, result, 'Project refund requests retrieved');
+  }),
+
+  reviewProjectRefund: asyncHandler(async (req: Request, res: Response) => {
+    const refund = await projectPaymentService.adminReviewRefund(
+      String(req.params.refundId),
+      getActor(req),
+      req.body,
+    );
+    return sendSuccess(res, refund, 'Project refund review recorded');
+  }),
+
+  // Phase 3: Lead Management & Client Acquisition CRM Admin Endpoints
+  getLeadAnalytics: asyncHandler(async (_req: Request, res: Response) => {
+    const summary = await leadAdminService.getPlatformLeadAnalytics();
+    return sendSuccess(res, summary, 'Lead analytics summary retrieved');
+  }),
+
+  listAdminLeads: asyncHandler(async (req: Request, res: Response) => {
+    const result = await leadAdminService.listAdminLeads({
+      page: req.query.page ? Number(req.query.page) : 1,
+      limit: req.query.limit ? Number(req.query.limit) : 20,
+      status: req.query.status ? (String(req.query.status) as LeadStatus) : undefined,
+      source: req.query.source ? (String(req.query.source) as LeadSource) : undefined,
+      state: req.query.state ? String(req.query.state) : undefined,
+      q: req.query.q ? String(req.query.q) : undefined,
+    });
+    return sendSuccess(res, result, 'Admin lead summaries retrieved');
+  }),
+
+  getAdminLeadById: asyncHandler(async (req: Request, res: Response) => {
+    const summary = await leadAdminService.getAdminLeadSummaryById(String(req.params.leadId));
+    return sendSuccess(res, summary, 'Admin lead summary retrieved');
+  }),
+
+  revealAdminLeadContact: asyncHandler(async (req: Request, res: Response) => {
+    const contact = await leadAdminService.revealCustomerContactWithAudit(
+      String(req.params.leadId),
+      getActor(req),
+      String(req.body?.reason ?? ''),
+    );
+    return sendSuccess(res, contact, 'Customer contact revealed (audit-logged)');
+  }),
+
+  listLeadReports: asyncHandler(async (req: Request, res: Response) => {
+    const result = await leadAdminService.listLeadReports({
+      status: req.query.status ? String(req.query.status) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      limit: req.query.limit ? Number(req.query.limit) : 25,
+    });
+    return sendSuccess(res, result, 'Lead reports retrieved');
+  }),
+
+  resolveLeadReport: asyncHandler(async (req: Request, res: Response) => {
+    const resolved = await leadAdminService.resolveLeadReport(
+      String(req.params.reportId),
+      getActor(req),
+      req.body,
+    );
+    return sendSuccess(res, resolved, 'Lead report resolved');
   }),
 };

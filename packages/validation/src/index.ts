@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { ACCOUNT_ROLES, USER_ASSIGNABLE_ROLES } from '@vyonex/shared-types';
 import { allRoleSchema, userAssignableRoleSchema } from './roles';
+import { optionalHttpUrlSchema } from './url';
 
 export { allRoleSchema, userAssignableRoleSchema } from './roles';
+export { isSafeHttpUrl, httpUrlSchema, optionalHttpUrlSchema } from './url';
 
 export const passwordSchema = z
   .string()
@@ -37,6 +39,19 @@ export const loginSchema = z.object({
   mfaCode: z.string().trim().regex(/^\d{6}$/, 'MFA code must be 6 digits').optional(),
 });
 
+export const adminRegisterSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full name is required').max(100),
+  email: z.string().trim().email('Valid administrator email is required').toLowerCase(),
+  password: passwordSchema,
+  inviteCode: z
+    .string()
+    .trim()
+    .max(128)
+    .optional()
+    .or(z.literal(''))
+    .transform((v) => (v ? v : undefined)),
+});
+
 export const refreshTokenSchema = z.object({
   refreshToken: z.string().min(20, 'Refresh token is required'),
 });
@@ -60,19 +75,21 @@ export const updateProfileSchema = z.object({
   businessName: z.string().trim().max(120).optional(),
   industry: z.string().trim().max(80).optional(),
   bio: z.string().trim().max(500).optional(),
-  website: z
-    .string()
-    .trim()
-    .url('Enter a valid URL starting with https://')
-    .optional()
-    .or(z.literal(''))
-    .transform((v) => (v ? v : undefined)),
+  website: optionalHttpUrlSchema('Enter a valid URL starting with https:// or http://'),
   preferredLanguage: z.string().trim().min(2).max(40).optional(),
   location: z
     .object({
       country: z.string().trim().max(80).optional(),
       state: z.string().trim().max(80).optional(),
+      district: z.string().trim().max(80).optional(),
       city: z.string().trim().max(80).optional(),
+      pinCode: z
+        .string()
+        .trim()
+        .regex(/^[1-9]\d{5}$/, 'Enter a valid 6-digit Indian PIN code')
+        .optional()
+        .or(z.literal(''))
+        .transform((v) => (v ? v : undefined)),
     })
     .optional(),
   interests: z.array(z.string().trim().min(1).max(50)).max(20).optional(),
@@ -107,15 +124,19 @@ export const paginationQuerySchema = z.object({
 
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
+export type AdminRegisterInput = z.infer<typeof adminRegisterSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 export type SwitchRoleInput = z.infer<typeof switchRoleSchema>;
 export type SelfAssignRolesInput = z.infer<typeof selfAssignRolesSchema>;
 export type AdminUpdateUserInput = z.infer<typeof adminUpdateUserSchema>;
 
+export * from './phase1India';
 export * from './phase2';
+export * from './phase2Commission';
 export * from './phase3';
 export * from './phase4';
 export * from './phase5';
 export * from './phase6a';
 export * from './phase6b';
 export * from './phase6c';
+export * from './phase3Crm';

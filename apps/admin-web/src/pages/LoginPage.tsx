@@ -1,19 +1,36 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, Eye, EyeOff, Loader2, Lock, ShieldCheck } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Lock,
+  LogIn,
+  Mail,
+  Shield,
+  User,
+} from 'lucide-react';
 import { VyonexApiError } from '@vyonex/api-client';
-import { VYONEX_BRAND } from '@vyonex/design-tokens';
 import { loginSchema } from '@vyonex/validation';
-import { Button, Card, Input } from '../components/ui';
+import { AdminAuthShell } from '../components/auth/AdminAuthShell';
 import { useAuth } from '../context/AuthContext';
+
+const ADMIN_REMEMBER_KEY = 'vyonex_admin_web_remember_email';
 
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => localStorage.getItem(ADMIN_REMEMBER_KEY) ?? '');
   const [password, setPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaPromptVisible, setMfaPromptVisible] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(() => Boolean(localStorage.getItem(ADMIN_REMEMBER_KEY)));
   const [phase, setPhase] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -21,55 +38,76 @@ export const LoginPage: React.FC = () => {
     e.preventDefault();
     setFeedback(null);
 
-    const parsed = loginSchema.safeParse({ email, password });
+    const parsed = loginSchema.safeParse({
+      email,
+      password,
+      ...(mfaCode.trim() ? { mfaCode: mfaCode.trim() } : {}),
+    });
     if (!parsed.success) {
       setPhase('error');
       setFeedback(parsed.error.issues[0]?.message ?? 'Enter a valid email and password');
       return;
     }
 
+    if (rememberMe) {
+      localStorage.setItem(ADMIN_REMEMBER_KEY, parsed.data.email);
+    } else {
+      localStorage.removeItem(ADMIN_REMEMBER_KEY);
+    }
+
     setPhase('loading');
     setFeedback('Verifying administrator credentials & RBAC scope...');
     try {
-      await login(parsed.data.email, parsed.data.password);
+      await login(parsed.data.email, parsed.data.password, parsed.data.mfaCode);
       setPhase('success');
       setFeedback('Super Admin verified! Opening Control Centre...');
-      setTimeout(() => navigate('/', { replace: true }), 650);
+      setTimeout(() => navigate('/', { replace: true }), 550);
     } catch (err) {
       setPhase('error');
       if (err instanceof VyonexApiError) {
+        if (err.code === 'ADMIN_MFA_REQUIRED' || err.code === 'INVALID_MFA_CODE') {
+          setMfaPromptVisible(true);
+        }
         setFeedback(err.message);
       } else {
-        setFeedback('Unable to sign in. Verify the backend server is running.');
+        setFeedback('Failed to fetch — verify backend API server is running on port 5000.');
       }
     }
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-br from-[#0B1220] via-[#14213D] to-[#1D244D] px-4 py-10">
-      <div className="pointer-events-none absolute -left-24 -top-24 h-80 w-80 rounded-full bg-[#356DF3]/20 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-24 -right-24 h-80 w-80 rounded-full bg-[#8055E8]/20 blur-3xl" />
+    <AdminAuthShell>
+      <div className="text-center">
+        <h2 className="font-heading text-[24px] font-extrabold tracking-tight text-[#111E3C]">
+          VYONEX Super Admin
+        </h2>
+        <p className="mt-1 text-sm font-medium text-[#64748B]">Access your admin dashboard</p>
+      </div>
 
-      <div className="relative z-10 w-full max-w-md space-y-6">
-        <div className="text-center text-white">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#356DF3] to-[#8055E8] text-2xl font-black shadow-xl ring-2 ring-[#35C9D0]/40">
-            V
-          </div>
-          <h1 className="text-2xl font-extrabold tracking-tight">{VYONEX_BRAND.name} Super Admin</h1>
-          <p className="mt-1 text-xs font-medium tracking-wide text-[#35C9D0]">
-            {VYONEX_BRAND.tagline}
-          </p>
-        </div>
+      {/* Warm Amber Access Notice */}
+      <div className="mt-5 flex items-center gap-3 rounded-xl border border-[#F3D17A] bg-[#FEF6E2] px-3.5 py-2.5">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F5BA3D] text-[#081A4B]">
+          <Shield className="h-3.5 w-3.5 fill-current" />
+        </span>
+        <p className="text-xs font-medium leading-snug text-[#47330A]">
+          Restricted to verified <strong className="font-extrabold">SUPER_ADMIN</strong> accounts with admin session scope.
+        </p>
+      </div>
 
-        <Card className="p-6 shadow-2xl">
-          <div className="mb-5 flex items-center gap-2 rounded-xl bg-[#356DF3]/10 px-3.5 py-2.5 text-xs font-medium text-[#356DF3] dark:text-blue-300">
-            <ShieldCheck className="h-4 w-4 shrink-0" />
-            <span>Restricted to verified SUPER_ADMIN accounts with admin session scope.</span>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <Input
-              label="Administrator Email"
+      <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        {/* Administrator Email */}
+        <div>
+          <label
+            htmlFor="admin-login-email"
+            className="mb-1.5 flex items-center gap-2 text-[13px] font-bold text-[#14213D]"
+          >
+            <Mail className="h-3.5 w-3.5 text-[#14213D]" />
+            <span>Administrator Email</span>
+          </label>
+          <div className="flex h-11 items-center gap-2.5 rounded-xl border border-[#DCE4F2] bg-[#F4F7FC] px-3.5 transition-all focus-within:border-[#356DF3] focus-within:bg-white focus-within:ring-4 focus-within:ring-[#356DF3]/10">
+            <User className="h-4 w-4 shrink-0 text-[#7B8AA8]" />
+            <input
+              id="admin-login-email"
               type="email"
               name="email"
               placeholder="superadmin@vyonex.com"
@@ -77,67 +115,146 @@ export const LoginPage: React.FC = () => {
               onChange={(e) => setEmail(e.target.value)}
               autoComplete="email"
               required
+              className="w-full bg-transparent text-sm text-[#172033] placeholder-[#7B8AA8] focus:outline-none"
             />
+          </div>
+        </div>
 
-            <div className="space-y-1.5">
-              <Input
-                label="Password"
-                type={showPassword ? 'text' : 'password'}
-                name="password"
-                placeholder="Enter administrator password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                required
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                className="ml-auto flex items-center gap-1.5 text-xs font-semibold text-[#356DF3] hover:underline"
-              >
-                {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                {showPassword ? 'Hide password' : 'Show password'}
-              </button>
-            </div>
-
-            {phase === 'loading' && (
-              <div className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs font-semibold text-[#356DF3] dark:border-blue-900/50 dark:bg-blue-950/40 dark:text-blue-300">
-                <Loader2 className="h-4 w-4 animate-spin shrink-0" />
-                <span>{feedback}</span>
-              </div>
-            )}
-
-            {phase === 'success' && (
-              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>{feedback}</span>
-              </div>
-            )}
-
-            {phase === 'error' && feedback && (
-              <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:border-red-900/50 dark:bg-red-950/50 dark:text-red-300">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{feedback}</span>
-              </div>
-            )}
-
-            <Button
-              type="submit"
-              className="w-full"
-              size="lg"
-              isLoading={phase === 'loading'}
-              disabled={phase === 'loading' || phase === 'success'}
-              leftIcon={<Lock className="h-4 w-4" />}
+        {/* Password */}
+        <div>
+          <label
+            htmlFor="admin-login-password"
+            className="mb-1.5 flex items-center gap-2 text-[13px] font-bold text-[#14213D]"
+          >
+            <Lock className="h-3.5 w-3.5 text-[#14213D]" />
+            <span>Password</span>
+          </label>
+          <div className="flex h-11 items-center gap-2.5 rounded-xl border border-[#DCE4F2] bg-[#F4F7FC] px-3.5 transition-all focus-within:border-[#356DF3] focus-within:bg-white focus-within:ring-4 focus-within:ring-[#356DF3]/10">
+            <Lock className="h-4 w-4 shrink-0 text-[#7B8AA8]" />
+            <input
+              id="admin-login-password"
+              type={showPassword ? 'text' : 'password'}
+              name="password"
+              placeholder="Enter administrator password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              required
+              className="w-full bg-transparent text-sm text-[#172033] placeholder-[#7B8AA8] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="text-[#7B8AA8] transition-colors hover:text-[#14213D]"
             >
-              {phase === 'loading'
-                ? 'Authenticating...'
-                : phase === 'success'
-                  ? 'Entering Control Centre...'
-                  : 'Sign In to Control Centre'}
-            </Button>
-          </form>
-        </Card>
-      </div>
-    </div>
+              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Optional / Required MFA Code */}
+        {(mfaPromptVisible || mfaCode.length > 0) && (
+          <div>
+            <label
+              htmlFor="admin-login-mfa"
+              className="mb-1.5 flex items-center gap-2 text-[13px] font-bold text-[#14213D]"
+            >
+              <KeyRound className="h-3.5 w-3.5 text-[#14213D]" />
+              <span>6-Digit Authenticator Code (MFA)</span>
+            </label>
+            <div className="flex h-11 items-center gap-2.5 rounded-xl border border-[#DCE4F2] bg-[#F4F7FC] px-3.5 transition-all focus-within:border-[#356DF3] focus-within:bg-white focus-within:ring-4 focus-within:ring-[#356DF3]/10">
+              <KeyRound className="h-4 w-4 shrink-0 text-[#7B8AA8]" />
+              <input
+                id="admin-login-mfa"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="123456"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                className="w-full bg-transparent text-sm tracking-widest text-[#172033] placeholder-[#7B8AA8] focus:outline-none"
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <label className="flex cursor-pointer items-center gap-2 font-medium text-[#64748B]">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#1D3E83] focus:ring-[#356DF3]"
+            />
+            Remember email
+          </label>
+          {!mfaPromptVisible && (
+            <button
+              type="button"
+              onClick={() => setMfaPromptVisible(true)}
+              className="font-semibold text-[#274685] hover:underline"
+            >
+              Have MFA code?
+            </button>
+          )}
+        </div>
+
+        {/* Status / Error Feedback Banners */}
+        {phase === 'loading' && feedback && (
+          <div className="flex items-center gap-2.5 rounded-xl border border-[#C7DAFF] bg-[#EEF4FF] px-3.5 py-2.5 text-xs font-semibold text-[#1D4ED8]">
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+            <span>{feedback}</span>
+          </div>
+        )}
+
+        {phase === 'success' && feedback && (
+          <div
+            role="status"
+            className="flex items-center gap-2.5 rounded-xl border border-[#A7F3D0] bg-[#ECFDF3] px-3.5 py-2.5 text-xs font-semibold text-[#15803D]"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{feedback}</span>
+          </div>
+        )}
+
+        {phase === 'error' && feedback && (
+          <div
+            role="alert"
+            className="flex items-center gap-2.5 rounded-xl border border-[#F5C2C2] bg-[#FEECEC] px-3.5 py-2.5 text-xs font-semibold text-[#B91C1C]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0 text-[#DC2626]" />
+            <span>{feedback}</span>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={phase === 'loading' || phase === 'success'}
+          className="flex w-full items-center justify-center gap-2.5 rounded-full bg-[linear-gradient(90deg,#081947_0%,#1E3E82_52%,#DFAA3E_100%)] px-6 py-3.5 text-sm font-bold text-white shadow-[0_12px_28px_rgba(12,33,90,0.28)] transition-all hover:brightness-105 active:scale-[0.99] disabled:opacity-65"
+        >
+          {phase === 'loading' ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <LogIn className="h-4 w-4" />
+          )}
+          <span>
+            {phase === 'loading'
+              ? 'Verifying Credentials...'
+              : phase === 'success'
+                ? 'Authenticated! Redirecting...'
+                : 'Sign In to Control Centre'}
+          </span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+
+        <div className="pt-1 text-center text-xs text-[#64748B]">
+          Need a Super Admin account?{' '}
+          <Link to="/signup" className="font-bold text-[#1D3E82] hover:text-[#356DF3] hover:underline">
+            Create Admin Account →
+          </Link>
+        </div>
+      </form>
+    </AdminAuthShell>
   );
 };

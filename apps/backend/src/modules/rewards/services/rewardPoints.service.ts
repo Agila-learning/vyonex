@@ -13,6 +13,7 @@ import {
 import {
   RewardEventClaimModel,
   RewardTransactionModel,
+  RewardWalletModel,
 } from '../models/rewardWalletLedger.model';
 import { rewardAchievementService } from './rewardAchievement.service';
 import { rewardFraudDetectionService } from './rewardFraudDetection.service';
@@ -203,5 +204,66 @@ export const rewardPointsService = {
       pending: needsHold,
       transaction: toTransactionDTO(creditRes.transaction),
     };
+  },
+
+  async reverseActivityPointsForEntity(params: {
+    entityType: string;
+    entityId: string;
+    reason: string;
+    actorAdminId?: string;
+  }): Promise<{ reversedCount: number }> {
+    const positiveTxs = await RewardTransactionModel.find({
+      relatedEntityType: params.entityType,
+      relatedEntityId: params.entityId,
+      amount: { $gt: 0 },
+      status: { $in: ['COMPLETED', 'PENDING_REVIEW'] },
+    });
+
+    let reversedCount = 0;
+    for (const tx of positiveTxs) {
+      if (tx.status === 'PENDING_REVIEW') {
+        tx.status = 'REVERSED';
+        tx.auditReason = params.reason;
+        await tx.save();
+        await RewardWalletModel.updateOne(
+          { _id: tx.walletId, pendingPoints: { $gte: tx.amount } },
+          { $inc: { pendingPoints: -tx.amount, reversedPoints: tx.amount } },
+        );
+        reversedCount += 1;
+        continue;
+      }
+
+      const reversalIdem = `rev-entity:${tx._id.toString()}`;
+      const alreadyReversed = await RewardTransactionModel.exists({ idempotencyKey: reversalIdem });
+      if (alreadyReversed) continue;
+
+      const wallet = await RewardWalletModel.findById(tx.walletId);
+      if (!wallet) continue;
+
+      const deductAmt = Math.min(wallet.availablePoints, tx.amount);
+      if (deductAmt > 0) {
+        await rewardWalletService.recordAtomicDebit({
+          userId: tx.userId.toString(),
+          pointsToDeduct: deductAmt,
+          transactionType: 'REVERSED',
+          activitySource: tx.activitySource,
+          description: `Reward reversed: ${params.reason}`,
+          idempotencyKey: reversalIdem,
+          relatedEntityType: params.entityType,
+          relatedEntityId: params.entityId,
+          createdByAdminId: params.actorAdminId,
+          auditReason: params.reason,
+          counterField: 'reversedPoints',
+          reduceLifetime: true,
+        });
+      }
+
+      tx.status = 'REVERSED';
+      tx.auditReason = params.reason;
+      await tx.save();
+      reversedCount += 1;
+    }
+
+    return { reversedCount };
   },
 };

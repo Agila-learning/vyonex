@@ -11,12 +11,24 @@ web-build/
 android/
 ios/
 
-# Environment files
+# Environment files (allow only *.example templates)
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+!.env.*.example
+
+# Firebase & mobile signing credentials (NEVER commit)
+google-services.json
+GoogleService-Info.plist
+*firebase-adminsdk*.json
+*service-account*.json
+*serviceAccount*.json
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.keystore
 
 # Logs
 logs/

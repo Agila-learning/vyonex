@@ -1,22 +1,27 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { VideoItem } from '@vyonex/shared-types';
 import { formatCompactCount } from '@vyonex/shared-utils';
-import { VBadge, VButton, VCard, VEmptyState, VHeader } from '../components/ui';
+import { VBadge, VButton, VCard, VCardSkeleton, VEmptyState, VHeader, useVToast } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
 
 export const SavedVideosScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const { theme } = useTheme();
+  const { showToast } = useVToast();
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const loadSaved = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await userApi.videos.getSaved(1, 30);
       setVideos(res.data.items);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load saved videos');
     } finally {
       setLoading(false);
     }
@@ -29,6 +34,7 @@ export const SavedVideosScreen: React.FC<{ onBack: () => void }> = ({ onBack }) 
   const removeSaved = async (videoId: string) => {
     await userApi.videos.unsave(videoId);
     setVideos((prev) => prev.filter((v) => v.id !== videoId));
+    showToast('Removed', 'Video removed from your saved library.', 'info');
   };
 
   return (
@@ -38,7 +44,18 @@ export const SavedVideosScreen: React.FC<{ onBack: () => void }> = ({ onBack }) 
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadSaved} />}
       >
         <VHeader title="Saved Videos" subtitle="Your bookmarked business insights" onBack={onBack} />
-        {videos.length === 0 && !loading ? (
+        {error && (
+          <VCard style={{ borderColor: theme.danger, gap: 8 }}>
+            <Text style={{ color: theme.danger, fontSize: 13 }}>{error}</Text>
+            <VButton title="Retry" variant="outline" onPress={() => void loadSaved()} />
+          </VCard>
+        )}
+        {loading && videos.length === 0 ? (
+          <View style={{ gap: 10 }}>
+            <VCardSkeleton />
+            <VCardSkeleton />
+          </View>
+        ) : videos.length === 0 && !loading ? (
           <VEmptyState
             icon="bookmark-outline"
             title="No saved videos yet"

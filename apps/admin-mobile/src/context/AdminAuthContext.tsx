@@ -1,13 +1,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { ACCOUNT_ROLES, PermissionKey, UserProfile } from '@vyonex/shared-types';
-import { adminMobileApi } from '../lib/api';
+import { adminMobileApi, initAdminRuntimeApiBaseUrl } from '../lib/api';
+import { registerAdminPushDevice, unregisterAdminPushDevice } from '../lib/pushNotifications';
 
 interface AdminAuthContextValue {
   adminUser: UserProfile | null;
   permissions: PermissionKey[];
   isInitializing: boolean;
   isAuthenticated: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, mfaCode?: string) => Promise<void>;
+  refreshSession: () => Promise<void>;
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
 }
@@ -20,6 +22,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isInitializing, setIsInitializing] = useState(true);
 
   const restoreSession = useCallback(async () => {
+    await initAdminRuntimeApiBaseUrl();
     const tokens = await adminMobileApi.getTokens();
     if (!tokens?.accessToken) {
       setAdminUser(null);
@@ -37,6 +40,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       } else {
         setAdminUser(me.data.user);
         setPermissions(me.data.permissions);
+        void registerAdminPushDevice();
       }
     } catch {
       await adminMobileApi.clearTokens();
@@ -51,15 +55,21 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     void restoreSession();
   }, [restoreSession]);
 
-  const login = async (email: string, password: string) => {
-    const res = await adminMobileApi.admin.login({ email, password });
+  const login = async (email: string, password: string, mfaCode?: string) => {
+    const res = await adminMobileApi.admin.login({
+      email,
+      password,
+      ...(mfaCode ? { mfaCode } : {}),
+    });
     setAdminUser(res.data.user);
     const me = await adminMobileApi.auth.me();
     setPermissions(me.data.permissions);
+    void registerAdminPushDevice();
   };
 
   const logout = async () => {
     try {
+      await unregisterAdminPushDevice();
       await adminMobileApi.auth.logout();
     } finally {
       setAdminUser(null);
@@ -69,6 +79,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const logoutAll = async () => {
     try {
+      await unregisterAdminPushDevice();
       await adminMobileApi.auth.logoutAll();
     } finally {
       setAdminUser(null);
@@ -84,6 +95,7 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         isInitializing,
         isAuthenticated: Boolean(adminUser),
         login,
+        refreshSession: restoreSession,
         logout,
         logoutAll,
       }}

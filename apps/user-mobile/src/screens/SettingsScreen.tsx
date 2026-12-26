@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { VButton, VCard, VHeader } from '../components/ui';
+import { VButton, VCard, VConfirmModal, VHeader, useVToast } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
+import { PrivacyComplianceCard } from '../components/PrivacyComplianceCard';
 
 export const SettingsScreen: React.FC<{
   onBack: () => void;
@@ -13,8 +14,10 @@ export const SettingsScreen: React.FC<{
 }> = ({ onBack, onOpenSubscription, onOpenLanguagePrefs }) => {
   const { user, logout, logoutAll } = useAuth();
   const { theme, isDark, toggleTheme } = useTheme();
+  const { showToast } = useVToast();
   const [healthText, setHealthText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmLogoutAll, setConfirmLogoutAll] = useState(false);
 
   const checkHealth = async () => {
     try {
@@ -90,13 +93,26 @@ export const SettingsScreen: React.FC<{
             title="Logout From All Devices"
             variant="danger"
             loading={busy}
-            onPress={async () => {
-              setBusy(true);
-              await logoutAll();
-            }}
+            onPress={() => setConfirmLogoutAll(true)}
           />
         </VCard>
+        <PrivacyComplianceCard />
       </ScrollView>
+
+      <VConfirmModal
+        visible={confirmLogoutAll}
+        title="Logout From All Devices?"
+        description="This revokes your active refresh sessions across every phone and browser."
+        confirmLabel="Logout Everywhere"
+        destructive
+        loading={busy}
+        onConfirm={async () => {
+          setBusy(true);
+          showToast('Sessions Revoked', 'Signing out across all devices.', 'info');
+          await logoutAll();
+        }}
+        onCancel={() => setConfirmLogoutAll(false)}
+      />
     </SafeAreaView>
   );
 };

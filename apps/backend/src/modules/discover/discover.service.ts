@@ -1,11 +1,14 @@
 import {
   AccountRole,
+  BusinessProfileType,
   DiscoverResponse,
   ProfessionalProfile,
   VIDEO_CATEGORIES,
   VideoCategory,
 } from '@vyonex/shared-types';
 import { FollowModel } from '../interactions/follow.model';
+import { blockService } from '../interactions/block.service';
+import { platformService } from '../platform/platform.service';
 import { ProfileDocument, ProfileModel } from '../profiles/profile.model';
 import { mergeProfileDTO } from '../profiles/profile.service';
 import { UserDocument, UserModel } from '../users/user.model';
@@ -17,10 +20,18 @@ export const discoverService = {
   async discover(
     query: {
       q?: string;
-      type?: 'all' | 'videos' | 'users' | 'companies' | 'hashtags';
+      type?: 'all' | 'videos' | 'users' | 'companies' | 'hashtags' | 'businesses';
       category?: VideoCategory;
+      businessCategory?: string;
+      businessProfileType?: BusinessProfileType;
+      productOrService?: string;
       industry?: string;
       location?: string;
+      state?: string;
+      district?: string;
+      city?: string;
+      pinCode?: string;
+      indiaOnly?: boolean;
       language?: string;
       role?: AccountRole;
       limit: number;
@@ -30,8 +41,14 @@ export const discoverService = {
     const escapedQ = query.q ? query.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : null;
     const regexQ = escapedQ ? new RegExp(escapedQ, 'i') : null;
 
+    const blockedIds = await blockService.getBlockedUserIdsFor(viewerUserId);
+    const blockedObjectIds = blockedIds;
+
     // 1. Video search (STRICTLY PUBLISHED only!)
     const videoFilter: Record<string, unknown> = { status: 'PUBLISHED' };
+    if (blockedObjectIds.length > 0) {
+      videoFilter.creatorId = { $nin: blockedObjectIds };
+    }
     if (query.category) videoFilter.category = query.category;
     if (query.language) videoFilter.originalLanguage = query.language;
     if (regexQ) {
@@ -44,15 +61,21 @@ export const discoverService = {
       ];
     }
 
-    // 2. Creator / Company search
+    // 2. Creator / Business / Company search
     const userFilter: Record<string, unknown> = {
       status: 'ACTIVE',
       roles: { $ne: 'SUPER_ADMIN' },
+      ...(blockedObjectIds.length > 0 ? { _id: { $nin: blockedObjectIds } } : {}),
     };
     if (query.role) {
       userFilter.roles = query.role;
     } else if (query.type === 'companies') {
       userFilter.roles = 'COMPANY_OWNER';
+    } else if (query.type === 'businesses') {
+      userFilter.roles = { $in: ['COMPANY_OWNER', 'PROJECT_OWNER', 'FREELANCER', 'SPONSOR'] };
+    }
+    if (query.indiaOnly) {
+      userFilter['location.country'] = /^india$/i;
     }
     if (query.industry) {
       userFilter.industry = new RegExp(query.industry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
@@ -60,27 +83,78 @@ export const discoverService = {
     if (query.language) {
       userFilter.preferredLanguage = query.language;
     }
+
+    const andClauses: Record<string, unknown>[] = [];
+    if (query.state) {
+      andClauses.push({
+        'location.state': new RegExp(query.state.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'),
+      });
+    }
+    if (query.district) {
+      andClauses.push({
+        'location.district': new RegExp(query.district.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'),
+      });
+    }
+    if (query.city) {
+      andClauses.push({
+        'location.city': new RegExp(query.city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'),
+      });
+    }
+    if (query.pinCode) {
+      andClauses.push({
+        'location.pinCode': query.pinCode.trim(),
+      });
+    }
     if (query.location) {
       const locRegex = new RegExp(query.location.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      userFilter.$or = [
-        { 'location.city': locRegex },
-        { 'location.state': locRegex },
-        { 'location.country': locRegex },
-      ];
+      andClauses.push({
+        $or: [
+          { 'location.city': locRegex },
+          { 'location.district': locRegex },
+          { 'location.state': locRegex },
+          { 'location.country': locRegex },
+          { 'location.pinCode': locRegex },
+        ],
+      });
     }
-    if (regexQ) {
-      const nameOr = [
-        { fullName: regexQ },
-        { businessName: regexQ },
-        { industry: regexQ },
-        { skills: regexQ },
-      ];
-      if (userFilter.$or) {
-        userFilter.$and = [{ $or: userFilter.$or }, { $or: nameOr }];
-        delete userFilter.$or;
-      } else {
-        userFilter.$or = nameOr;
+
+    // Optional profile-level business filters (category, profile type, products & services)
+    if (query.businessCategory || query.businessProfileType || query.productOrService) {
+      const profFilter: Record<string, unknown> = {};
+      if (query.businessCategory) {
+        profFilter.businessCategorySlug = query.businessCategory.trim().toLowerCase();
       }
+      if (query.businessProfileType) {
+        profFilter.businessProfileType = query.businessProfileType;
+      }
+      if (query.productOrService) {
+        const psRx = new RegExp(
+          query.productOrService.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+          'i',
+        );
+        profFilter.productsAndServices = psRx;
+      }
+      const matchingProfUserIds = await ProfileModel.find(profFilter).distinct('userId');
+      andClauses.push({ _id: { $in: matchingProfUserIds } });
+    }
+
+    if (regexQ) {
+      const matchingProdUserIds = await ProfileModel.find({
+        $or: [{ productsAndServices: regexQ }, { businessSubcategory: regexQ }],
+      }).distinct('userId');
+      andClauses.push({
+        $or: [
+          { fullName: regexQ },
+          { businessName: regexQ },
+          { industry: regexQ },
+          { skills: regexQ },
+          { _id: { $in: matchingProdUserIds } },
+        ],
+      });
+    }
+
+    if (andClauses.length > 0) {
+      userFilter.$and = andClauses;
     }
 
     // Recommendation context from viewer's interests + followed creators
@@ -98,7 +172,14 @@ export const discoverService = {
       followedIds = follows.map((f) => f.followingId);
     }
 
-    const recommendedFilter: Record<string, unknown> = { status: 'PUBLISHED' };
+    const recommendedFilter: Record<string, unknown> = {
+      status: 'PUBLISHED',
+      ...(blockedObjectIds.length > 0 ? { creatorId: { $nin: blockedObjectIds } } : {}),
+    };
+    const publishedPublicFilter: Record<string, unknown> = {
+      status: 'PUBLISHED',
+      ...(blockedObjectIds.length > 0 ? { creatorId: { $nin: blockedObjectIds } } : {}),
+    };
     if (followedIds.length > 0 || viewerInterests.length > 0) {
       const recOr: Record<string, unknown>[] = [];
       if (followedIds.length > 0) recOr.push({ creatorId: { $in: followedIds } });
@@ -125,18 +206,23 @@ export const discoverService = {
       VideoModel.find(videoFilter)
         .sort({ viewsCount: -1, publishedAt: -1 })
         .limit(query.limit),
-      VideoModel.find({ status: 'PUBLISHED' })
+      VideoModel.find(publishedPublicFilter)
         .sort({ viewsCount: -1, likesCount: -1, publishedAt: -1 })
         .limit(8),
-      VideoModel.find({ status: 'PUBLISHED' }).sort({ publishedAt: -1 }).limit(8),
+      VideoModel.find(publishedPublicFilter).sort({ publishedAt: -1 }).limit(8),
       VideoModel.find(recommendedFilter)
         .sort({ likesCount: -1, publishedAt: -1 })
         .limit(8),
       UserModel.find(userFilter).sort({ isVerified: -1, createdAt: -1 }).limit(query.limit),
-      ProfileModel.find().sort({ followersCount: -1, publishedVideosCount: -1 }).limit(8),
+      ProfileModel.find(
+        blockedObjectIds.length > 0 ? { userId: { $nin: blockedObjectIds } } : {},
+      )
+        .sort({ followersCount: -1, publishedVideosCount: -1 })
+        .limit(8),
       UserModel.find({
         status: 'ACTIVE',
         roles: 'COMPANY_OWNER',
+        ...(blockedObjectIds.length > 0 ? { _id: { $nin: blockedObjectIds } } : {}),
       })
         .sort({ createdAt: -1 })
         .limit(6),
@@ -153,12 +239,14 @@ export const discoverService = {
     const matchedProfiles = await hydrateProfilesForUsers(matchedUsers, viewerUserId);
     const popularCreators = await hydrateProfilesFromProfileDocs(popularProfiles, viewerUserId);
     const newBusinesses = await hydrateProfilesForUsers(newCompanyUsers, viewerUserId);
+    const businessCategories = await platformService.listBusinessCategories({});
 
     return {
       videos,
       trendingVideos,
       popularCreators: regexQ ? matchedProfiles : popularCreators,
       newBusinesses,
+      matchedBusinesses: matchedProfiles,
       recommendedVideos,
       recentVideos,
       trendingHashtags: trendingHashtagDocs.map((h) => ({
@@ -166,6 +254,7 @@ export const discoverService = {
         usageCount: h.usageCount,
       })),
       categories: VIDEO_CATEGORIES,
+      businessCategories,
     };
   },
 };

@@ -57,9 +57,7 @@ export const roleService = {
             isSystem: true,
             isAdminRole: role.isAdminRole,
           },
-          ...(role.isAdminRole
-            ? { $set: { permissions: role.permissions } }
-            : { $addToSet: { permissions: { $each: role.permissions } } }),
+          $addToSet: { permissions: { $each: role.permissions } },
         },
         { upsert: true },
       );

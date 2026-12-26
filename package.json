@@ -11,6 +11,7 @@
   "scripts": {
     "build": "turbo run build",
     "build:packages": "pnpm --filter \"./packages/*\" build",
+    "eas-build-post-install": "pnpm --workspace-root run build:packages",
     "dev": "turbo run dev",
     "dev:backend": "pnpm --filter @vyonex/backend dev",
     "dev:admin-web": "pnpm --filter @vyonex/admin-web dev",

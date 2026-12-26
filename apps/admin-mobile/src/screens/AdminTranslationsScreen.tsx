@@ -14,7 +14,7 @@ import {
   TranslationLanguage,
   TranslationProviderConfigItem,
 } from '@vyonex/shared-types';
-import { AdminButton, AdminCard } from '../components/ui';
+import { AdminButton, AdminCard, AdminSkeleton } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { adminMobileApi } from '../lib/api';
 
@@ -92,6 +92,13 @@ export const AdminTranslationsScreen: React.FC = () => {
         <Text style={[styles.heading, { color: theme.textPrimary }]}>
           AI Translations & Dubbing
         </Text>
+
+        {refreshing && !analytics && (
+          <View style={{ gap: 10 }}>
+            <AdminSkeleton height={86} />
+            <AdminSkeleton height={110} />
+          </View>
+        )}
 
         {error && (
           <AdminCard style={{ borderColor: '#DC2626', borderWidth: 1 }}>

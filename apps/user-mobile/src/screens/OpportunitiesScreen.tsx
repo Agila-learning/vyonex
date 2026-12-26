@@ -20,7 +20,19 @@ import {
   WorkMode,
 } from '@vyonex/shared-types';
 import { formatLocation } from '@vyonex/shared-utils';
-import { VBadge, VButton, VCard, VEmptyState, VInput } from '../components/ui';
+import { LinearGradient } from 'expo-linear-gradient';
+import { VIndiaLocationPicker } from '../components/VIndiaPickers';
+import {
+  VAvatar,
+  VBadge,
+  VButton,
+  VCard,
+  VCardSkeleton,
+  VEmptyState,
+  VFilterBar,
+  VHeroBanner,
+  VSegmentedControl,
+} from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
 
@@ -63,6 +75,10 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | undefined>(undefined);
   const [selectedWorkMode, setSelectedWorkMode] = useState<WorkMode | undefined>(undefined);
+  const [stateFilter, setStateFilter] = useState<string | undefined>(undefined);
+  const [districtFilter, setDistrictFilter] = useState<string | undefined>(undefined);
+  const [cityFilter, setCityFilter] = useState<string | undefined>(undefined);
+  const [pinCodeFilter, setPinCodeFilter] = useState<string | undefined>(undefined);
 
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [applications, setApplications] = useState<ProjectApplicationItem[]>([]);
@@ -80,6 +96,10 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({
           q: search.trim() || undefined,
           category: selectedCategory,
           workMode: selectedWorkMode,
+          state: stateFilter,
+          district: districtFilter,
+          location: cityFilter,
+          pinCode: pinCodeFilter,
           limit: 20,
         });
         setProjects(res.data.items);
@@ -101,7 +121,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [hubMode, section, search, selectedCategory, selectedWorkMode]);
+  }, [hubMode, section, search, selectedCategory, selectedWorkMode, stateFilter, districtFilter, cityFilter, pinCodeFilter]);
 
   useEffect(() => {
     void loadData();
@@ -137,29 +157,31 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({
         contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadData} />}
       >
-        <View style={styles.headerRow}>
-          <View>
-            <Text style={[styles.heading, { color: theme.textPrimary }]}>Opportunities</Text>
-            <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
-              Business projects, partners & freelance collaborations
-            </Text>
-          </View>
-          <VButton
-            title="+ Post"
-            onPress={onCreateProject}
-            style={{ height: 38, paddingHorizontal: 14 }}
-          />
-        </View>
+        <VHeroBanner
+          tone="brand"
+          eyebrow="MARKETPLACE & COLLABORATION"
+          title="Opportunities"
+          subtitle="Partner with founders, pitch proposals, and collaborate in dedicated rooms."
+          icon="briefcase-outline"
+          rightBadge={
+            <VButton
+              title="+ Post"
+              onPress={onCreateProject}
+              style={{ minHeight: 36, paddingHorizontal: 14 }}
+            />
+          }
+        />
 
-        {/* Top Mode Tabs */}
+        {/* Quick Marketplace Pillars */}
         {(onOpenSponsorships || onOpenCreatorHub || onOpenBrandCampaigns) && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
             {onOpenSponsorships && (
               <VButton
-                title="Sponsorship Marketplace"
+                title="Sponsorships"
                 variant="secondary"
                 onPress={onOpenSponsorships}
-                style={{ height: 34, paddingHorizontal: 12 }}
+                leftIcon={<Ionicons name="megaphone-outline" size={14} color="#FFFFFF" />}
+                style={{ minHeight: 36, paddingHorizontal: 14 }}
               />
             )}
             {onOpenCreatorHub && (
@@ -167,130 +189,150 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({
                 title="Creator Hub"
                 variant="outline"
                 onPress={onOpenCreatorHub}
-                style={{ height: 34, paddingHorizontal: 12 }}
+                leftIcon={<Ionicons name="sparkles-outline" size={14} color={theme.accent} />}
+                style={{ minHeight: 36, paddingHorizontal: 14 }}
               />
             )}
             {onOpenBrandCampaigns && (
               <VButton
-                title="My Brand Campaigns"
+                title="Brand Campaigns"
                 variant="outline"
                 onPress={onOpenBrandCampaigns}
-                style={{ height: 34, paddingHorizontal: 12 }}
+                leftIcon={<Ionicons name="ribbon-outline" size={14} color={theme.secondary} />}
+                style={{ minHeight: 36, paddingHorizontal: 14 }}
               />
             )}
           </ScrollView>
         )}
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-          {(
-            [
-              { key: 'discover', label: 'Marketplace' },
-              { key: 'mine', label: 'My Projects' },
-              { key: 'applications', label: 'My Proposals' },
-              { key: 'saved', label: 'Saved' },
-              { key: 'invitations', label: 'Invitations' },
-            ] as const
-          ).map((tab) => {
-            const active = hubMode === tab.key;
-            return (
-              <TouchableOpacity
-                key={tab.key}
-                onPress={() => setHubMode(tab.key)}
-                style={[
-                  styles.chip,
-                  {
-                    backgroundColor: active ? theme.primary : theme.surface,
-                    borderColor: active ? theme.primary : theme.border,
-                  },
-                ]}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#FFF' : theme.textSecondary }}>
-                  {tab.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+        <VSegmentedControl
+          options={[
+            { key: 'discover', label: 'Explore' },
+            { key: 'mine', label: 'Posted' },
+            { key: 'applications', label: 'Proposals' },
+            { key: 'saved', label: 'Saved' },
+            { key: 'invitations', label: 'Invites' },
+          ]}
+          selectedKey={hubMode}
+          onSelect={(val) => setHubMode(val as typeof hubMode)}
+        />
 
         {hubMode === 'discover' && (
-          <>
-            <VInput
-              placeholder="Search projects, skills, categories..."
-              value={search}
-              onChangeText={setSearch}
-              returnKeyType="search"
-              onSubmitEditing={() => void loadData()}
-            />
+          <VFilterBar
+            searchValue={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search projects, skills, categories..."
+            onSubmitSearch={() => void loadData()}
+            quickChips={SECTIONS.map((s) => ({ label: s.label, value: s.key }))}
+            selectedChip={section}
+            onSelectChip={(val) => setSection(val as typeof section)}
+            activeFilterCount={
+              (selectedWorkMode ? 1 : 0) +
+              (selectedCategory ? 1 : 0) +
+              (stateFilter ? 1 : 0) +
+              (districtFilter ? 1 : 0) +
+              (cityFilter ? 1 : 0) +
+              (pinCodeFilter ? 1 : 0)
+            }
+            onClearAll={() => {
+              setSearch('');
+              setSelectedWorkMode(undefined);
+              setSelectedCategory(undefined);
+              setStateFilter(undefined);
+              setDistrictFilter(undefined);
+              setCityFilter(undefined);
+              setPinCodeFilter(undefined);
+            }}
+            onResetFilters={() => {
+              setSelectedWorkMode(undefined);
+              setSelectedCategory(undefined);
+              setStateFilter(undefined);
+              setDistrictFilter(undefined);
+              setCityFilter(undefined);
+              setPinCodeFilter(undefined);
+            }}
+            sheetTitle="India Project Opportunity Filters"
+            advancedContent={
+              <>
+                <VIndiaLocationPicker
+                  compact
+                  value={{
+                    state: stateFilter,
+                    district: districtFilter,
+                    city: cityFilter,
+                    pinCode: pinCodeFilter,
+                  }}
+                  onChange={(loc) => {
+                    setStateFilter(loc.state);
+                    setDistrictFilter(loc.district);
+                    setCityFilter(loc.city);
+                    setPinCodeFilter(loc.pinCode);
+                  }}
+                />
+                <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>
+                  Work Mode
+                </Text>
+                <View style={styles.wrapRow}>
+                  {WORK_MODES.map((wm) => {
+                    const active = selectedWorkMode === wm;
+                    return (
+                      <TouchableOpacity
+                        key={wm}
+                        onPress={() => setSelectedWorkMode(active ? undefined : wm)}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: active ? theme.accent : theme.background,
+                            borderColor: active ? theme.accent : theme.border,
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 12, color: active ? '#FFF' : theme.textSecondary }}>
+                          {wm}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-              {SECTIONS.map((s) => {
-                const active = s.key === section;
-                return (
-                  <TouchableOpacity
-                    key={s.key}
-                    onPress={() => setSection(s.key)}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? theme.secondary : theme.surface,
-                        borderColor: active ? theme.secondary : theme.border,
-                      },
-                    ]}
-                  >
-                    <Text style={{ fontSize: 11, fontWeight: '600', color: active ? '#FFF' : theme.textSecondary }}>
-                      {s.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-              {WORK_MODES.map((wm) => {
-                const active = selectedWorkMode === wm;
-                return (
-                  <TouchableOpacity
-                    key={wm}
-                    onPress={() => setSelectedWorkMode(active ? undefined : wm)}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? theme.accent : theme.surface,
-                        borderColor: theme.border,
-                      },
-                    ]}
-                  >
-                    <Text style={{ fontSize: 11, color: active ? '#FFF' : theme.textSecondary }}>
-                      {wm}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-              {PROJECT_CATEGORIES.slice(0, 6).map((cat) => {
-                const active = selectedCategory === cat;
-                return (
-                  <TouchableOpacity
-                    key={cat}
-                    onPress={() => setSelectedCategory(active ? undefined : cat)}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? theme.secondary : theme.surface,
-                        borderColor: theme.border,
-                      },
-                    ]}
-                  >
-                    <Text style={{ fontSize: 11, color: active ? '#FFF' : theme.textSecondary }}>
-                      {cat}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </>
+                <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>
+                  Category
+                </Text>
+                <View style={styles.wrapRow}>
+                  {PROJECT_CATEGORIES.map((cat) => {
+                    const active = selectedCategory === cat;
+                    return (
+                      <TouchableOpacity
+                        key={cat}
+                        onPress={() => setSelectedCategory(active ? undefined : cat)}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: active ? theme.secondary : theme.background,
+                            borderColor: active ? theme.secondary : theme.border,
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 12, color: active ? '#FFF' : theme.textSecondary }}>
+                          {cat}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </>
+            }
+          />
         )}
 
         {error && <Text style={{ color: theme.danger, fontSize: 12 }}>{error}</Text>}
+
+        {loading && projects.length === 0 && (
+          <View style={{ gap: 12 }}>
+            <VCardSkeleton />
+            <VCardSkeleton />
+          </View>
+        )}
 
         {/* Projects List */}
         {(hubMode === 'discover' || hubMode === 'mine' || hubMode === 'saved') &&
@@ -307,59 +349,101 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({
               onAction={hubMode === 'mine' ? onCreateProject : undefined}
             />
           ) : (
-            projects.map((p) => (
-              <TouchableOpacity key={p.id} activeOpacity={0.9} onPress={() => onOpenProject(p.id)}>
-                <VCard style={{ gap: 8 }}>
-                  <View style={styles.rowBetween}>
-                    <VBadge label={p.category} tone="blue" />
-                    <VBadge
-                      label={p.status}
-                      tone={p.status === 'PUBLISHED' || p.status === 'IN_PROGRESS' ? 'success' : 'warning'}
-                    />
-                  </View>
-
-                  <Text style={[styles.projTitle, { color: theme.textPrimary }]}>{p.title}</Text>
-                  <Text style={{ color: theme.textSecondary, fontSize: 12 }} numberOfLines={2}>
-                    {p.shortDescription}
-                  </Text>
-
-                  <View style={styles.ownerRow}>
-                    <Text style={{ color: theme.textPrimary, fontSize: 12, fontWeight: '600' }}>
-                      {p.owner.fullName}
-                    </Text>
-                    {p.owner.isVerified && (
-                      <Ionicons name="checkmark-circle" size={14} color={theme.secondary} />
-                    )}
-                    <Text style={{ color: theme.textMuted, fontSize: 11 }}>
-                      · {p.workMode} · {formatLocation(p.location)}
-                    </Text>
-                  </View>
-
-                  <Text style={{ color: theme.secondary, fontSize: 12, fontWeight: '700' }}>
-                    {formatBudget(p)}
-                  </Text>
-
-                  {p.requiredSkills.length > 0 && (
-                    <View style={styles.wrapRow}>
-                      {p.requiredSkills.slice(0, 4).map((skill) => (
-                        <VBadge key={skill} label={skill} tone="violet" />
-                      ))}
-                    </View>
-                  )}
-
-                  <View style={styles.metaFooter}>
-                    <Text style={{ color: theme.textMuted, fontSize: 11 }}>
-                      {p.applicantsCount} applicants · Posted {new Date(p.createdAt).toLocaleDateString()}
-                    </Text>
-                    {p.applicationDeadline && (
-                      <Text style={{ color: theme.textMuted, fontSize: 11 }}>
-                        Due {new Date(p.applicationDeadline).toLocaleDateString()}
+            projects.map((p, index) => {
+              const isSpotlight = index === 0 && hubMode === 'discover';
+              if (isSpotlight) {
+                return (
+                  <TouchableOpacity key={p.id} activeOpacity={0.92} onPress={() => onOpenProject(p.id)}>
+                    <LinearGradient
+                      colors={['#14213D', '#234287', '#356DF3']}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={{ borderRadius: 18, padding: 18, gap: 10 }}
+                    >
+                      <View style={styles.rowBetween}>
+                        <View style={{ backgroundColor: 'rgba(53,201,208,0.2)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 }}>
+                          <Text style={{ color: '#35C9D0', fontSize: 10, fontWeight: '800', letterSpacing: 0.7 }}>
+                            SPOTLIGHT · {p.category.toUpperCase()}
+                          </Text>
+                        </View>
+                        <VBadge label={p.workMode} tone="cyan" />
+                      </View>
+                      <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '700' }}>{p.title}</Text>
+                      <Text style={{ color: '#E2E8F0', fontSize: 13, lineHeight: 19 }} numberOfLines={2}>
+                        {p.shortDescription}
                       </Text>
+                      <View style={styles.ownerRow}>
+                        <VAvatar name={p.owner.fullName} size="sm" verified={p.owner.isVerified} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                            {p.owner.fullName}
+                          </Text>
+                          <Text style={{ color: '#CBD5E1', fontSize: 11 }}>
+                            {formatLocation(p.location)} · {p.applicantsCount} applicants
+                          </Text>
+                        </View>
+                        <Text style={{ color: '#35C9D0', fontSize: 12, fontWeight: '800' }}>
+                          {formatBudget(p)}
+                        </Text>
+                      </View>
+                    </LinearGradient>
+                  </TouchableOpacity>
+                );
+              }
+              return (
+                <TouchableOpacity key={p.id} activeOpacity={0.9} onPress={() => onOpenProject(p.id)}>
+                  <VCard style={{ gap: 10 }}>
+                    <View style={styles.rowBetween}>
+                      <VBadge label={p.category} tone="blue" />
+                      <VBadge
+                        label={p.status}
+                        dot
+                        tone={p.status === 'PUBLISHED' || p.status === 'IN_PROGRESS' ? 'success' : 'warning'}
+                      />
+                    </View>
+
+                    <Text style={[styles.projTitle, { color: theme.textPrimary }]}>{p.title}</Text>
+                    <Text style={{ color: theme.textSecondary, fontSize: 12, lineHeight: 18 }} numberOfLines={2}>
+                      {p.shortDescription}
+                    </Text>
+
+                    <View style={styles.ownerRow}>
+                      <VAvatar name={p.owner.fullName} size="sm" verified={p.owner.isVerified} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: theme.textPrimary, fontSize: 12, fontWeight: '700' }}>
+                          {p.owner.fullName}
+                        </Text>
+                        <Text style={{ color: theme.textMuted, fontSize: 11 }}>
+                          {p.workMode} · {formatLocation(p.location)}
+                        </Text>
+                      </View>
+                      <Text style={{ color: theme.secondary, fontSize: 12, fontWeight: '700' }}>
+                        {formatBudget(p)}
+                      </Text>
+                    </View>
+
+                    {p.requiredSkills.length > 0 && (
+                      <View style={styles.wrapRow}>
+                        {p.requiredSkills.slice(0, 4).map((skill) => (
+                          <VBadge key={skill} label={skill} tone="violet" />
+                        ))}
+                      </View>
                     )}
-                  </View>
-                </VCard>
-              </TouchableOpacity>
-            ))
+
+                    <View style={styles.metaFooter}>
+                      <Text style={{ color: theme.textMuted, fontSize: 11 }}>
+                        {p.applicantsCount} applicants · Posted {new Date(p.createdAt).toLocaleDateString()}
+                      </Text>
+                      {p.applicationDeadline && (
+                        <Text style={{ color: theme.textMuted, fontSize: 11 }}>
+                          Due {new Date(p.applicationDeadline).toLocaleDateString()}
+                        </Text>
+                      )}
+                    </View>
+                  </VCard>
+                </TouchableOpacity>
+              );
+            })
           ))}
 
         {/* My Applications List */}

@@ -17,7 +17,7 @@ import {
   RewardRedemption,
   RewardTransaction,
 } from '@vyonex/shared-types';
-import { AdminButton, AdminCard, AdminInput } from '../components/ui';
+import { AdminButton, AdminCard, AdminInput, AdminSkeleton } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { adminMobileApi } from '../lib/api';
 
@@ -176,6 +176,13 @@ export const AdminRewardsScreen: React.FC = () => {
         <Text style={[styles.subtitle, { color: theme.textMuted }]}>
           Approvals, loyalty tiers, experience selection & fraud review
         </Text>
+
+        {refreshing && !analytics && (
+          <View style={{ gap: 10 }}>
+            <AdminSkeleton height={86} />
+            <AdminSkeleton height={110} />
+          </View>
+        )}
 
         {error && (
           <AdminCard style={{ borderColor: theme.danger }}>

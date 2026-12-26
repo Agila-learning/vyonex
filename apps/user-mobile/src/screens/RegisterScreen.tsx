@@ -1,23 +1,26 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  Animated,
-  ScrollView,
+  ActivityIndicator,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { VyonexApiError } from '@vyonex/api-client';
+import { RADII, SHADOWS, VYONEX_BRAND } from '@vyonex/design-tokens';
 import {
   ACCOUNT_ROLES,
   AccountRole,
+  ROLE_METADATA,
   SUPPORTED_LANGUAGES,
+  USER_ASSIGNABLE_ROLES,
 } from '@vyonex/shared-types';
+import { isValidIndianPhoneNumber, normalizeIndianPhoneNumber } from '@vyonex/shared-utils';
 import { registerSchema } from '@vyonex/validation';
-import { VButton, VCard, VInput } from '../components/ui';
+import { UserAuthBackdrop, VFormContainer } from '../components/auth/MobileAuthVisuals';
+import { VButton, VInput, VSuccessBanner } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 
@@ -26,20 +29,28 @@ interface RegisterScreenProps {
   onLogin: () => void;
 }
 
-const QUICK_ROLES: Array<{ key: AccountRole; label: string }> = [
-  { key: ACCOUNT_ROLES.FREELANCER, label: 'Freelancer' },
-  { key: ACCOUNT_ROLES.COMPANY_OWNER, label: 'Business / Startup' },
-  { key: ACCOUNT_ROLES.CONTENT_CREATOR, label: 'Creator' },
-  { key: ACCOUNT_ROLES.PROJECT_OWNER, label: 'Project Owner' },
-  { key: ACCOUNT_ROLES.BRAND_ADVERTISER, label: 'Brand / Sponsor' },
-];
-
 type AuthPhase = 'idle' | 'loading' | 'success' | 'error';
+type Step = 1 | 2 | 3;
+
+function getPasswordStrength(pw: string): { score: number; label: string; color: string } {
+  let score = 0;
+  if (pw.length >= 8) score += 1;
+  if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score += 1;
+  if (/\d/.test(pw)) score += 1;
+  if (/[^A-Za-z0-9]/.test(pw)) score += 1;
+
+  if (pw.length === 0) return { score: 0, label: 'Enter at least 8 characters', color: '#94A3B8' };
+  if (score <= 1) return { score: 1, label: 'Weak — add uppercase & numbers', color: '#DC2626' };
+  if (score === 2) return { score: 2, label: 'Fair — add a symbol for stronger security', color: '#F59E0B' };
+  if (score === 3) return { score: 3, label: 'Good password', color: '#356DF3' };
+  return { score: 4, label: 'Strong business-grade password', color: '#16A34A' };
+}
 
 export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin }) => {
   const { register } = useAuth();
   const { theme } = useTheme();
 
+  const [step, setStep] = useState<Step>(1);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -47,26 +58,12 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
   const [selectedRoles, setSelectedRoles] = useState<AccountRole[]>([ACCOUNT_ROLES.FREELANCER]);
   const [referralCode, setReferralCode] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [consentAccepted, setConsentAccepted] = useState(false);
+
   const [phase, setPhase] = useState<AuthPhase>('idle');
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
-  const pulseAnim = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    if (phase !== 'loading') {
-      pulseAnim.setValue(1);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 1.07, duration: 500, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 0.96, duration: 500, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [phase, pulseAnim]);
+  const strength = useMemo(() => getPasswordStrength(password), [password]);
 
   const toggleRole = (role: AccountRole) => {
     setSelectedRoles((prev) => {
@@ -77,13 +74,58 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
     });
   };
 
+  const goNext = () => {
+    setFeedbackMsg(null);
+    setPhase('idle');
+
+    if (step === 1) {
+      if (fullName.trim().length < 2) {
+        setPhase('error');
+        setFeedbackMsg('Please enter your full name (at least 2 characters).');
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        setPhase('error');
+        setFeedbackMsg('Please enter a valid business email address.');
+        return;
+      }
+      if (phoneNumber.trim() && !isValidIndianPhoneNumber(phoneNumber.trim())) {
+        setPhase('error');
+        setFeedbackMsg('Enter a valid 10-digit Indian mobile number (+91 XXXXX XXXXX).');
+        return;
+      }
+      if (password.length < 8) {
+        setPhase('error');
+        setFeedbackMsg('Password must be at least 8 characters long.');
+        return;
+      }
+      setStep(2);
+      return;
+    }
+
+    if (step === 2) {
+      if (selectedRoles.length === 0) {
+        setPhase('error');
+        setFeedbackMsg('Select at least one business role to continue.');
+        return;
+      }
+      setStep(3);
+    }
+  };
+
   const handleRegister = async () => {
     setFeedbackMsg(null);
+    if (!consentAccepted) {
+      setPhase('error');
+      setFeedbackMsg('Please accept the Terms & Privacy Policy before creating your account.');
+      return;
+    }
+
     const parsed = registerSchema.safeParse({
       fullName,
       email,
       password,
-      phoneNumber: phoneNumber.trim() || undefined,
+      phoneNumber: phoneNumber.trim() ? normalizeIndianPhoneNumber(phoneNumber.trim()) : undefined,
       preferredLanguage,
       referralCode: referralCode.trim() || undefined,
       roles: selectedRoles,
@@ -98,11 +140,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
     setPhase('loading');
     setFeedbackMsg('Creating your VYONEX business account & 7-day trial...');
     try {
-      const promise = register(parsed.data);
-      setTimeout(() => {
-        setPhase((cur) => (cur === 'loading' ? 'success' : cur));
-      }, 280);
-      await promise;
+      await register(parsed.data);
       setPhase('success');
       setFeedbackMsg('Account created! Entering VYONEX onboarding...');
     } catch (err) {
@@ -110,272 +148,522 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
       if (err instanceof VyonexApiError) {
         setFeedbackMsg(err.message);
       } else {
-        setFeedbackMsg('Unable to create account. Check backend connection.');
+        setFeedbackMsg('Failed to fetch — verify backend server is running on port 5000.');
       }
     }
   };
 
   return (
-    <SafeAreaView
-      edges={['top', 'bottom', 'left', 'right']}
-      style={[styles.safe, { backgroundColor: theme.background }]}
+    <UserAuthBackdrop
+      headlineTop="Join"
+      headlineAccent="VYONEX!"
+      subtitle="Build your multi-role business profile with a 7-day Premium trial."
+      backLabel={step > 1 ? `Step ${step - 1}` : 'Home'}
+      onBack={() => (step > 1 ? setStep((s) => (s - 1) as Step) : onBack())}
     >
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        <LinearGradient
-          colors={['#14213D', '#292256', '#8055E8']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.heroBanner}
-        >
-          <View style={styles.heroTopRow}>
-            <TouchableOpacity onPress={onBack} style={styles.backPill}>
-              <Ionicons name="chevron-back" size={18} color="#FFFFFF" />
-              <Text style={styles.backPillText}>Back</Text>
-            </TouchableOpacity>
-            <View style={styles.tagPill}>
-              <Text style={styles.tagText}>7-DAY FREE TRIAL</Text>
-            </View>
-          </View>
-
-          <View style={styles.brandHeroRow}>
-            <Animated.View style={[styles.emblemBox, { transform: [{ scale: pulseAnim }] }]}>
-              <Text style={styles.emblemLetter}>V</Text>
-            </Animated.View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.heroTitle}>Join VYONEX</Text>
-              <Text style={styles.heroSub}>Create your multi-role business profile</Text>
-            </View>
-          </View>
-        </LinearGradient>
-
-        <VCard style={styles.card}>
-          <VInput
-            label="Full Name"
-            value={fullName}
-            onChangeText={setFullName}
-            placeholder="Aarav Mehta"
-          />
-          <VInput
-            label="Email Address"
-            value={email}
-            onChangeText={setEmail}
-            placeholder="aarav@company.com"
-            keyboardType="email-address"
-            autoCapitalize="none"
-          />
-          <VInput
-            label="Mobile Number (Optional)"
-            value={phoneNumber}
-            onChangeText={setPhoneNumber}
-            placeholder="+919876543210"
-            keyboardType="phone-pad"
-          />
-
-          <View style={{ gap: 6 }}>
-            <Text style={[styles.fieldLabel, { color: theme.textPrimary }]}>
-              Account Roles (Select 1 or more)
-            </Text>
-            <View style={styles.chipWrap}>
-              {QUICK_ROLES.map((r) => {
-                const active = selectedRoles.includes(r.key);
-                return (
-                  <TouchableOpacity
-                    key={r.key}
-                    onPress={() => toggleRole(r.key)}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? theme.secondary : theme.background,
-                        borderColor: active ? theme.secondary : theme.border,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '700',
-                        color: active ? '#FFFFFF' : theme.textPrimary,
-                      }}
-                    >
-                      {r.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
-          <View style={{ gap: 6 }}>
-            <Text style={[styles.fieldLabel, { color: theme.textPrimary }]}>
-              Preferred Language
-            </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.langRow}>
-              {SUPPORTED_LANGUAGES.map((lang) => {
-                const active = preferredLanguage === lang;
-                return (
-                  <TouchableOpacity
-                    key={lang}
-                    onPress={() => setPreferredLanguage(lang)}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? theme.primary : theme.background,
-                        borderColor: active ? theme.primary : theme.border,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '700',
-                        color: active ? '#FFFFFF' : theme.textPrimary,
-                      }}
-                    >
-                      {lang}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </View>
-
-          <VInput
-            label="Referral Code (Optional)"
-            value={referralCode}
-            onChangeText={setReferralCode}
-            placeholder="VX1234AB"
-            autoCapitalize="characters"
-          />
-
-          <View style={{ gap: 6 }}>
-            <VInput
-              label="Password"
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Min 8 chars, upper, lower, number"
-              secureTextEntry={!showPassword}
+      <View style={styles.cardHeader}>
+        <Text style={styles.cardHeading}>Create Business Account</Text>
+        <Text style={styles.cardSub}>Step {step} of 3 · Multi-role identity & 11 languages</Text>
+        <View style={styles.progressTrack}>
+          {[1, 2, 3].map((num) => (
+            <LinearGradient
+              key={num}
+              colors={step >= num ? ['#1760F0', '#7B3FE4'] : ['#E2E8F0', '#E2E8F0']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.progressSeg}
             />
-            <TouchableOpacity onPress={() => setShowPassword((v) => !v)} style={styles.eyeRow}>
-              <Ionicons
-                name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                size={16}
-                color={theme.secondary}
-              />
-              <Text style={{ fontSize: 12, fontWeight: '600', color: theme.secondary }}>
-                {showPassword ? 'Hide password' : 'Show password'}
-              </Text>
-            </TouchableOpacity>
-          </View>
+          ))}
+        </View>
+      </View>
 
-          {phase === 'loading' && (
-            <View style={[styles.statusBanner, { backgroundColor: theme.infoSoft, borderColor: theme.secondary }]}>
-              <Ionicons name="sync-outline" size={18} color={theme.secondary} />
-              <Text style={[styles.statusText, { color: theme.secondary }]}>
-                {feedbackMsg ?? 'Setting up account...'}
+      <VFormContainer
+        onSubmit={() => {
+          if (step < 3) goNext();
+          else void handleRegister();
+        }}
+        style={styles.formStack}
+      >
+        <View style={styles.formFields}>
+          {step === 1 && (
+            <>
+              <Text style={styles.stepTitle}>1. Identity & Security</Text>
+              <VInput
+                label="Full Name"
+                placeholder="Aarav Sharma"
+                leftIcon="person-outline"
+                autoComplete="name"
+                value={fullName}
+                onChangeText={setFullName}
+              />
+              <VInput
+                label="Business Email"
+                placeholder="aarav@vyonex.com"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoComplete="email"
+                textContentType="emailAddress"
+                leftIcon="mail-outline"
+                value={email}
+                onChangeText={setEmail}
+              />
+              <VInput
+                label="Indian Mobile Number (+91, optional)"
+                placeholder="+91 98765 43210"
+                keyboardType="phone-pad"
+                autoComplete="tel"
+                leftIcon="call-outline"
+                value={phoneNumber}
+                onChangeText={setPhoneNumber}
+              />
+              <Text style={{ fontSize: 11, color: '#64748B', marginTop: -4 }}>
+                VYONEX operates in India (+91 · INR ₹).
               </Text>
+              <VInput
+                label="Password"
+                placeholder="Minimum 8 characters"
+                secureTextEntry
+                showPasswordToggle
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="new-password"
+                textContentType="newPassword"
+                leftIcon="lock-closed-outline"
+                value={password}
+                onChangeText={setPassword}
+              />
+
+              <View style={styles.strengthWrap}>
+                <View style={styles.strengthBars}>
+                  {[1, 2, 3, 4].map((bar) => (
+                    <View
+                      key={bar}
+                      style={[
+                        styles.strengthSeg,
+                        {
+                          backgroundColor: strength.score >= bar ? strength.color : '#E2E8F0',
+                        },
+                      ]}
+                    />
+                  ))}
+                </View>
+                <Text style={{ color: strength.color, fontSize: 12, fontWeight: '600' }}>
+                  {strength.label}
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                onPress={goNext}
+                accessibilityRole="button"
+                activeOpacity={0.9}
+                style={SHADOWS.md}
+              >
+                <LinearGradient
+                  colors={['#1760F0', '#5E4AE8', '#7B3FE4']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.submitBtn}
+                >
+                  <Text style={styles.submitText}>Continue to Roles & Language</Text>
+                  <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+                </LinearGradient>
+              </TouchableOpacity>
+            </>
+          )}
+
+          {step === 2 && (
+            <>
+              <Text style={styles.stepTitle}>2. Roles & Preferred Language</Text>
+              <Text style={styles.helper}>
+                Select one or more roles you operate under. Switch active roles anytime.
+              </Text>
+
+              <View style={styles.chipWrap}>
+                {USER_ASSIGNABLE_ROLES.map((roleKey) => {
+                  const active = selectedRoles.includes(roleKey);
+                  const meta = ROLE_METADATA[roleKey];
+                  return (
+                    <TouchableOpacity
+                      key={roleKey}
+                      onPress={() => toggleRole(roleKey)}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: active }}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: active ? '#2563EB' : '#F4F7FC',
+                          borderColor: active ? '#2563EB' : '#DCE4F2',
+                        },
+                      ]}
+                    >
+                      {active && <Ionicons name="checkmark-circle" size={14} color="#FFFFFF" />}
+                      <Text
+                        style={{
+                          color: active ? '#FFFFFF' : '#1E293B',
+                          fontSize: 12,
+                          fontWeight: '600',
+                        }}
+                      >
+                        {meta.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.label}>Preferred Language (AI Subtitles & Feed)</Text>
+              <View style={styles.chipWrap}>
+                {SUPPORTED_LANGUAGES.map((lang) => {
+                  const active = preferredLanguage === lang;
+                  return (
+                    <TouchableOpacity
+                      key={lang}
+                      onPress={() => setPreferredLanguage(lang)}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: active ? '#7C3AED' : '#F4F7FC',
+                          borderColor: active ? '#7C3AED' : '#DCE4F2',
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: active ? '#FFFFFF' : '#475569',
+                          fontSize: 12,
+                          fontWeight: '600',
+                        }}
+                      >
+                        {lang}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <View style={styles.navRow}>
+                <VButton
+                  title="Back"
+                  variant="outline"
+                  onPress={() => setStep(1)}
+                  style={{ flex: 1 }}
+                />
+                <TouchableOpacity onPress={goNext} style={{ flex: 1.5 }} activeOpacity={0.9}>
+                  <LinearGradient
+                    colors={['#1760F0', '#5E4AE8', '#7B3FE4']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={[styles.submitBtn, { marginTop: 0 }]}
+                  >
+                    <Text style={styles.submitText}>Next: Consent</Text>
+                    <Ionicons name="arrow-forward" size={17} color="#FFFFFF" />
+                  </LinearGradient>
+                </TouchableOpacity>
+              </View>
+            </>
+          )}
+
+          {step === 3 && (
+            <>
+              <Text style={styles.stepTitle}>3. Referral & Consent</Text>
+
+              <VInput
+                label="Referral / Partner Code (optional)"
+                placeholder="Enter invitation code"
+                autoCapitalize="characters"
+                leftIcon="gift-outline"
+                value={referralCode}
+                onChangeText={setReferralCode}
+              />
+
+              <View style={styles.summaryBox}>
+                <Text style={styles.summaryTitle}>Account Summary</Text>
+                <Text style={styles.summaryLine}>
+                  Name: <Text style={styles.summaryStrong}>{fullName}</Text>
+                </Text>
+                <Text style={styles.summaryLine}>
+                  Email: <Text style={styles.summaryStrong}>{email}</Text>
+                </Text>
+                <Text style={styles.summaryLine}>
+                  Roles:{' '}
+                  <Text style={styles.summaryStrong}>
+                    {selectedRoles.map((r) => ROLE_METADATA[r].label).join(', ')}
+                  </Text>
+                </Text>
+                <Text style={styles.summaryLine}>
+                  Language: <Text style={styles.summaryStrong}>{preferredLanguage}</Text>
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                onPress={() => setConsentAccepted((v) => !v)}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: consentAccepted }}
+                style={[
+                  styles.consentRow,
+                  {
+                    borderColor: consentAccepted ? theme.success : '#DCE4F2',
+                    backgroundColor: consentAccepted ? '#ECFDF3' : '#F4F7FC',
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={consentAccepted ? 'checkbox' : 'square-outline'}
+                  size={22}
+                  color={consentAccepted ? theme.success : '#94A3B8'}
+                />
+                <Text style={styles.consentText}>
+                  I agree to VYONEX Terms of Service, Privacy Policy (DPDP), and understand this
+                  account is dedicated to business & professional networking.
+                </Text>
+              </TouchableOpacity>
+
+              <View style={styles.navRow}>
+                <VButton
+                  title="Back"
+                  variant="outline"
+                  onPress={() => setStep(2)}
+                  disabled={phase === 'loading' || phase === 'success'}
+                  style={{ flex: 1 }}
+                />
+                <TouchableOpacity
+                  onPress={handleRegister}
+                  disabled={phase === 'loading' || phase === 'success'}
+                  style={[
+                    { flex: 1.6 },
+                    (phase === 'loading' || phase === 'success') && { opacity: 0.7 },
+                  ]}
+                  activeOpacity={0.9}
+                >
+                  <LinearGradient
+                    colors={['#1760F0', '#5E4AE8', '#7B3FE4']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={[styles.submitBtn, { marginTop: 0 }]}
+                  >
+                    {phase === 'loading' ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Ionicons name="rocket-outline" size={17} color="#FFFFFF" />
+                    )}
+                    <Text style={styles.submitText}>
+                      {phase === 'loading'
+                        ? 'Creating...'
+                        : phase === 'success'
+                          ? 'Created!'
+                          : 'Create Account'}
+                    </Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              </View>
+            </>
+          )}
+
+          {phase === 'loading' && feedbackMsg && (
+            <View style={[styles.statusBanner, { backgroundColor: '#EEF4FF', borderColor: '#93C5FD' }]}>
+              <ActivityIndicator size="small" color="#2563EB" />
+              <Text style={[styles.statusText, { color: '#1D4ED8' }]}>{feedbackMsg}</Text>
             </View>
           )}
 
-          {phase === 'success' && (
-            <View style={[styles.statusBanner, { backgroundColor: theme.successSoft, borderColor: theme.success }]}>
-              <Ionicons name="checkmark-circle" size={18} color={theme.success} />
-              <Text style={[styles.statusText, { color: theme.success }]}>
-                {feedbackMsg ?? 'Account created! Entering workspace...'}
-              </Text>
-            </View>
+          {phase === 'success' && feedbackMsg && (
+            <VSuccessBanner title="Welcome to VYONEX" subtitle={feedbackMsg} />
           )}
 
           {phase === 'error' && feedbackMsg && (
-            <View style={[styles.statusBanner, { backgroundColor: theme.dangerSoft, borderColor: theme.danger }]}>
-              <Ionicons name="alert-circle" size={18} color={theme.danger} />
-              <Text style={[styles.statusText, { color: theme.danger }]}>{feedbackMsg}</Text>
+            <View
+              accessibilityRole="alert"
+              style={[styles.statusBanner, { backgroundColor: '#FEECEC', borderColor: '#F5B8B8' }]}
+            >
+              <Ionicons name="alert-circle" size={19} color="#DC2626" />
+              <Text style={[styles.statusText, { color: '#B91C1C' }]}>{feedbackMsg}</Text>
             </View>
           )}
-
-          <VButton
-            title={
-              phase === 'loading'
-                ? 'Creating Account...'
-                : phase === 'success'
-                  ? 'Account Ready...'
-                  : 'Create Account & Continue'
-            }
-            onPress={() => void handleRegister()}
-            loading={phase === 'loading'}
-            disabled={phase === 'loading' || phase === 'success'}
-          />
-        </VCard>
-
-        <View style={styles.footerRow}>
-          <Text style={{ color: theme.textSecondary }}>Already registered?</Text>
-          <TouchableOpacity onPress={onLogin}>
-            <Text style={[styles.linkText, { color: theme.secondary }]}>Sign in</Text>
-          </TouchableOpacity>
         </View>
-      </ScrollView>
-    </SafeAreaView>
+      </VFormContainer>
+
+      <View style={styles.dividerFooter}>
+        <View style={styles.hairline} />
+        <Text style={styles.footerPrefix}>Already have a {VYONEX_BRAND.name} account?</Text>
+        <TouchableOpacity onPress={onLogin}>
+          <Text style={styles.footerAction}>Sign In</Text>
+        </TouchableOpacity>
+        <View style={styles.hairline} />
+      </View>
+    </UserAuthBackdrop>
   );
 };
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  scroll: { padding: 18, gap: 16, paddingBottom: 36 },
-  heroBanner: {
-    borderRadius: 22,
-    padding: 18,
-    gap: 14,
+  cardHeader: {
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 4,
   },
-  heroTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  backPill: {
+  cardHeading: {
+    fontSize: 21,
+    fontWeight: '800',
+    color: '#111E3C',
+  },
+  cardSub: {
+    fontSize: 12.5,
+    color: '#64748B',
+    textAlign: 'center',
+  },
+  progressTrack: {
+    width: '100%',
+    flexDirection: 'row',
+    gap: 7,
+    marginTop: 6,
+  },
+  progressSeg: {
+    flex: 1,
+    height: 5,
+    borderRadius: 999,
+  },
+  formStack: {
+    width: '100%',
+  },
+  formFields: {
+    gap: 12,
+    width: '100%',
+  },
+  stepTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#111E3C',
+  },
+  label: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#14213D',
+    marginTop: 4,
+  },
+  helper: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#64748B',
+    marginTop: -4,
+  },
+  strengthWrap: {
+    gap: 5,
+  },
+  strengthBars: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  strengthSeg: {
+    flex: 1,
+    height: 4,
+    borderRadius: 4,
+  },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  chip: {
+    minHeight: 34,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
+    gap: 5,
   },
-  backPillText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
-  tagPill: {
-    backgroundColor: 'rgba(53,201,208,0.2)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  tagText: { color: '#35C9D0', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
-  brandHeroRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  emblemBox: {
-    width: 46,
-    height: 46,
-    borderRadius: 15,
-    backgroundColor: 'rgba(255,255,255,0.18)',
+  summaryBox: {
+    borderRadius: RADII.md,
     borderWidth: 1,
-    borderColor: 'rgba(53,201,208,0.6)',
+    borderColor: '#DCE4F2',
+    backgroundColor: '#F4F7FC',
+    padding: 12,
+    gap: 4,
+  },
+  summaryTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#111E3C',
+    marginBottom: 2,
+  },
+  summaryLine: {
+    fontSize: 12,
+    color: '#475569',
+  },
+  summaryStrong: {
+    color: '#111E3C',
+    fontWeight: '700',
+  },
+  consentRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    padding: 12,
+  },
+  consentText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#1E293B',
+  },
+  navRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+    alignItems: 'center',
+  },
+  submitBtn: {
+    minHeight: 48,
+    borderRadius: RADII.pill,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
   },
-  emblemLetter: { color: '#FFFFFF', fontSize: 22, fontWeight: '900' },
-  heroTitle: { color: '#FFFFFF', fontSize: 22, fontWeight: '900' },
-  heroSub: { color: '#E2E8F0', fontSize: 12, fontWeight: '500', marginTop: 2 },
-  card: { gap: 14 },
-  fieldLabel: { fontSize: 13, fontWeight: '600' },
-  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  langRow: { gap: 8, paddingVertical: 2 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1 },
-  eyeRow: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-end' },
+  submitText: {
+    color: '#FFFFFF',
+    fontSize: 14.5,
+    fontWeight: '700',
+  },
   statusBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: RADII.md,
     borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
   },
-  statusText: { flex: 1, fontSize: 13, fontWeight: '600' },
-  footerRow: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: 4 },
-  linkText: { fontSize: 13, fontWeight: '700' },
+  statusText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    flex: 1,
+    lineHeight: 17,
+  },
+  dividerFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 4,
+    flexWrap: 'wrap',
+  },
+  hairline: {
+    flex: 1,
+    minWidth: 14,
+    height: 1,
+    backgroundColor: '#E2E8F0',
+  },
+  footerPrefix: {
+    fontSize: 12,
+    color: '#64748B',
+  },
+  footerAction: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#1D4ED8',
+  },
 });
