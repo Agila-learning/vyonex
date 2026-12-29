@@ -68,6 +68,24 @@ const envSchema = z.object({
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
   RAZORPAY_PLAN_ID_MONTHLY: z.string().optional(),
   RAZORPAY_MODE: z.enum(['test', 'live']).default('test'),
+  SUBSCRIPTION_RECONCILIATION_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined ? true : v === 'true' || v === '1')),
+  SUBSCRIPTION_RECONCILIATION_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(7 * 86400_000)
+    .default(6 * 60 * 60 * 1000),
+  SUBSCRIPTION_RECONCILIATION_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(10),
+  SUBSCRIPTION_RECONCILIATION_REQUEST_DELAY_MS: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(10000)
+    .default(150),
+  SUBSCRIPTION_RECONCILIATION_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(2),
   TRANSLATION_ENABLED: z
     .string()
     .optional()
@@ -140,6 +158,11 @@ export interface AppEnv {
   RAZORPAY_WEBHOOK_SECRET?: string;
   RAZORPAY_PLAN_ID_MONTHLY?: string;
   RAZORPAY_MODE: 'test' | 'live';
+  SUBSCRIPTION_RECONCILIATION_ENABLED: boolean;
+  SUBSCRIPTION_RECONCILIATION_INTERVAL_MS: number;
+  SUBSCRIPTION_RECONCILIATION_BATCH_SIZE: number;
+  SUBSCRIPTION_RECONCILIATION_REQUEST_DELAY_MS: number;
+  SUBSCRIPTION_RECONCILIATION_MAX_RETRIES: number;
   TRANSLATION_ENABLED: boolean;
   TRANSLATION_PROVIDER: 'OPENAI' | 'GOOGLE' | 'AWS' | 'DISABLED' | 'MOCK';
   TRANSCRIPTION_PROVIDER: 'OPENAI' | 'GOOGLE' | 'AWS' | 'DISABLED' | 'MOCK';
@@ -166,12 +189,20 @@ export interface AppEnv {
 const INSTANCE_ID = `${process.env.HOSTNAME || 'node'}-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
 let cachedEnv: AppEnv | null = null;
 
+function extractMongoDatabaseName(uri: string): string | undefined {
+  const withoutQuery = uri.split('?')[0] ?? '';
+  const match = withoutQuery.match(/^mongodb(?:\+srv)?:\/\/[^/]+\/([^/]+)$/i);
+  return match?.[1]?.trim().toLowerCase() || undefined;
+}
+
 function validateStrictEnvironment(env: AppEnv): void {
   if (env.NODE_ENV !== 'production' && env.NODE_ENV !== 'staging') {
     return;
   }
 
   const errors: string[] = [];
+  const mongoDbName = extractMongoDatabaseName(env.MONGODB_URI);
+  const mongoUriLower = env.MONGODB_URI.toLowerCase();
 
   if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) {
     errors.push('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct in staging/production');
@@ -182,8 +213,14 @@ function validateStrictEnvironment(env: AppEnv): void {
   if (env.CLIENT_ORIGINS_LIST.length === 0 || env.CLIENT_ORIGINS_LIST.includes('*')) {
     errors.push('CLIENT_ORIGINS must list explicit allowed origins without wildcard (*) in staging/production');
   }
-  if (env.MONGODB_URI.includes('vyonex_test')) {
+  if (mongoDbName === 'vyonex_test' || mongoUriLower.includes('vyonex_test')) {
     errors.push('Staging/Production cannot connect to the vyonex_test database');
+  }
+  if (
+    env.NODE_ENV === 'staging' &&
+    (mongoDbName === 'vyonex_prod' || mongoUriLower.includes('vyonex_prod'))
+  ) {
+    errors.push('Staging cannot connect to the vyonex_prod database');
   }
 
   if (env.NODE_ENV === 'staging' && env.RAZORPAY_MODE === 'live') {
@@ -280,6 +317,11 @@ export function getEnv(): AppEnv {
     RAZORPAY_WEBHOOK_SECRET: data.RAZORPAY_WEBHOOK_SECRET,
     RAZORPAY_PLAN_ID_MONTHLY: data.RAZORPAY_PLAN_ID_MONTHLY,
     RAZORPAY_MODE: data.RAZORPAY_MODE,
+    SUBSCRIPTION_RECONCILIATION_ENABLED: data.SUBSCRIPTION_RECONCILIATION_ENABLED,
+    SUBSCRIPTION_RECONCILIATION_INTERVAL_MS: data.SUBSCRIPTION_RECONCILIATION_INTERVAL_MS,
+    SUBSCRIPTION_RECONCILIATION_BATCH_SIZE: data.SUBSCRIPTION_RECONCILIATION_BATCH_SIZE,
+    SUBSCRIPTION_RECONCILIATION_REQUEST_DELAY_MS: data.SUBSCRIPTION_RECONCILIATION_REQUEST_DELAY_MS,
+    SUBSCRIPTION_RECONCILIATION_MAX_RETRIES: data.SUBSCRIPTION_RECONCILIATION_MAX_RETRIES,
     TRANSLATION_ENABLED: data.TRANSLATION_ENABLED,
     TRANSLATION_PROVIDER: data.TRANSLATION_PROVIDER,
     TRANSCRIPTION_PROVIDER: data.TRANSCRIPTION_PROVIDER,

@@ -80,6 +80,7 @@ export interface UserSubscriptionDocument extends Document {
   lastFailedPaymentAt?: Date;
   lastFailureReason?: string;
   lastWebhookEventAt?: Date;
+  lastReconciledAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -117,6 +118,7 @@ const subscriptionSchema = new Schema<UserSubscriptionDocument>(
     lastFailedPaymentAt: { type: Date },
     lastFailureReason: { type: String, trim: true },
     lastWebhookEventAt: { type: Date },
+    lastReconciledAt: { type: Date, index: true },
   },
   { collection: 'subscriptions', timestamps: true },
 );

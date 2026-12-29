@@ -60,13 +60,14 @@ export async function recordCustomerOwnershipMismatchAudit(params: {
   action:
     | 'RAZORPAY_CUSTOMER_OWNERSHIP_MISMATCH'
     | 'RAZORPAY_CHECKOUT_CUSTOMER_MISMATCH'
-    | 'RAZORPAY_WEBHOOK_CUSTOMER_MISMATCH';
+    | 'RAZORPAY_WEBHOOK_CUSTOMER_MISMATCH'
+    | 'RAZORPAY_RECONCILIATION_CUSTOMER_MISMATCH';
   targetType: 'USER' | 'SUBSCRIPTION';
   targetId: string;
   expectedCustomerId?: string;
   actualCustomerId?: string;
   providerSubscriptionId?: string;
-  source: 'CUSTOMER_RESOLUTION' | 'SUBSCRIPTION_CREATE' | 'CHECKOUT_VERIFY' | 'WEBHOOK';
+  source: 'CUSTOMER_RESOLUTION' | 'SUBSCRIPTION_CREATE' | 'CHECKOUT_VERIFY' | 'WEBHOOK' | 'RECONCILIATION';
   actorType: 'SYSTEM' | 'WEBHOOK';
   subscriptionId?: mongoose.Types.ObjectId | string;
   currentStatus?: SubscriptionStatus;
@@ -392,7 +393,7 @@ export async function verifySubscriptionCustomerOwnership(params: {
   incomingSubCustomerId?: string;
   incomingPayCustomerId?: string;
   providerSubscriptionId?: string;
-  source: 'CHECKOUT_VERIFY' | 'WEBHOOK';
+  source: 'CHECKOUT_VERIFY' | 'WEBHOOK' | 'RECONCILIATION';
   verifyGatewayOwnershipWhenUnset?: boolean;
 }): Promise<{ verifiedCustomerId?: string }> {
   const subCust = params.incomingSubCustomerId?.trim();
@@ -401,12 +402,38 @@ export async function verifySubscriptionCustomerOwnership(params: {
   const user = await UserModel.findById(params.userId)
     .select('razorpayCustomerId email')
     .lean();
-  const expectedCustomerId = params.storedSubCustomerId?.trim() || user?.razorpayCustomerId?.trim();
+  const storedSubCust = params.storedSubCustomerId?.trim();
+  const userCust = user?.razorpayCustomerId?.trim();
+  const expectedCustomerId = storedSubCust || userCust;
   const auditAction =
     params.source === 'CHECKOUT_VERIFY'
       ? 'RAZORPAY_CHECKOUT_CUSTOMER_MISMATCH'
-      : 'RAZORPAY_WEBHOOK_CUSTOMER_MISMATCH';
+      : params.source === 'RECONCILIATION'
+        ? 'RAZORPAY_RECONCILIATION_CUSTOMER_MISMATCH'
+        : 'RAZORPAY_WEBHOOK_CUSTOMER_MISMATCH';
   const actorType = params.source === 'WEBHOOK' ? 'WEBHOOK' : 'SYSTEM';
+
+  if (storedSubCust && userCust && storedSubCust !== userCust) {
+    await recordCustomerOwnershipMismatchAudit({
+      userId: params.userId,
+      actorEmail: user?.email,
+      action: auditAction,
+      targetType: 'SUBSCRIPTION',
+      targetId: params.subscriptionId.toString(),
+      expectedCustomerId: userCust,
+      actualCustomerId: storedSubCust,
+      providerSubscriptionId: params.providerSubscriptionId,
+      source: params.source,
+      actorType,
+      subscriptionId: params.subscriptionId,
+      currentStatus: params.currentStatus,
+      reason: 'Subscription customer ID conflicts with authenticated user Razorpay customer ID',
+    });
+    throw new ConflictError(
+      'Subscription customer ID does not match the user Razorpay customer mapping',
+      'RAZORPAY_CUSTOMER_OWNERSHIP_MISMATCH',
+    );
+  }
 
   if (subCust && payCust && subCust !== payCust) {
     await recordCustomerOwnershipMismatchAudit({
@@ -431,11 +458,7 @@ export async function verifySubscriptionCustomerOwnership(params: {
   }
 
   const incomingCustomerId = subCust || payCust;
-  if (!incomingCustomerId) {
-    return { verifiedCustomerId: expectedCustomerId };
-  }
-
-  if (expectedCustomerId && incomingCustomerId !== expectedCustomerId) {
+  if (incomingCustomerId && expectedCustomerId && incomingCustomerId !== expectedCustomerId) {
     await recordCustomerOwnershipMismatchAudit({
       userId: params.userId,
       actorEmail: user?.email,
@@ -457,9 +480,14 @@ export async function verifySubscriptionCustomerOwnership(params: {
     );
   }
 
+  const customerToCheck = incomingCustomerId || expectedCustomerId;
+  if (!customerToCheck) {
+    return { verifiedCustomerId: undefined };
+  }
+
   const [otherUserOwning, otherSubOwning] = await Promise.all([
-    UserModel.exists({ _id: { $ne: params.userId }, razorpayCustomerId: incomingCustomerId }),
-    SubscriptionModel.exists({ userId: { $ne: params.userId }, providerCustomerId: incomingCustomerId }),
+    UserModel.exists({ _id: { $ne: params.userId }, razorpayCustomerId: customerToCheck }),
+    SubscriptionModel.exists({ userId: { $ne: params.userId }, providerCustomerId: customerToCheck }),
   ]);
 
   if (otherUserOwning || otherSubOwning) {
@@ -470,7 +498,7 @@ export async function verifySubscriptionCustomerOwnership(params: {
       targetType: 'SUBSCRIPTION',
       targetId: params.subscriptionId.toString(),
       expectedCustomerId,
-      actualCustomerId: incomingCustomerId,
+      actualCustomerId: customerToCheck,
       providerSubscriptionId: params.providerSubscriptionId,
       source: params.source,
       actorType,
@@ -482,6 +510,10 @@ export async function verifySubscriptionCustomerOwnership(params: {
       'Razorpay customer ID belongs to another VYONEX account',
       'RAZORPAY_CUSTOMER_OWNERSHIP_MISMATCH',
     );
+  }
+
+  if (!incomingCustomerId) {
+    return { verifiedCustomerId: expectedCustomerId };
   }
 
   if (params.verifyGatewayOwnershipWhenUnset && !expectedCustomerId) {

@@ -7,7 +7,14 @@ export interface ProjectPaymentWebhookEventDocument extends Document {
   providerOrderId?: string;
   providerPaymentId?: string;
   providerRefundId?: string;
-  processingStatus: 'RECEIVED' | 'PROCESSED' | 'IGNORED_DUPLICATE' | 'IGNORED_NOT_FOUND' | 'FAILED';
+  providerDisputeId?: string;
+  processingStatus:
+    | 'RECEIVED'
+    | 'PROCESSED'
+    | 'IGNORED_DUPLICATE'
+    | 'IGNORED_STALE'
+    | 'IGNORED_NOT_FOUND'
+    | 'FAILED';
   errorMessage?: string;
   eventCreatedAt: Date;
   createdAt: Date;
@@ -22,9 +29,17 @@ const projectPaymentWebhookEventSchema = new Schema<ProjectPaymentWebhookEventDo
     providerOrderId: { type: String, trim: true },
     providerPaymentId: { type: String, trim: true },
     providerRefundId: { type: String, trim: true },
+    providerDisputeId: { type: String, trim: true },
     processingStatus: {
       type: String,
-      enum: ['RECEIVED', 'PROCESSED', 'IGNORED_DUPLICATE', 'IGNORED_NOT_FOUND', 'FAILED'],
+      enum: [
+        'RECEIVED',
+        'PROCESSED',
+        'IGNORED_DUPLICATE',
+        'IGNORED_STALE',
+        'IGNORED_NOT_FOUND',
+        'FAILED',
+      ],
       default: 'RECEIVED',
     },
     errorMessage: { type: String, trim: true },

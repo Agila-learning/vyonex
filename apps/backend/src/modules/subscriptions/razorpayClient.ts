@@ -24,6 +24,8 @@ export interface RazorpayGatewaySubscriptionResponse {
   current_end?: number | null;
   ended_at?: number | null;
   customer_id?: string;
+  created_at?: number;
+  updated_at?: number;
   notes?: Record<string, string | number>;
 }
 
@@ -186,9 +188,36 @@ class LiveRazorpayGateway implements IRazorpayGateway {
   }
 
   async fetchSubscription(subscriptionId: string): Promise<RazorpayGatewaySubscriptionResponse> {
+    const cleanId = subscriptionId?.trim();
+    if (!cleanId) {
+      throw new BadRequestError(
+        'Razorpay subscription ID is required for gateway fetch',
+        'INVALID_PROVIDER_SUBSCRIPTION_ID',
+      );
+    }
+
     const client = this.getClient();
-    const res = await client.subscriptions.fetch(subscriptionId);
-    return res as unknown as RazorpayGatewaySubscriptionResponse;
+    const timeoutMs = 10_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const res = await Promise.race([
+        client.subscriptions.fetch(cleanId),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(
+              new AppError({
+                message: 'Razorpay subscription fetch timed out',
+                statusCode: 504,
+                code: 'RAZORPAY_GATEWAY_TIMEOUT',
+              }),
+            );
+          }, timeoutMs);
+        }),
+      ]);
+      return res as unknown as RazorpayGatewaySubscriptionResponse;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async fetchPayment(paymentId: string): Promise<RazorpayGatewayPaymentResponse> {
@@ -229,6 +258,12 @@ export function setRazorpayGatewayAdapter(adapter: IRazorpayGateway | null): voi
 
 export function getRazorpayGateway(): IRazorpayGateway {
   return activeGatewayOverride ?? defaultGateway;
+}
+
+export function hasConfiguredRazorpayCredentials(): boolean {
+  if (activeGatewayOverride) return true;
+  const env = getEnv();
+  return Boolean(env.RAZORPAY_KEY_ID?.trim() && env.RAZORPAY_KEY_SECRET?.trim());
 }
 
 // Razorpay Subscriptions signature: HMAC_SHA256(razorpay_payment_id + "|" + stored_subscription_id, key_secret)

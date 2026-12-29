@@ -1949,6 +1949,26 @@ export async function runSubscriptionLifecycleSweep(limit = 100): Promise<{
     }
   }
 
+  // 5. Periodic bounded gateway reconciliation for eligible non-terminal subscriptions
+  try {
+    const env = getEnv();
+    if (env.SUBSCRIPTION_RECONCILIATION_ENABLED) {
+      const { runPeriodicGatewayReconciliation } = await import(
+        './subscriptionWebhook.service'
+      );
+      const reconSummary = await runPeriodicGatewayReconciliation({
+        limit: Math.min(limit, env.SUBSCRIPTION_RECONCILIATION_BATCH_SIZE),
+      });
+      if (reconSummary.checked > 0 || reconSummary.failed > 0) {
+        logger.info('Completed periodic subscription gateway reconciliation', reconSummary);
+      }
+    }
+  } catch (err) {
+    logger.warn('Periodic subscription gateway reconciliation sweep failed non-fatally', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
   return {
     trialsWarned,
     trialsExpired,

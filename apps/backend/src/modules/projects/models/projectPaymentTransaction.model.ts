@@ -35,6 +35,18 @@ export interface ProjectPaymentTransactionDocument extends Document {
   failedAt?: Date;
   failureReason?: string;
   disputeReason?: string;
+  processedRefundIds: string[];
+  lastWebhookEventAt?: Date;
+  disputeRecords?: Array<{
+    disputeId: string;
+    status: 'CREATED' | 'LOST';
+    amountPaise?: number;
+    reason?: string;
+    createdAt: Date;
+    updatedAt: Date;
+    resolvedAt?: Date;
+    reversedLedgerId?: mongoose.Types.ObjectId;
+  }>;
   refundRefs: mongoose.Types.ObjectId[];
   auditMetadata?: Record<string, unknown>;
   createdAt: Date;
@@ -83,6 +95,23 @@ const projectPaymentTransactionSchema = new Schema<ProjectPaymentTransactionDocu
     failedAt: { type: Date },
     failureReason: { type: String, trim: true, maxlength: 500 },
     disputeReason: { type: String, trim: true, maxlength: 500 },
+    processedRefundIds: { type: [String], default: [] },
+    lastWebhookEventAt: { type: Date },
+    disputeRecords: {
+      type: [
+        {
+          disputeId: { type: String, required: true, trim: true },
+          status: { type: String, enum: ['CREATED', 'LOST'], required: true },
+          amountPaise: { type: Number, min: 0 },
+          reason: { type: String, trim: true, maxlength: 500 },
+          createdAt: { type: Date, required: true },
+          updatedAt: { type: Date, required: true },
+          resolvedAt: { type: Date },
+          reversedLedgerId: { type: Schema.Types.ObjectId, ref: 'ProjectCommissionLedger' },
+        },
+      ],
+      default: [],
+    },
     refundRefs: [{ type: Schema.Types.ObjectId, ref: 'ProjectPaymentRefund' }],
     auditMetadata: { type: Schema.Types.Mixed },
   },

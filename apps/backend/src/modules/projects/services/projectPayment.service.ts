@@ -232,6 +232,141 @@ async function resolveMetadataMaps(params: {
   };
 }
 
+export interface ProjectWebhookPayloadCheck {
+  valid: boolean;
+  reason?: string;
+  resolvedPaymentId?: string;
+}
+
+/**
+ * Validates provider order, payment ID, amount, currency, and status fields
+ * for project milestone capture/order-paid webhooks before mutating ledgers.
+ */
+export function verifyProjectPaymentWebhookPayload(params: {
+  eventName: string;
+  tx: {
+    paymentProvider: string;
+    providerOrderId?: string;
+    providerPaymentId?: string;
+    grossAmountPaise: number;
+    currency: string;
+    status: string;
+    projectId: { toString(): string };
+    milestoneId: { toString(): string };
+  };
+  orderEntity?: {
+    id?: string;
+    amount?: number;
+    amount_paid?: number;
+    currency?: string;
+    status?: string;
+    notes?: Record<string, string | number>;
+  };
+  paymentEntity?: {
+    id?: string;
+    order_id?: string;
+    amount?: number;
+    currency?: string;
+    status?: string;
+    notes?: Record<string, string | number>;
+  };
+}): ProjectWebhookPayloadCheck {
+  const { eventName, tx, orderEntity, paymentEntity } = params;
+
+  if (tx.paymentProvider !== 'RAZORPAY') {
+    return { valid: false, reason: 'MANUAL_PAYMENT_NOT_GATEWAY_VERIFIABLE' };
+  }
+
+  if (orderEntity?.id && tx.providerOrderId && orderEntity.id.trim() !== tx.providerOrderId.trim()) {
+    return { valid: false, reason: 'ORDER_MISMATCH' };
+  }
+
+  if (
+    paymentEntity?.order_id &&
+    tx.providerOrderId &&
+    paymentEntity.order_id.trim() !== tx.providerOrderId.trim()
+  ) {
+    return { valid: false, reason: 'ORDER_MISMATCH' };
+  }
+
+  if (
+    orderEntity?.id &&
+    paymentEntity?.order_id &&
+    orderEntity.id.trim() !== paymentEntity.order_id.trim()
+  ) {
+    return { valid: false, reason: 'ORDER_MISMATCH' };
+  }
+
+  const noteProjectId =
+    (typeof orderEntity?.notes?.projectId === 'string' ? orderEntity.notes.projectId : undefined) ??
+    (typeof paymentEntity?.notes?.projectId === 'string'
+      ? paymentEntity.notes.projectId
+      : undefined);
+  if (noteProjectId && noteProjectId.trim() !== tx.projectId.toString()) {
+    return { valid: false, reason: 'PROJECT_OWNERSHIP_MISMATCH' };
+  }
+
+  const noteMilestoneId =
+    (typeof orderEntity?.notes?.milestoneId === 'string'
+      ? orderEntity.notes.milestoneId
+      : undefined) ??
+    (typeof paymentEntity?.notes?.milestoneId === 'string'
+      ? paymentEntity.notes.milestoneId
+      : undefined);
+  if (noteMilestoneId && noteMilestoneId.trim() !== tx.milestoneId.toString()) {
+    return { valid: false, reason: 'MILESTONE_OWNERSHIP_MISMATCH' };
+  }
+
+  const payStatus = paymentEntity?.status?.trim().toLowerCase();
+  const ordStatus = orderEntity?.status?.trim().toLowerCase();
+  if (eventName === 'payment.captured') {
+    if (!paymentEntity?.id || (payStatus && payStatus !== 'captured')) {
+      return { valid: false, reason: 'PAYMENT_NOT_CAPTURED' };
+    }
+  } else if (eventName === 'order.paid') {
+    if (ordStatus && ordStatus !== 'paid') {
+      return { valid: false, reason: 'ORDER_NOT_PAID' };
+    }
+    if (payStatus && payStatus !== 'captured') {
+      return { valid: false, reason: 'PAYMENT_NOT_CAPTURED' };
+    }
+    if (!paymentEntity && !orderEntity) {
+      return { valid: false, reason: 'MISSING_ORDER_OR_PAYMENT_ENTITY' };
+    }
+  }
+
+  const reportedAmount =
+    paymentEntity?.amount ?? orderEntity?.amount_paid ?? orderEntity?.amount;
+  if (reportedAmount === undefined || reportedAmount !== tx.grossAmountPaise) {
+    return { valid: false, reason: 'AMOUNT_MISMATCH' };
+  }
+
+  const reportedCurrency = (paymentEntity?.currency ?? orderEntity?.currency)?.trim().toUpperCase();
+  if (reportedCurrency && reportedCurrency !== tx.currency.trim().toUpperCase()) {
+    return { valid: false, reason: 'CURRENCY_MISMATCH' };
+  }
+
+  const resolvedPaymentId = paymentEntity?.id?.trim() || tx.providerPaymentId?.trim();
+  const postSettlementStatuses = [
+    'VERIFIED',
+    'REFUND_PENDING',
+    'PARTIALLY_REFUNDED',
+    'REFUNDED',
+    'DISPUTED',
+    'REVERSED',
+  ];
+  if (
+    postSettlementStatuses.includes(tx.status) &&
+    tx.providerPaymentId &&
+    resolvedPaymentId &&
+    tx.providerPaymentId !== resolvedPaymentId
+  ) {
+    return { valid: false, reason: 'PAYMENT_ALREADY_SETTLED_CONFLICT' };
+  }
+
+  return { valid: true, resolvedPaymentId };
+}
+
 async function finalizeVerifiedPaymentTransaction(params: {
   tx: ProjectPaymentTransactionDocument;
   milestone: ProjectMilestoneDocument;
@@ -247,7 +382,14 @@ async function finalizeVerifiedPaymentTransaction(params: {
   const { tx, milestone } = params;
   const calc = calculateProjectCommissionPaise(tx.grossAmountPaise, tx.commissionBpsApplied);
 
-  if (tx.status !== 'VERIFIED') {
+  const postSettlementStatuses = [
+    'REFUND_PENDING',
+    'PARTIALLY_REFUNDED',
+    'REFUNDED',
+    'DISPUTED',
+    'REVERSED',
+  ];
+  if (!postSettlementStatuses.includes(tx.status) && tx.status !== 'VERIFIED') {
     tx.status = 'VERIFIED';
     tx.verificationStatus = params.verificationStatus;
     tx.providerPaymentId = params.providerPaymentId;
@@ -295,16 +437,32 @@ async function finalizeVerifiedPaymentTransaction(params: {
     }
   }
 
-  milestone.status = 'PAID';
-  milestone.paymentProvider = 'RAZORPAY';
-  milestone.paymentTrackingStatus = 'VERIFIED';
-  milestone.externalPaymentRef = params.providerPaymentId;
-  milestone.verifiedTransactionId = tx._id;
-  milestone.paidAmountPaise = calc.grossPaise;
-  milestone.commissionAmountPaise = calc.commissionPaise;
-  milestone.netOwnerAmountPaise = calc.netOwnerPaise;
-  milestone.paidRecordedAt = milestone.paidRecordedAt ?? tx.verifiedAt ?? new Date();
-  await milestone.save();
+  const protectedMilestoneTracking = [
+    'VERIFIED',
+    'REFUND_PENDING',
+    'PARTIALLY_REFUNDED',
+    'REFUNDED',
+    'REVERSED',
+  ];
+  if (
+    milestone.status !== 'PAID' ||
+    !protectedMilestoneTracking.includes(milestone.paymentTrackingStatus)
+  ) {
+    milestone.status = 'PAID';
+    milestone.paymentProvider = 'RAZORPAY';
+    milestone.paymentTrackingStatus = protectedMilestoneTracking.includes(
+      milestone.paymentTrackingStatus,
+    )
+      ? milestone.paymentTrackingStatus
+      : 'VERIFIED';
+    milestone.externalPaymentRef = milestone.externalPaymentRef ?? params.providerPaymentId;
+    milestone.verifiedTransactionId = tx._id;
+    milestone.paidAmountPaise = calc.grossPaise;
+    milestone.commissionAmountPaise = calc.commissionPaise;
+    milestone.netOwnerAmountPaise = calc.netOwnerPaise;
+    milestone.paidRecordedAt = milestone.paidRecordedAt ?? tx.verifiedAt ?? new Date();
+    await milestone.save();
+  }
 
   // Trigger verified owner/collaborator royalty rewards + client referral conversion check
   const payeeIdStr = tx.payeeId.toString();
@@ -625,6 +783,9 @@ export const projectPaymentService = {
 
     // Cross-check authoritative payment state directly with Razorpay
     const gwPay = await getRazorpayGateway().fetchPayment(params.razorpayPaymentId);
+    if (gwPay.order_id && tx.providerOrderId && gwPay.order_id !== tx.providerOrderId) {
+      throw new BadRequestError('Provider order ID mismatch on payment verification', 'ORDER_MISMATCH');
+    }
     if (gwPay.status !== 'captured') {
       throw new BadRequestError(
         `Payment is not captured at provider (status: ${gwPay.status})`,
@@ -641,6 +802,30 @@ export const projectPaymentService = {
     const milestone = await ProjectMilestoneModel.findById(tx.milestoneId);
     if (!milestone) {
       throw new NotFoundError('Milestone not found', 'MILESTONE_NOT_FOUND');
+    }
+
+    if (tx.status === 'VERIFIED' && tx.providerPaymentId === params.razorpayPaymentId) {
+      const existingLedger = await ProjectCommissionLedgerModel.findOne({
+        idempotencyKey: `ledger-charge:${tx._id.toString()}`,
+      });
+      if (existingLedger) {
+        return {
+          transaction: toTransactionDTO(tx),
+          ledgerEntry: toLedgerDTO(existingLedger),
+          milestone: toMilestoneDTO(milestone),
+        };
+      }
+    }
+
+    if (
+      ['VERIFIED', 'REFUND_PENDING', 'PARTIALLY_REFUNDED', 'REFUNDED', 'DISPUTED', 'REVERSED'].includes(
+        tx.status,
+      )
+    ) {
+      throw new ConflictError(
+        'Payment transaction is already settled or locked by post-payment lifecycle',
+        'PAYMENT_ALREADY_SETTLED_CONFLICT',
+      );
     }
 
     const finalized = await finalizeVerifiedPaymentTransaction({
@@ -663,6 +848,14 @@ export const projectPaymentService = {
     eventName: string;
     eventCreatedAt: Date;
     orderId?: string;
+    orderEntity?: {
+      id: string;
+      amount?: number;
+      amount_paid?: number;
+      currency?: string;
+      status?: string;
+      notes?: Record<string, string | number>;
+    };
     paymentEntity?: {
       id: string;
       order_id?: string;
@@ -670,26 +863,40 @@ export const projectPaymentService = {
       currency?: string;
       status?: string;
       error_description?: string;
+      notes?: Record<string, string | number>;
     };
     refundEntity?: {
       id: string;
       payment_id: string;
       amount: number;
+      currency?: string;
       status?: string;
+      failure_reason?: string;
+      error_description?: string;
     };
     disputeEntity?: {
       id?: string;
       payment_id?: string;
       amount?: number;
+      currency?: string;
       status?: string;
       reason_description?: string;
     };
   }): Promise<{
     handledAsProjectEvent: boolean;
-    status: 'PROCESSED' | 'IGNORED_DUPLICATE' | 'NOT_PROJECT_EVENT';
+    status: 'PROCESSED' | 'IGNORED_DUPLICATE' | 'IGNORED_STALE' | 'NOT_PROJECT_EVENT';
   }> {
-    const orderId = params.orderId ?? params.paymentEntity?.order_id;
-    const payId = params.paymentEntity?.id ?? params.refundEntity?.payment_id ?? params.disputeEntity?.payment_id;
+    if (
+      params.eventName.startsWith('subscription.') ||
+      params.eventName.startsWith('token.') ||
+      params.eventName.startsWith('invoice.')
+    ) {
+      return { handledAsProjectEvent: false, status: 'NOT_PROJECT_EVENT' };
+    }
+
+    const orderId = params.orderEntity?.id ?? params.orderId ?? params.paymentEntity?.order_id;
+    const payId =
+      params.paymentEntity?.id ?? params.refundEntity?.payment_id ?? params.disputeEntity?.payment_id;
 
     let tx = orderId
       ? await ProjectPaymentTransactionModel.findOne({ providerOrderId: orderId })
@@ -710,6 +917,7 @@ export const projectPaymentService = {
         providerOrderId: orderId,
         providerPaymentId: payId,
         providerRefundId: params.refundEntity?.id,
+        providerDisputeId: params.disputeEntity?.id,
         eventCreatedAt: params.eventCreatedAt,
         processingStatus: 'RECEIVED',
       });
@@ -721,91 +929,417 @@ export const projectPaymentService = {
     }
 
     try {
-      const milestone = await ProjectMilestoneModel.findById(tx.milestoneId);
+      const [project, milestone] = await Promise.all([
+        ProjectModel.findById(tx.projectId),
+        ProjectMilestoneModel.findById(tx.milestoneId),
+      ]);
 
       if (
-        (params.eventName === 'payment.captured' || params.eventName === 'order.paid') &&
-        params.paymentEntity &&
-        milestone
+        !project ||
+        project.status === 'REMOVED' ||
+        !milestone ||
+        milestone.projectId.toString() !== project._id.toString()
       ) {
-        if (params.paymentEntity.amount !== tx.grossAmountPaise) {
-          throw new BadRequestError('Webhook captured amount mismatch', 'AMOUNT_MISMATCH');
+        throw new ConflictError(
+          'Project or milestone ownership check failed for webhook transaction',
+          'PROJECT_OWNERSHIP_MISMATCH',
+        );
+      }
+
+      // Out-of-order / stale guard: do not let older payment failures or setup events overwrite newer state
+      if (tx.lastWebhookEventAt && params.eventCreatedAt < tx.lastWebhookEventAt) {
+        const allowLateFinalization =
+          params.eventName === 'refund.processed' ||
+          params.eventName === 'payment.dispute.lost';
+        const isUnsettled = tx.status === 'INITIATED' || tx.status === 'PROCESSING';
+        if (!allowLateFinalization && !isUnsettled) {
+          webhookDoc.processingStatus = 'IGNORED_STALE';
+          await webhookDoc.save();
+          return { handledAsProjectEvent: true, status: 'IGNORED_STALE' };
         }
-        await finalizeVerifiedPaymentTransaction({
+      }
+
+      if (params.eventName === 'payment.captured' || params.eventName === 'order.paid') {
+        const check = verifyProjectPaymentWebhookPayload({
+          eventName: params.eventName,
           tx,
-          milestone,
-          providerPaymentId: params.paymentEntity.id,
-          verificationStatus: 'WEBHOOK_VERIFIED',
-          providerEventId: params.eventId,
-          actorId: tx.payerId.toString(),
+          orderEntity: params.orderEntity,
+          paymentEntity: params.paymentEntity,
         });
+        if (!check.valid) {
+          throw new BadRequestError(
+            `Invalid project ${params.eventName} webhook payload: ${check.reason}`,
+            check.reason || 'INVALID_PAYMENT_PAYLOAD',
+          );
+        }
+
+        if (params.paymentEntity?.id) {
+          const conflictingTx = await ProjectPaymentTransactionModel.exists({
+            _id: { $ne: tx._id },
+            providerPaymentId: params.paymentEntity.id,
+          });
+          if (conflictingTx) {
+            throw new ConflictError(
+              'Provider payment ID is already bound to a different transaction',
+              'PAYMENT_OWNERSHIP_MISMATCH',
+            );
+          }
+        }
+
+        const alreadyPostSettlement = [
+          'VERIFIED',
+          'REFUND_PENDING',
+          'PARTIALLY_REFUNDED',
+          'REFUNDED',
+          'DISPUTED',
+          'REVERSED',
+        ].includes(tx.status);
+
+        if (!alreadyPostSettlement) {
+          const providerPayRef = check.resolvedPaymentId || tx.providerOrderId || params.eventId;
+          await finalizeVerifiedPaymentTransaction({
+            tx,
+            milestone,
+            providerPaymentId: providerPayRef,
+            verificationStatus: 'WEBHOOK_VERIFIED',
+            providerEventId: params.eventId,
+            actorId: tx.payerId.toString(),
+          });
+        }
+        if (!tx.lastWebhookEventAt || params.eventCreatedAt >= tx.lastWebhookEventAt) {
+          tx.lastWebhookEventAt = params.eventCreatedAt;
+          await tx.save();
+        }
       } else if (params.eventName === 'payment.failed') {
-        if (tx.status !== 'VERIFIED') {
+        if (
+          params.paymentEntity?.order_id &&
+          tx.providerOrderId &&
+          params.paymentEntity.order_id !== tx.providerOrderId
+        ) {
+          throw new BadRequestError('Order ID mismatch on payment.failed webhook', 'ORDER_MISMATCH');
+        }
+        if (tx.status === 'INITIATED' || tx.status === 'PROCESSING') {
           tx.status = 'FAILED';
           tx.verificationStatus = 'FAILED';
           tx.failedAt = new Date();
           tx.failureReason = params.paymentEntity?.error_description ?? 'Payment failed at provider';
+          if (!tx.lastWebhookEventAt || params.eventCreatedAt >= tx.lastWebhookEventAt) {
+            tx.lastWebhookEventAt = params.eventCreatedAt;
+          }
           await tx.save();
-          if (milestone && milestone.paymentTrackingStatus === 'PROCESSING') {
+          if (milestone.paymentTrackingStatus === 'PROCESSING') {
             milestone.paymentTrackingStatus = 'FAILED';
             await milestone.save();
           }
         }
-      } else if (params.eventName === 'refund.processed' && params.refundEntity && milestone) {
+      } else if (params.eventName === 'refund.processed' && params.refundEntity) {
+        const refId = params.refundEntity.id?.trim();
+        if (!refId || !Number.isInteger(params.refundEntity.amount) || params.refundEntity.amount <= 0) {
+          throw new BadRequestError('Invalid refund.processed payload', 'INVALID_REFUND_PAYLOAD');
+        }
+        if (
+          params.refundEntity.payment_id &&
+          tx.providerPaymentId &&
+          params.refundEntity.payment_id !== tx.providerPaymentId
+        ) {
+          throw new ConflictError('Refund payment ID does not match transaction', 'PAYMENT_MISMATCH');
+        }
+        if (
+          params.refundEntity.currency &&
+          params.refundEntity.currency.trim().toUpperCase() !== tx.currency.trim().toUpperCase()
+        ) {
+          throw new BadRequestError('Refund currency mismatch', 'CURRENCY_MISMATCH');
+        }
         await this.applyProviderConfirmedRefund({
           tx,
           milestone,
-          providerRefundId: params.refundEntity.id,
+          providerRefundId: refId,
           refundAmountPaise: params.refundEntity.amount,
           actorId: tx.payeeId.toString(),
         });
+        if (!tx.lastWebhookEventAt || params.eventCreatedAt >= tx.lastWebhookEventAt) {
+          tx.lastWebhookEventAt = params.eventCreatedAt;
+          await tx.save();
+        }
       } else if (params.eventName === 'refund.failed' && params.refundEntity) {
-        await ProjectPaymentRefundModel.updateOne(
-          {
+        const refId = params.refundEntity.id?.trim();
+        const refPayId = params.refundEntity.payment_id?.trim();
+        const refAmount = params.refundEntity.amount;
+        if (!refId || !Number.isInteger(refAmount) || refAmount <= 0) {
+          throw new BadRequestError('Invalid refund.failed payload', 'INVALID_REFUND_PAYLOAD');
+        }
+        if (refPayId && tx.providerPaymentId && refPayId !== tx.providerPaymentId) {
+          throw new ConflictError(
+            'Refund failure payment ID does not match project transaction',
+            'PAYMENT_MISMATCH',
+          );
+        }
+
+        const existingByRefId = await ProjectPaymentRefundModel.findOne({ providerRefundId: refId });
+        if (
+          existingByRefId &&
+          existingByRefId.paymentTransactionId.toString() !== tx._id.toString()
+        ) {
+          throw new ConflictError(
+            'Refund ID belongs to a different project payment transaction',
+            'REFUND_OWNERSHIP_MISMATCH',
+          );
+        }
+
+        if (existingByRefId?.status === 'COMPLETED' || tx.processedRefundIds?.includes(refId)) {
+          // Do not overwrite an already COMPLETED refund with an out-of-order refund.failed event
+          webhookDoc.processingStatus = 'IGNORED_STALE';
+          await webhookDoc.save();
+          return { handledAsProjectEvent: true, status: 'IGNORED_STALE' };
+        }
+
+        let targetRefund = existingByRefId;
+        if (!targetRefund) {
+          targetRefund = await ProjectPaymentRefundModel.findOne({
             paymentTransactionId: tx._id,
-            $or: [{ providerRefundId: params.refundEntity.id }, { status: 'PROCESSING' }],
-          },
-          {
-            $set: {
-              status: 'FAILED',
-              failureReason: 'Refund failed at payment provider',
-            },
-          },
-        );
+            refundAmountPaise: refAmount,
+            status: { $in: ['REQUESTED', 'APPROVED', 'PROCESSING'] },
+            $or: [{ providerRefundId: { $exists: false } }, { providerRefundId: null }],
+          });
+        }
+
+        if (targetRefund) {
+          if (refAmount !== targetRefund.refundAmountPaise) {
+            throw new BadRequestError(
+              'Refund failure amount does not match recorded refund request',
+              'REFUND_AMOUNT_MISMATCH',
+            );
+          }
+
+          if (targetRefund.status !== 'FAILED') {
+            const safeFailureReason =
+              (
+                params.refundEntity.failure_reason ||
+                params.refundEntity.error_description ||
+                'Refund failed at payment provider'
+              )
+                .trim()
+                .slice(0, 500) || 'Refund failed at payment provider';
+
+            targetRefund.status = 'FAILED';
+            targetRefund.providerRefundId = refId;
+            targetRefund.failureReason = safeFailureReason;
+            await targetRefund.save();
+
+            const otherOpenRefund = await ProjectPaymentRefundModel.exists({
+              _id: { $ne: targetRefund._id },
+              paymentTransactionId: tx._id,
+              status: { $in: ['REQUESTED', 'APPROVED', 'PROCESSING'] },
+            });
+
+            if (!otherOpenRefund && tx.status === 'REFUND_PENDING') {
+              const restoredStatus = tx.refundedAmountPaise > 0 ? 'PARTIALLY_REFUNDED' : 'VERIFIED';
+              tx.status = restoredStatus;
+              if (!tx.lastWebhookEventAt || params.eventCreatedAt >= tx.lastWebhookEventAt) {
+                tx.lastWebhookEventAt = params.eventCreatedAt;
+              }
+              await tx.save();
+
+              milestone.paymentTrackingStatus = restoredStatus;
+              await milestone.save();
+            }
+
+            const failRecipients = Array.from(
+              new Set([targetRefund.requestedByUserId.toString(), tx.payeeId.toString()]),
+            );
+            await Promise.all(
+              failRecipients.map((recipientId) =>
+                notificationService.notify({
+                  recipientId,
+                  type: 'MILESTONE_REFUND_UPDATED',
+                  title: 'Milestone Refund Failed',
+                  message: `Refund of INR ${(targetRefund!.refundAmountPaise / 100).toFixed(2)} for "${milestone.title}" failed at the payment gateway (${safeFailureReason}). Original payment record remains intact.`,
+                  entityType: 'MILESTONE',
+                  entityId: milestone._id.toString(),
+                  idempotencyKey: `proj-ref-fail:${refId}:${recipientId}`,
+                }),
+              ),
+            );
+          }
+        }
       } else if (
         (params.eventName === 'payment.dispute.created' ||
           params.eventName === 'payment.dispute.lost') &&
         params.disputeEntity
       ) {
-        tx.status = params.eventName === 'payment.dispute.lost' ? 'REVERSED' : 'DISPUTED';
-        tx.disputeReason =
-          params.disputeEntity.reason_description ?? `Razorpay dispute event: ${params.eventName}`;
-        await tx.save();
+        const dispPayId = params.disputeEntity.payment_id?.trim();
+        if (dispPayId && tx.providerPaymentId && dispPayId !== tx.providerPaymentId) {
+          throw new ConflictError(
+            'Dispute payment ID does not match project transaction',
+            'PAYMENT_MISMATCH',
+          );
+        }
 
-        if (params.eventName === 'payment.dispute.lost') {
-          const calc = calculateRefundCommissionAdjustmentPaise({
-            originalGrossPaise: tx.grossAmountPaise,
-            originalCommissionPaise: tx.commissionAmountPaise,
-            previouslyRefundedPaise: tx.refundedAmountPaise,
-            previouslyReversedCommissionPaise: 0,
-            refundAmountPaise: tx.grossAmountPaise - tx.refundedAmountPaise,
-            commissionBps: tx.commissionBpsApplied,
-          });
-          await recordReversalLedgerEntry({
-            tx,
-            entryType: 'DISPUTE_REVERSAL',
-            grossReversalPaise: calc.refundAmountPaise,
-            commissionReversalPaise: calc.commissionAdjustmentPaise,
-            netOwnerReversalPaise: calc.netOwnerAdjustmentPaise,
-            idempotencyKey: `ledger-dispute:${tx._id.toString()}:${params.disputeEntity.id || params.eventId}`,
-            verificationReference: params.disputeEntity.id || params.eventId,
-            notes: `Chargeback / dispute lost reversal (${tx.disputeReason})`,
-            actorId: tx.payeeId.toString(),
-          });
-          if (milestone) {
-            milestone.paymentTrackingStatus = 'REVERSED';
-            await milestone.save();
+        const eligibleForDispute = [
+          'VERIFIED',
+          'REFUND_PENDING',
+          'PARTIALLY_REFUNDED',
+          'REFUNDED',
+          'DISPUTED',
+          'REVERSED',
+        ].includes(tx.status);
+        if (!eligibleForDispute) {
+          throw new ConflictError(
+            `Cannot apply dispute event when payment status is ${tx.status}`,
+            'DISPUTE_INVALID_TX_STATUS',
+          );
+        }
+
+        const disputeId = params.disputeEntity.id?.trim() || params.eventId;
+        const reason =
+          (
+            params.disputeEntity.reason_description ||
+            `Razorpay dispute event: ${params.eventName}`
+          )
+            .trim()
+            .slice(0, 500);
+        const now = new Date();
+        const records = Array.isArray(tx.disputeRecords) ? tx.disputeRecords : [];
+        const existingRec = records.find((r) => r.disputeId === disputeId);
+
+        if (params.eventName === 'payment.dispute.created') {
+          if (tx.status === 'REVERSED' || existingRec?.status === 'LOST') {
+            webhookDoc.processingStatus = 'IGNORED_STALE';
+            await webhookDoc.save();
+            return { handledAsProjectEvent: true, status: 'IGNORED_STALE' };
           }
+
+          if (!existingRec) {
+            records.push({
+              disputeId,
+              status: 'CREATED',
+              amountPaise: params.disputeEntity.amount,
+              reason,
+              createdAt: now,
+              updatedAt: now,
+            });
+            tx.disputeRecords = records;
+            tx.status = 'DISPUTED';
+            tx.disputeReason = reason;
+            if (!tx.lastWebhookEventAt || params.eventCreatedAt >= tx.lastWebhookEventAt) {
+              tx.lastWebhookEventAt = params.eventCreatedAt;
+            }
+            await tx.save();
+
+            const notifyUsers = Array.from(
+              new Set([tx.payeeId.toString(), tx.payerId.toString()]),
+            );
+            await Promise.all(
+              notifyUsers.map((recipientId) =>
+                notificationService.notify({
+                  recipientId,
+                  type: 'PROJECT_ADMIN_ACTION',
+                  title: 'Milestone Payment Dispute Opened',
+                  message: `A payment dispute (${disputeId}) was opened for "${milestone.title}". No automatic reversal has occurred yet while the dispute is under review.`,
+                  entityType: 'MILESTONE',
+                  entityId: milestone._id.toString(),
+                  idempotencyKey: `proj-dispute-created:${tx._id.toString()}:${disputeId}:${recipientId}`,
+                }),
+              ),
+            );
+          }
+        } else {
+          // payment.dispute.lost
+          const disputeLedgerKey = `ledger-dispute:${tx._id.toString()}:${disputeId}`;
+          const existingDisputeLedger = await ProjectCommissionLedgerModel.findOne({
+            idempotencyKey: disputeLedgerKey,
+          });
+          if (existingRec?.status === 'LOST' || existingDisputeLedger) {
+            webhookDoc.processingStatus = 'IGNORED_DUPLICATE';
+            await webhookDoc.save();
+            return { handledAsProjectEvent: true, status: 'IGNORED_DUPLICATE' };
+          }
+
+          const remainingReversiblePaise = Math.max(
+            0,
+            tx.grossAmountPaise - tx.refundedAmountPaise,
+          );
+          if (
+            params.disputeEntity.amount !== undefined &&
+            (!Number.isInteger(params.disputeEntity.amount) ||
+              params.disputeEntity.amount <= 0 ||
+              params.disputeEntity.amount > remainingReversiblePaise)
+          ) {
+            throw new ConflictError(
+              'Dispute lost amount exceeds remaining reversible payment balance',
+              'DISPUTE_AMOUNT_EXCEEDS_BALANCE',
+            );
+          }
+
+          let reversedLedgerId: mongoose.Types.ObjectId | undefined;
+          if (remainingReversiblePaise > 0) {
+            const reversalAmountPaise =
+              params.disputeEntity.amount ?? remainingReversiblePaise;
+
+            const priorReversals = await ProjectCommissionLedgerModel.find({
+              paymentTransactionId: tx._id,
+              entryType: {
+                $in: ['PARTIAL_REFUND_REVERSAL', 'FULL_REFUND_REVERSAL', 'DISPUTE_REVERSAL'],
+              },
+            }).lean();
+            const prevReversedCommission = priorReversals.reduce(
+              (sum, row) => sum + Math.abs(row.commissionAmountPaise),
+              0,
+            );
+
+            const calc = calculateRefundCommissionAdjustmentPaise({
+              originalGrossPaise: tx.grossAmountPaise,
+              originalCommissionPaise: tx.commissionAmountPaise,
+              previouslyRefundedPaise: tx.refundedAmountPaise,
+              previouslyReversedCommissionPaise: prevReversedCommission,
+              refundAmountPaise: reversalAmountPaise,
+              commissionBps: tx.commissionBpsApplied,
+            });
+
+            const ledgerEntry = await recordReversalLedgerEntry({
+              tx,
+              entryType: 'DISPUTE_REVERSAL',
+              grossReversalPaise: calc.refundAmountPaise,
+              commissionReversalPaise: calc.commissionAdjustmentPaise,
+              netOwnerReversalPaise: calc.netOwnerAdjustmentPaise,
+              idempotencyKey: disputeLedgerKey,
+              verificationReference: disputeId,
+              notes: `Chargeback / dispute lost reversal (${reason})`,
+              actorId: tx.payeeId.toString(),
+            });
+            reversedLedgerId = ledgerEntry._id;
+          }
+
+          if (existingRec) {
+            existingRec.status = 'LOST';
+            existingRec.reason = reason;
+            existingRec.updatedAt = now;
+            existingRec.resolvedAt = now;
+            if (reversedLedgerId) existingRec.reversedLedgerId = reversedLedgerId;
+          } else {
+            records.push({
+              disputeId,
+              status: 'LOST',
+              amountPaise: params.disputeEntity.amount ?? remainingReversiblePaise,
+              reason,
+              createdAt: now,
+              updatedAt: now,
+              resolvedAt: now,
+              reversedLedgerId,
+            });
+          }
+
+          tx.disputeRecords = records;
+          tx.status = 'REVERSED';
+          tx.disputeReason = reason;
+          if (!tx.lastWebhookEventAt || params.eventCreatedAt >= tx.lastWebhookEventAt) {
+            tx.lastWebhookEventAt = params.eventCreatedAt;
+          }
+          await tx.save();
+
+          milestone.paymentTrackingStatus = 'REVERSED';
+          await milestone.save();
+
           await rewardPointsService
             .reverseActivityPointsForEntity({
               entityType: 'PROJECT_PAYMENT_TRANSACTION',
@@ -813,6 +1347,23 @@ export const projectPaymentService = {
               reason: 'Project payment dispute lost reversal',
             })
             .catch(() => {});
+
+          const notifyUsers = Array.from(
+            new Set([tx.payeeId.toString(), tx.payerId.toString()]),
+          );
+          await Promise.all(
+            notifyUsers.map((recipientId) =>
+              notificationService.notify({
+                recipientId,
+                type: 'PROJECT_ADMIN_ACTION',
+                title: 'Milestone Payment Reversed (Dispute Lost)',
+                message: `Payment dispute (${disputeId}) for "${milestone.title}" was marked LOST and the remaining verified balance has been reversed in the commission ledger.`,
+                entityType: 'MILESTONE',
+                entityId: milestone._id.toString(),
+                idempotencyKey: `proj-dispute-lost:${tx._id.toString()}:${disputeId}:${recipientId}`,
+              }),
+            ),
+          );
         }
       }
 
@@ -946,15 +1497,51 @@ export const projectPaymentService = {
 
     let refundDoc =
       params.existingRefundDoc ??
-      (await ProjectPaymentRefundModel.findOne({ providerRefundId: params.providerRefundId })) ??
-      (await ProjectPaymentRefundModel.findOne({
+      (await ProjectPaymentRefundModel.findOne({ providerRefundId: params.providerRefundId }));
+
+    if (
+      refundDoc &&
+      refundDoc.paymentTransactionId.toString() !== tx._id.toString()
+    ) {
+      throw new ConflictError(
+        'Refund ID belongs to a different project payment transaction',
+        'REFUND_OWNERSHIP_MISMATCH',
+      );
+    }
+
+    // Idempotent protection against duplicate refund.processed deliveries (including distinct eventIds)
+    const alreadyProcessed =
+      (Array.isArray(tx.processedRefundIds) &&
+        tx.processedRefundIds.includes(params.providerRefundId)) ||
+      refundDoc?.status === 'COMPLETED';
+    if (alreadyProcessed && refundDoc) {
+      const existingLedger = (await ProjectCommissionLedgerModel.findOne({
+        idempotencyKey: `ledger-refund:${refundDoc._id.toString()}`,
+      }))!;
+      return { refund: refundDoc, ledgerEntry: existingLedger };
+    }
+
+    const remainingGross = Math.max(0, tx.grossAmountPaise - tx.refundedAmountPaise);
+    if (params.refundAmountPaise <= 0 || params.refundAmountPaise > remainingGross) {
+      throw new ConflictError(
+        'Refund amount exceeds remaining refundable payment balance',
+        'REFUND_OVER_LIMIT',
+      );
+    }
+
+    if (!refundDoc) {
+      refundDoc = await ProjectPaymentRefundModel.findOne({
         paymentTransactionId: tx._id,
         status: { $in: ['REQUESTED', 'APPROVED', 'PROCESSING'] },
-      }));
+        $or: [{ providerRefundId: { $exists: false } }, { providerRefundId: null }],
+      });
+    }
 
     const ledgerReversals = await ProjectCommissionLedgerModel.find({
       paymentTransactionId: tx._id,
-      entryType: { $in: ['PARTIAL_REFUND_REVERSAL', 'FULL_REFUND_REVERSAL'] },
+      entryType: {
+        $in: ['PARTIAL_REFUND_REVERSAL', 'FULL_REFUND_REVERSAL', 'DISPUTE_REVERSAL'],
+      },
     }).lean();
     const prevReversedCommission = ledgerReversals.reduce(
       (sum, row) => sum + Math.abs(row.commissionAmountPaise),
@@ -1010,6 +1597,9 @@ export const projectPaymentService = {
 
     const totalRefunded = Math.min(tx.grossAmountPaise, tx.refundedAmountPaise + calc.refundAmountPaise);
     tx.refundedAmountPaise = totalRefunded;
+    const processedSet = new Set(Array.isArray(tx.processedRefundIds) ? tx.processedRefundIds : []);
+    processedSet.add(params.providerRefundId);
+    tx.processedRefundIds = Array.from(processedSet);
     tx.status = totalRefunded >= tx.grossAmountPaise ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
     await tx.save();
 
