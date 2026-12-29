@@ -13,6 +13,7 @@ import { ProjectCommissionsPage } from './pages/ProjectCommissionsPage';
 import { ProjectsManagementPage } from './pages/ProjectsManagementPage';
 import { LeadsManagementPage } from './pages/LeadsManagementPage';
 import { RewardsManagementPage } from './pages/RewardsManagementPage';
+import { RoleVerificationsPage } from './pages/RoleVerificationsPage';
 import { RolesPage } from './pages/RolesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SponsorshipsManagementPage } from './pages/SponsorshipsManagementPage';
@@ -58,6 +59,7 @@ export const App: React.FC = () => {
             >
               <Route index element={<DashboardPage />} />
               <Route path="users" element={<UsersPage />} />
+              <Route path="role-verifications" element={<RoleVerificationsPage />} />
               <Route path="roles" element={<RolesPage />} />
               <Route path="videos" element={<VideosModerationPage />} />
               <Route path="translations" element={<TranslationsManagementPage />} />

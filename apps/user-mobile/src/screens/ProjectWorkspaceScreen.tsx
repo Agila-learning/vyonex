@@ -520,7 +520,7 @@ export const ProjectWorkspaceScreen: React.FC<{
                     Verified Gross Received: {formatPaiseInr(financials.totals.verifiedGrossPaise)}
                   </Text>
                   <Text style={{ fontSize: 12, color: theme.textSecondary }}>
-                    VYONEX Commission Recorded: {formatPaiseInr(financials.totals.totalCommissionPaise)}
+                    FIC VYONEX Commission Recorded: {formatPaiseInr(financials.totals.totalCommissionPaise)}
                   </Text>
                   <Text style={{ fontSize: 12, fontWeight: '700', color: theme.secondary }}>
                     Net Owner Share (Before Applicable Taxes): {formatPaiseInr(financials.totals.totalNetOwnerPaise)}

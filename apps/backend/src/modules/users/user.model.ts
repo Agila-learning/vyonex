@@ -4,6 +4,8 @@ import {
   AccountRole,
   AccountStatus,
   AuthProviderType,
+  IDENTITY_VERIFICATION_STATUSES,
+  IdentityVerificationStatus,
   INDIA_ELIGIBILITY_STATUSES,
   IndiaEligibilityStatus,
   UserLocation,
@@ -27,10 +29,12 @@ export interface UserDocument extends Document {
   activeRole: AccountRole;
   status: AccountStatus;
   isVerified: boolean;
+  identityVerificationStatus?: IdentityVerificationStatus;
   isEmailVerified: boolean;
   isPhoneVerified: boolean;
   onboardingCompleted: boolean;
   indiaEligibilityStatus?: IndiaEligibilityStatus;
+  razorpayCustomerId?: string;
   projectPublishingSuspended: boolean;
   campaignPublishingSuspended: boolean;
   messagingSuspended: boolean;
@@ -136,6 +140,10 @@ const userSchema = new Schema<UserDocument>(
       default: 'REVIEW_REQUIRED',
       index: true,
     },
+    razorpayCustomerId: {
+      type: String,
+      trim: true,
+    },
     preferredLanguage: {
       type: String,
       trim: true,
@@ -169,6 +177,12 @@ const userSchema = new Schema<UserDocument>(
     isVerified: {
       type: Boolean,
       default: false,
+    },
+    identityVerificationStatus: {
+      type: String,
+      enum: IDENTITY_VERIFICATION_STATUSES,
+      default: 'UNVERIFIED',
+      index: true,
     },
     isEmailVerified: {
       type: Boolean,
@@ -288,6 +302,13 @@ userSchema.index(
   {
     unique: true,
     partialFilterExpression: { phoneNumber: { $type: 'string' } },
+  },
+);
+userSchema.index(
+  { razorpayCustomerId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { razorpayCustomerId: { $type: 'string' } },
   },
 );
 userSchema.index({ createdAt: -1 });

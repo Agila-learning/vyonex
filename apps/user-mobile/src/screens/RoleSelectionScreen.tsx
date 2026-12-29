@@ -7,7 +7,7 @@ import {
   ROLE_METADATA,
   USER_ASSIGNABLE_ROLES,
 } from '@vyonex/shared-types';
-import { VButton, VCard, VHeader } from '../components/ui';
+import { VButton, VCard, VHeader, VTintedBand } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 
@@ -51,10 +51,25 @@ export const RoleSelectionScreen: React.FC<RoleSelectionScreenProps> = ({
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scroll}>
         <VHeader
-          title="Choose Your Roles"
-          subtitle="Select one or more business identities on VYONEX"
+          title="Choose Your Professional Roles"
+          subtitle="Select one or more account-level business identities"
           onBack={onBack}
         />
+
+        <VTintedBand tone="blue" style={{ gap: 6 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Ionicons name="information-circle-outline" size={16} color={theme.secondary} />
+            <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+              Account Roles vs Project Participation
+            </Text>
+          </View>
+          <Text style={{ fontSize: 12, color: theme.textSecondary, lineHeight: 17 }}>
+            Account-level professional roles describe how you appear across FIC VYONEX and never grant Super Admin or moderation permissions.
+          </Text>
+          <Text style={{ fontSize: 12, color: theme.textSecondary, lineHeight: 17 }}>
+            Project participation roles (such as Developer, Designer, Investor, or Consultant) are selected separately when posting or joining a project.
+          </Text>
+        </VTintedBand>
 
         <View style={styles.list}>
           {USER_ASSIGNABLE_ROLES.map((roleKey) => {

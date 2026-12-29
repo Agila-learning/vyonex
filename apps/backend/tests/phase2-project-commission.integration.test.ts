@@ -94,6 +94,12 @@ describe('VYONEX Phase 2: Project Commission (5%), Payment Verification & Owner 
   let seq = 1;
 
   const mockGateway: IRazorpayGateway = {
+    async createCustomer({ name, email, contact, notes }) {
+      return { id: `cust_mock_${seq++}`, name, email, contact, notes };
+    },
+    async fetchCustomer(customerId) {
+      return { id: customerId };
+    },
     async createOrder({ amountPaise, currency, receipt }) {
       const id = `order_mock_${seq++}`;
       const ord = { id, amount: amountPaise, currency, receipt, status: 'created' };

@@ -115,7 +115,7 @@ const subscriptionPlatformConfigSchema = new Schema<SubscriptionPlatformConfigDo
     benefitsList: {
       type: [String],
       default: [
-        'Full access to VYONEX Pro Creator & Brand Analytics dashboards',
+        'Full access to FIC VYONEX Pro Creator & Brand Analytics dashboards',
         'Detailed Video Performance & Audience Completion Metrics',
         'Unlimited Business Project Proposals & Priority Discovery',
         'Affiliate Commission Tracking & Referral Tools',

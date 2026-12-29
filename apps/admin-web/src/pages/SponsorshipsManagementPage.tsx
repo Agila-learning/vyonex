@@ -503,7 +503,7 @@ export const SponsorshipsManagementPage: React.FC = () => {
                     </Badge>
                   </div>
                   <div className="text-xs text-slate-500">
-                    URL: {s.mediaUrl} {s.linkedVideoId ? `· VYONEX Video ${s.linkedVideoId} (${s.linkedVideoStatus ?? 'PENDING'})` : ''}
+                    URL: {s.mediaUrl} {s.linkedVideoId ? `· FIC VYONEX Video ${s.linkedVideoId} (${s.linkedVideoStatus ?? 'PENDING'})` : ''}
                   </div>
                 </div>
                 <Button size="sm" variant="outline" onClick={() => { setSubModTarget(s); setSubModNotes(s.adminNotes ?? ''); }}>

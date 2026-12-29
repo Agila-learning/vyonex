@@ -325,7 +325,7 @@ export const ProjectProposalsScreen: React.FC<ProjectProposalsScreenProps> = ({
         <View style={styles.modalBackdrop}>
           <VCard style={{ width: '100%', gap: 10 }}>
             <Text style={{ fontSize: 16, fontWeight: '800', color: theme.textPrimary }}>
-              Accept VYONEX Commission Terms ({disclosure?.commissionRatePercent ?? 5}%)
+              Accept FIC VYONEX Commission Terms ({disclosure?.commissionRatePercent ?? 5}%)
             </Text>
             <Text style={{ fontSize: 12, color: theme.textSecondary, lineHeight: 18 }}>
               {disclosure?.termsSnapshot}
@@ -336,7 +336,7 @@ export const ProjectProposalsScreen: React.FC<ProjectProposalsScreenProps> = ({
                   Example Milestone ({formatPaiseInr(disclosure.exampleBreakdown.grossPaise)}):
                 </Text>
                 <Text style={{ fontSize: 12, color: theme.textSecondary }}>
-                  VYONEX Commission ({disclosure.commissionRatePercent}%):{' '}
+                  FIC VYONEX Commission ({disclosure.commissionRatePercent}%):{' '}
                   {formatPaiseInr(disclosure.exampleBreakdown.commissionPaise)}
                 </Text>
                 <Text style={{ fontSize: 12, fontWeight: '700', color: theme.secondary }}>

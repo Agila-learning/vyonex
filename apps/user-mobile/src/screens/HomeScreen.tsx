@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
+  AppStateStatus,
   FlatList,
   Modal,
   Platform,
@@ -13,11 +15,11 @@ import {
   ViewToken,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { VYONEX_BRAND } from '@vyonex/design-tokens';
-import { SUPPORTED_LANGUAGES, VideoFeedTab, VideoItem } from '@vyonex/shared-types';
+import { NotificationItem, SOCKET_EVENTS, SUPPORTED_LANGUAGES, VideoFeedTab, VideoItem } from '@vyonex/shared-types';
 import { getRoleLabel } from '@vyonex/shared-utils';
 import { CommentsModal } from '../components/CommentsModal';
 import {
@@ -27,12 +29,12 @@ import {
   VEmptyState,
   VFeedSkeleton,
   VInput,
-  VTintedBand,
 } from '../components/ui';
 import { VideoFeedCard } from '../components/VideoFeedCard';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
+import { socketManager } from '../lib/socket';
 
 const FEED_TABS: Array<{ key: VideoFeedTab; label: string }> = [
   { key: 'for_you', label: 'For You' },
@@ -65,6 +67,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 }) => {
   const { user, switchRole } = useAuth();
   const { theme } = useTheme();
+  const isScreenFocused = useIsFocused();
+  const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
   const [activeTab, setActiveTab] = useState<VideoFeedTab>('for_you');
   const [selectedLang, setSelectedLang] = useState<string | undefined>(undefined);
   const [langPickerOpen, setLangPickerOpen] = useState(false);
@@ -75,6 +79,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [loadingMore, setLoadingMore] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  const [reelViewportHeight, setReelViewportHeight] = useState(0);
+  const [feedMuted, setFeedMuted] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
   const [commentTarget, setCommentTarget] = useState<VideoItem | null>(null);
@@ -106,7 +112,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           setVideos(feedRes.data.items);
           setActiveVideoId(feedRes.data.items[0]?.id ?? null);
         } else {
-          setVideos((prev) => [...prev, ...feedRes.data.items]);
+          setVideos((prev) => {
+            const existingIds = new Set(prev.map((v) => v.id));
+            const uniqueNew = feedRes.data.items.filter((v) => !existingIds.has(v.id));
+            return [...prev, ...uniqueNew];
+          });
         }
         setCursor(feedRes.data.nextCursor);
         setHasMore(feedRes.data.hasMore);
@@ -126,6 +136,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   );
 
   useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      setIsAppActive(nextState === 'active');
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
     void loadFeed(true);
   }, [loadFeed]);
 
@@ -138,6 +155,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }, []),
   );
 
+  useEffect(() => {
+    let mounted = true;
+    let activeSocket: Awaited<ReturnType<typeof socketManager.connect>> = null;
+    const onNewNotification = (payload: NotificationItem) => {
+      if (!mounted) return;
+      if (user?.id && payload?.recipientId && payload.recipientId !== user.id) return;
+      setUnreadCount((prev) => prev + 1);
+    };
+
+    void socketManager.connect().then((sock) => {
+      if (!mounted || !sock) return;
+      activeSocket = sock;
+      sock.on(SOCKET_EVENTS.NOTIFICATION_NEW, onNewNotification);
+    });
+
+    return () => {
+      mounted = false;
+      activeSocket?.off(SOCKET_EVENTS.NOTIFICATION_NEW, onNewNotification);
+    };
+  }, [user?.id]);
+
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: ViewToken[] }) => {
       const firstVisible = viewableItems.find((item) => item.isViewable);
@@ -147,7 +185,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     },
   ).current;
 
-  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 55 }).current;
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 80 }).current;
 
   const handleVideoUpdated = (updated: VideoItem) => {
     setVideos((prev) => prev.map((v) => (v.id === updated.id ? updated : v)));
@@ -187,7 +225,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       .catch(() => {});
     setReportTarget(null);
     setReportReason('');
-    setReportFeedback('Report submitted to VYONEX moderation.');
+    setReportFeedback('Report submitted to FIC VYONEX moderation.');
     setTimeout(() => setReportFeedback(null), 2500);
   };
 
@@ -229,7 +267,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           {onOpenDiscover && (
             <TouchableOpacity
               onPress={onOpenDiscover}
-              accessibilityLabel="Search VYONEX"
+              accessibilityLabel="Search FIC VYONEX"
               style={styles.bellBtn}
             >
               <Ionicons name="search-outline" size={21} color={theme.textPrimary} />
@@ -314,86 +352,116 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
       )}
 
-      {/* Video Feed */}
-      <FlatList
-        data={videos}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
-        ListHeaderComponent={
-          onOpenOpportunities ? (
-            <TouchableOpacity
-              activeOpacity={0.9}
-              onPress={onOpenOpportunities}
-              style={{ marginBottom: 14 }}
-            >
-              <VTintedBand tone="blue" style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: '#356DF3', alignItems: 'center', justifyContent: 'center' }}>
-                  <Ionicons name="briefcase-outline" size={19} color="#FFFFFF" />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
-                    Active Business &amp; Sponsorship Deals
-                  </Text>
-                  <Text style={{ fontSize: 11, color: theme.textSecondary }}>
-                    Tap to browse open projects, co-founder roles &amp; creator campaigns
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={theme.secondary} />
-              </VTintedBand>
-            </TouchableOpacity>
-          ) : null
-        }
-        refreshControl={
-          <RefreshControl refreshing={loading} onRefresh={() => void loadFeed(true)} />
-        }
-        onViewableItemsChanged={onViewableItemsChanged}
-        viewabilityConfig={viewabilityConfig}
-        onEndReached={() => {
-          if (hasMore && !loadingMore && cursor) {
-            void loadFeed(false, cursor);
+      {onOpenOpportunities && (
+        <TouchableOpacity
+          activeOpacity={0.9}
+          onPress={onOpenOpportunities}
+          style={[styles.dealsBanner, { backgroundColor: theme.surfaceSubtle, borderBottomColor: theme.border }]}
+        >
+          <Ionicons name="briefcase-outline" size={16} color={theme.secondary} />
+          <Text style={[styles.dealsBannerText, { color: theme.textPrimary }]} numberOfLines={1}>
+            Active Business &amp; Sponsorship Deals
+          </Text>
+          <Ionicons name="chevron-forward" size={16} color={theme.secondary} />
+        </TouchableOpacity>
+      )}
+
+      {/* Full-Screen Vertical Reels Video Feed */}
+      <View
+        style={{ flex: 1, backgroundColor: '#0B1220' }}
+        onLayout={(e) => {
+          const nextHeight = Math.round(e.nativeEvent.layout.height);
+          if (nextHeight > 200 && nextHeight !== reelViewportHeight) {
+            setReelViewportHeight(nextHeight);
           }
         }}
-        onEndReachedThreshold={0.4}
-        renderItem={({ item }) => (
-          <VideoFeedCard
-            video={item}
-            isActive={item.id === activeVideoId}
-            onOpenComments={(v) => setCommentTarget(v)}
-            onOpenCreator={onOpenCreatorProfile}
-            onVideoUpdated={handleVideoUpdated}
-            onFollowToggled={handleFollowToggled}
-            onReportVideo={(v) => setReportTarget(v)}
-          />
-        )}
-        ListEmptyComponent={
-          loading ? (
-            <View style={{ gap: 14 }}>
-              <VFeedSkeleton />
-              <VFeedSkeleton />
-            </View>
-          ) : feedError ? (
-            <VCard style={{ borderColor: theme.danger, gap: 10 }}>
-              <Text style={{ color: theme.danger, fontSize: 13, fontWeight: '600' }}>
-                {feedError}
-              </Text>
-              <VButton
-                title="Retry Feed"
-                variant="outline"
-                onPress={() => void loadFeed(true)}
-              />
-            </VCard>
-          ) : (
-            <VEmptyState
-              icon="videocam-outline"
-              title="No published videos in this feed yet"
-              description="Upload a business video from the Create tab and approve it in Super Admin to see it stream here."
+      >
+        <FlatList
+          data={videos}
+          keyExtractor={(item) => item.id}
+          pagingEnabled={reelViewportHeight > 0}
+          snapToInterval={reelViewportHeight > 0 ? reelViewportHeight : undefined}
+          snapToAlignment="start"
+          decelerationRate="fast"
+          disableIntervalMomentum
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={2}
+          maxToRenderPerBatch={2}
+          windowSize={3}
+          removeClippedSubviews={Platform.OS !== 'web'}
+          getItemLayout={
+            reelViewportHeight > 0
+              ? (_data, index) => ({
+                  length: reelViewportHeight,
+                  offset: reelViewportHeight * index,
+                  index,
+                })
+              : undefined
+          }
+          refreshControl={
+            <RefreshControl
+              refreshing={loading}
+              tintColor="#FFFFFF"
+              onRefresh={() => void loadFeed(true)}
             />
-          )
-        }
-        ListFooterComponent={
-          loadingMore ? <ActivityIndicator style={{ marginVertical: 16 }} color={theme.secondary} /> : null
-        }
-      />
+          }
+          onViewableItemsChanged={onViewableItemsChanged}
+          viewabilityConfig={viewabilityConfig}
+          onEndReached={() => {
+            if (hasMore && !loadingMore && cursor) {
+              void loadFeed(false, cursor);
+            }
+          }}
+          onEndReachedThreshold={0.4}
+          renderItem={({ item }) => (
+            <VideoFeedCard
+              video={item}
+              mode="reel"
+              reelHeight={reelViewportHeight > 0 ? reelViewportHeight : undefined}
+              isMuted={feedMuted}
+              onToggleMute={() => setFeedMuted((m) => !m)}
+              isActive={isScreenFocused && isAppActive && item.id === activeVideoId}
+              onOpenComments={(v) => setCommentTarget(v)}
+              onOpenCreator={onOpenCreatorProfile}
+              onVideoUpdated={handleVideoUpdated}
+              onFollowToggled={handleFollowToggled}
+              onReportVideo={(v) => setReportTarget(v)}
+            />
+          )}
+          ListEmptyComponent={
+            loading ? (
+              <View style={{ padding: 14, gap: 14 }}>
+                <VFeedSkeleton />
+                <VFeedSkeleton />
+              </View>
+            ) : feedError ? (
+              <View style={{ padding: 16 }}>
+                <VCard style={{ borderColor: theme.danger, gap: 10 }}>
+                  <Text style={{ color: theme.danger, fontSize: 13, fontWeight: '600' }}>
+                    {feedError}
+                  </Text>
+                  <VButton
+                    title="Retry Feed"
+                    variant="outline"
+                    onPress={() => void loadFeed(true)}
+                  />
+                </VCard>
+              </View>
+            ) : (
+              <View style={{ padding: 16 }}>
+                <VEmptyState
+                  icon="videocam-outline"
+                  title="No published videos in this feed yet"
+                  description="Upload a business video from the Create tab and approve it in Super Admin to see it stream here."
+                />
+              </View>
+            )
+          }
+          ListFooterComponent={
+            loadingMore ? <ActivityIndicator style={{ marginVertical: 16 }} color="#FFFFFF" /> : null
+          }
+        />
+      </View>
 
       <CommentsModal
         video={commentTarget}
@@ -530,6 +598,19 @@ const styles = StyleSheet.create({
   },
   badgeDotText: { color: '#FFFFFF', fontSize: 9, fontWeight: '800' },
   tabsRow: { paddingHorizontal: 14, paddingVertical: 10, gap: 8 },
+  dealsBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+  },
+  dealsBannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+  },
   tabChip: {
     paddingHorizontal: 14,
     paddingVertical: 7,

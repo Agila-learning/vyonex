@@ -36,7 +36,7 @@ interface HeroSlide {
 const HERO_SLIDES: HeroSlide[] = [
   {
     id: 'hub',
-    titleTop: 'VYONEX',
+    titleTop: 'FIC VYONEX',
     titleSub: 'Where Ideas Meet',
     titleAccent: 'Opportunities.',
     desc: 'One unified business hub connecting companies, entrepreneurs, freelancers, creators, and sponsors — built for growth, collaboration, and revenue.',

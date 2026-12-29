@@ -36,6 +36,7 @@ import { UserModel } from '../users/user.model';
 import { HashtagModel } from './hashtag.model';
 import { ModerationHistoryDocument, ModerationHistoryModel } from './moderationHistory.model';
 import { VideoDocument, VideoModel } from './video.model';
+import { videoRecommendationService } from './videoRecommendation.service';
 import { videoTranslationService } from '../videoTranslations/videoTranslation.service';
 
 const TAB_CATEGORY_MAP: Partial<Record<VideoFeedTab, readonly VideoCategory[]>> = {
@@ -440,6 +441,17 @@ export const videoService = {
       filter.creatorId = { $nin: blockedCreatorIds };
     }
 
+    if (query.tab === 'for_you') {
+      const { docs, nextCursor, hasMore } = await videoRecommendationService.getForYouPage({
+        baseFilter: filter,
+        viewerUserId,
+        cursor: query.cursor,
+        limit: query.limit,
+      });
+      const items = await hydrateVideoItems(docs, viewerUserId);
+      return { items, nextCursor, hasMore };
+    }
+
     if (query.tab === 'trending') {
       const skip = query.cursor ? Math.max(0, Number(query.cursor) || 0) : 0;
       const docs = await VideoModel.find(filter)
@@ -730,11 +742,11 @@ export const videoService = {
     await notificationService.notify({
       recipientId: video.creatorId.toString(),
       actorId: params.adminId,
-      actorName: 'VYONEX Moderation',
+      actorName: 'FIC VYONEX Moderation',
       type: publishNow ? 'VIDEO_PUBLISHED' : 'VIDEO_APPROVED',
       title: publishNow ? 'Video Published!' : 'Video Approved',
       message: publishNow
-        ? `Your video "${video.title}" has passed review and is now live on VYONEX.`
+        ? `Your video "${video.title}" has passed review and is now live on FIC VYONEX.`
         : `Your video "${video.title}" was approved by moderation.`,
       entityType: 'VIDEO',
       entityId: video._id.toString(),

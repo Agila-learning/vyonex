@@ -10,7 +10,7 @@ import {
   UserProfile,
 } from '@vyonex/shared-types';
 import { AdminUpdateUserInput } from '@vyonex/validation';
-import { BadRequestError, NotFoundError } from '../../common/errors/AppError';
+import { BadRequestError, ForbiddenError, NotFoundError } from '../../common/errors/AppError';
 import { RefreshTokenModel } from '../auth/refreshToken.model';
 import { rewardPointsService } from '../rewards/services/rewardPoints.service';
 import { rewardReferralService } from '../rewards/services/rewardReferral.service';
@@ -25,6 +25,20 @@ export interface AuditActor {
   userId: string;
   email: string;
   ipAddress?: string;
+}
+
+export function assertNotSelfTargetedPrivilegeChange(
+  actor: AuditActor,
+  resolvedTargetUserId: string,
+  suspended: boolean,
+  privilegeLabel: string,
+): void {
+  if (suspended && actor.userId.toLowerCase() === resolvedTargetUserId.toLowerCase()) {
+    throw new BadRequestError(
+      `Super Admin cannot suspend ${privilegeLabel} for their own account`,
+      'SELF_MODIFICATION_BLOCKED',
+    );
+  }
 }
 
 export const adminService = {
@@ -179,16 +193,24 @@ export const adminService = {
       throw new NotFoundError('User not found', 'USER_NOT_FOUND');
     }
 
+    const resolvedTargetUserId = user._id.toString();
+    const isSelfTarget = actor.userId.toLowerCase() === resolvedTargetUserId.toLowerCase();
+
     if (
-      actor.userId === userId &&
+      isSelfTarget &&
       input.status &&
-      (input.status === 'SUSPENDED' || input.status === 'BLOCKED')
+      (input.status === 'SUSPENDED' ||
+        input.status === 'BLOCKED' ||
+        input.status === 'PENDING_VERIFICATION')
     ) {
-      throw new BadRequestError('Super Admin cannot suspend or block their own account', 'SELF_MODIFICATION_BLOCKED');
+      throw new BadRequestError(
+        'Super Admin cannot suspend, block, or mark their own account pending verification',
+        'SELF_MODIFICATION_BLOCKED',
+      );
     }
 
     if (
-      actor.userId === userId &&
+      isSelfTarget &&
       input.roles &&
       !input.roles.includes(ACCOUNT_ROLES.SUPER_ADMIN)
     ) {
@@ -277,6 +299,13 @@ export const adminService = {
     roleKey: AccountRole,
     permissions: PermissionKey[],
   ): Promise<RoleDefinition> {
+    if (roleKey === ACCOUNT_ROLES.SUPER_ADMIN) {
+      throw new ForbiddenError(
+        'SUPER_ADMIN role permissions cannot be modified through this endpoint',
+        'SUPER_ADMIN_ROLE_PROTECTED',
+      );
+    }
+
     const role = await RoleModel.findOne({ key: roleKey });
     if (!role) {
       throw new NotFoundError(`Role ${roleKey} not found`, 'ROLE_NOT_FOUND');

@@ -45,6 +45,7 @@ import { VideoTranslationJobModel } from '../videoTranslations/models/translatio
 import { translationAdminService } from '../videoTranslations/translationAdmin.service';
 import { videoService } from '../videos/video.service';
 import { adminService, AuditActor } from './admin.service';
+import { adminAnalyticsService } from './adminAnalytics.service';
 import { leadAdminService } from '../leads/services/leadAdmin.service';
 
 function getActor(req: Request): AuditActor {
@@ -104,6 +105,16 @@ export const adminController = {
   getDashboard: asyncHandler(async (_req: Request, res: Response) => {
     const summary = await adminService.getDashboardSummary();
     return sendSuccess(res, summary, 'Admin dashboard summary retrieved');
+  }),
+
+  getVisualAnalyticsOverview: asyncHandler(async (req: Request, res: Response) => {
+    const query = req.query as unknown as {
+      range?: 'today' | '7d' | '30d' | '90d' | 'custom';
+      startDate?: string;
+      endDate?: string;
+    };
+    const analytics = await adminAnalyticsService.getVisualAnalyticsOverview(query);
+    return sendSuccess(res, analytics, 'Admin visual analytics overview retrieved');
   }),
 
   listUsers: asyncHandler(async (req: Request, res: Response) => {

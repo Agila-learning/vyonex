@@ -257,8 +257,6 @@ export const authService = {
     scope: TokenScope,
     metadata: RequestMetadata,
   ): Promise<AuthSessionResponse> {
-    await roleService.ensureDefaultRolesAndPermissions();
-
     const normalizedEmail = input.email.trim().toLowerCase();
     const user = await UserModel.findOne({ email: normalizedEmail }).select(
       '+passwordHash +adminMfaSecretEncrypted',
@@ -438,11 +436,17 @@ export const authService = {
 
   async requestPasswordReset(
     email: string,
-  ): Promise<{ accepted: boolean; emailDelivered?: boolean; resetTokenPreview?: string }> {
+  ): Promise<{ accepted: boolean; resetTokenPreview?: string }> {
     const normalizedEmail = email.trim().toLowerCase();
     const user = await UserModel.findOne({ email: normalizedEmail });
 
-    if (!user) {
+    if (
+      !user ||
+      user.status === 'BLOCKED' ||
+      user.status === 'SUSPENDED' ||
+      Boolean(user.deletionRequestedAt) ||
+      Boolean(user.privacyAnonymizedAt)
+    ) {
       return { accepted: true };
     }
 
@@ -452,16 +456,27 @@ export const authService = {
     await user.save();
 
     const env = getEnv();
-    const dispatch = await emailService.sendPasswordResetEmail({
-      toEmail: normalizedEmail,
-      fullName: user.fullName,
-      resetToken: rawResetToken,
-      idempotencyKey: `pw-reset:${user._id.toString()}:${user.passwordResetTokenHash.slice(0, 12)}`,
-    });
+    const dispatchPromise = emailService
+      .sendPasswordResetEmail({
+        toEmail: normalizedEmail,
+        fullName: user.fullName,
+        resetToken: rawResetToken,
+        timeoutMs: 5000,
+        idempotencyKey: `pw-reset:${user._id.toString()}:${user.passwordResetTokenHash.slice(0, 12)}`,
+      })
+      .catch(() => {});
+
+    // Wait briefly so fast/test providers settle deterministically without blocking HTTP responses if Brevo stalls
+    await Promise.race([
+      dispatchPromise,
+      new Promise<void>((resolve) => {
+        const waitTimer = setTimeout(resolve, 1500);
+        waitTimer.unref?.();
+      }),
+    ]);
 
     return {
       accepted: true,
-      emailDelivered: dispatch.delivered,
       ...(env.NODE_ENV === 'test' ? { resetTokenPreview: rawResetToken } : {}),
     };
   },
@@ -475,6 +490,24 @@ export const authService = {
 
     if (!user) {
       throw new BadRequestError('Invalid or expired password reset token', 'INVALID_RESET_TOKEN');
+    }
+
+    if (
+      user.status === 'BLOCKED' ||
+      user.status === 'SUSPENDED' ||
+      Boolean(user.deletionRequestedAt) ||
+      Boolean(user.privacyAnonymizedAt)
+    ) {
+      user.passwordResetTokenHash = undefined;
+      user.passwordResetExpiresAt = undefined;
+      await user.save();
+
+      throw new ForbiddenError(
+        user.status === 'SUSPENDED'
+          ? 'Password reset is not available for suspended accounts.'
+          : 'Password reset is not available for blocked or deleted accounts.',
+        user.status === 'SUSPENDED' ? 'ACCOUNT_SUSPENDED' : 'ACCOUNT_BLOCKED',
+      );
     }
 
     user.passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
@@ -511,6 +544,57 @@ export const authService = {
       .catch(() => {});
 
     return { verified: true };
+  },
+
+  async resendVerificationEmail(
+    userId: string,
+    requestedEmail?: string,
+  ): Promise<{ accepted: boolean; alreadyVerified: boolean; cooldownActive?: boolean }> {
+    const user = await UserModel.findById(userId).select('+emailVerificationExpiresAt');
+    if (
+      !user ||
+      user.deletionRequestedAt ||
+      user.privacyAnonymizedAt ||
+      user.status === 'BLOCKED' ||
+      user.status === 'SUSPENDED'
+    ) {
+      return { accepted: true, alreadyVerified: false };
+    }
+
+    // Never reveal or act upon another account's email address
+    if (requestedEmail && requestedEmail.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
+      return { accepted: true, alreadyVerified: false };
+    }
+
+    if (user.isEmailVerified) {
+      return { accepted: true, alreadyVerified: true };
+    }
+
+    // Deduplicate rapid repeated requests within 60 seconds of the previous token issuance
+    const issuedAgeCutoffMs = Date.now() + (24 * 60 - 1) * 60 * 1000;
+    if (
+      user.emailVerificationExpiresAt &&
+      user.emailVerificationExpiresAt.getTime() > issuedAgeCutoffMs
+    ) {
+      return { accepted: true, alreadyVerified: false, cooldownActive: true };
+    }
+
+    const rawVerifyToken = generateSecureRandomToken(32);
+    user.emailVerificationTokenHash = hashToken(rawVerifyToken);
+    user.emailVerificationExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    await user.save();
+
+    const minuteBucket = Math.floor(Date.now() / 60_000);
+    await emailService
+      .sendVerificationEmail({
+        toEmail: user.email,
+        fullName: user.fullName,
+        verificationToken: rawVerifyToken,
+        idempotencyKey: `verify-email-resend:${user._id.toString()}:${minuteBucket}`,
+      })
+      .catch(() => {});
+
+    return { accepted: true, alreadyVerified: false };
   },
 
   async setupAdminMfa(adminUserId: string): Promise<{
@@ -573,7 +657,7 @@ export const authService = {
         fullName: user.fullName,
         eventTitle: 'Super Admin TOTP MFA Enabled',
         eventSummary:
-          'Two-factor authenticator verification has been activated on your VYONEX administrator account.',
+          'Two-factor authenticator verification has been activated on your FIC VYONEX administrator account.',
         idempotencyKey: `mfa-enabled:${user._id.toString()}:${totpMatch.step}`,
       })
       .catch(() => {});

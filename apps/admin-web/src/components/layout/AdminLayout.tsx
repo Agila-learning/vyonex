@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Award,
+  BadgeCheck,
   Bell,
   Briefcase,
   Building2,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import { VYONEX_BRAND } from '@vyonex/design-tokens';
 import { getInitials } from '@vyonex/shared-utils';
+import ficLogo from '../../assets/fic-vyonex-logo.png';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { Badge } from '../ui';
@@ -37,6 +39,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/users', label: 'User Management', icon: Users },
+  { to: '/role-verifications', label: 'Role Verifications', icon: BadgeCheck },
   { to: '/roles', label: 'Role & RBAC', icon: Shield },
   { to: '/videos', label: 'Video Approvals', icon: Video },
   { to: '/translations', label: 'Translations', icon: Languages },
@@ -87,9 +90,11 @@ export const AdminLayout: React.FC = () => {
       >
         <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#356DF3] to-[#8055E8] font-bold text-white shadow">
-              V
-            </div>
+            <img
+              src={ficLogo}
+              alt="FIC VYONEX"
+              className="h-9 w-9 rounded-xl bg-white object-contain p-0.5 shadow"
+            />
             <div>
               <p className="text-sm font-bold tracking-wide">{VYONEX_BRAND.name}</p>
               <p className="text-[10px] font-medium uppercase tracking-wider text-[#35C9D0]">

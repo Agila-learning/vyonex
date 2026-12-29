@@ -115,7 +115,7 @@ export const VideosModerationPage: React.FC = () => {
     setSubmitting(true);
     try {
       await adminApi.admin.approveVideo(selectedVideo.id, decisionNotes.trim() || undefined, true);
-      showToast('Video Approved', `"${selectedVideo.title}" is now published to VYONEX feeds.`, 'success');
+      showToast('Video Approved', `"${selectedVideo.title}" is now published to FIC VYONEX feeds.`, 'success');
       setSelectedVideo(null);
       await loadData();
     } catch (err) {

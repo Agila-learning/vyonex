@@ -43,7 +43,7 @@ export class BrevoEmailProvider implements IEmailProvider {
     const env = getEnv();
     const apiKey = env.BREVO_API_KEY?.trim();
     const senderEmail = env.EMAIL_FROM_ADDRESS?.trim();
-    const senderName = env.EMAIL_FROM_NAME?.trim() || 'VYONEX';
+    const senderName = env.EMAIL_FROM_NAME?.trim() || 'FIC VYONEX';
 
     if (!apiKey) {
       throw new AppError({

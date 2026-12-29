@@ -73,6 +73,7 @@ class AdminMobileTokenStorage implements TokenStorage {
 
 export const adminMobileApi = new VyonexApiClient({
   baseUrl: DEFAULT_ADMIN_API_URL,
+  timeoutMs: 25000,
   tokenStorage: new AdminMobileTokenStorage(),
 });
 

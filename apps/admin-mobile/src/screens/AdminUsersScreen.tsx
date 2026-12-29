@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { UserProfile } from '@vyonex/shared-types';
 import { getRoleLabel } from '@vyonex/shared-utils';
@@ -14,9 +14,11 @@ import {
 } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 import { adminMobileApi } from '../lib/api';
+import { AdminRoleVerificationsPanel } from './AdminRoleVerificationsScreen';
 
 export const AdminUsersScreen: React.FC = () => {
   const { theme } = useTheme();
+  const [section, setSection] = useState<'directory' | 'verifications'>('directory');
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false);
@@ -67,11 +69,48 @@ export const AdminUsersScreen: React.FC = () => {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
+      <View style={{ paddingHorizontal: 16, paddingTop: 12, gap: 10 }}>
+        <Text style={[styles.heading, { color: theme.textPrimary }]}>User Governance</Text>
+        <View style={styles.segmentRow}>
+          {[
+            { key: 'directory' as const, label: 'Users Directory' },
+            { key: 'verifications' as const, label: 'Role Verifications' },
+          ].map((seg) => {
+            const active = section === seg.key;
+            return (
+              <TouchableOpacity
+                key={seg.key}
+                onPress={() => setSection(seg.key)}
+                style={[
+                  styles.segmentBtn,
+                  {
+                    backgroundColor: active ? theme.secondary : theme.surface,
+                    borderColor: active ? theme.secondary : theme.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: active ? '#FFFFFF' : theme.textPrimary,
+                    fontSize: 12,
+                    fontWeight: '700',
+                  }}
+                >
+                  {seg.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+
+      {section === 'verifications' ? (
+        <AdminRoleVerificationsPanel />
+      ) : (
       <ScrollView
         contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadUsers} />}
       >
-        <Text style={[styles.heading, { color: theme.textPrimary }]}>User Governance</Text>
         <AdminInput
           placeholder="Search name or email..."
           value={search}
@@ -142,6 +181,7 @@ export const AdminUsersScreen: React.FC = () => {
           onCancel={() => setSuspendTarget(null)}
         />
       </ScrollView>
+      )}
     </SafeAreaView>
   );
 };
@@ -150,6 +190,8 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: { padding: 16, gap: 12 },
   heading: { fontSize: 22, fontWeight: '800' },
+  segmentRow: { flexDirection: 'row', gap: 8 },
+  segmentBtn: { flex: 1, paddingVertical: 8, borderRadius: 999, borderWidth: 1, alignItems: 'center' },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   name: { fontSize: 15, fontWeight: '700' },
   actions: { flexDirection: 'row', gap: 8, marginTop: 4 },

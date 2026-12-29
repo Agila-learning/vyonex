@@ -11,7 +11,8 @@ export const SettingsScreen: React.FC<{
   onBack: () => void;
   onOpenSubscription?: () => void;
   onOpenLanguagePrefs?: () => void;
-}> = ({ onBack, onOpenSubscription, onOpenLanguagePrefs }) => {
+  onOpenVerifyEmail?: () => void;
+}> = ({ onBack, onOpenSubscription, onOpenLanguagePrefs, onOpenVerifyEmail }) => {
   const { user, logout, logoutAll } = useAuth();
   const { theme, isDark, toggleTheme } = useTheme();
   const { showToast } = useVToast();
@@ -33,13 +34,25 @@ export const SettingsScreen: React.FC<{
       <ScrollView contentContainerStyle={styles.scroll}>
         <VHeader title="Settings" subtitle={user?.email} onBack={onBack} />
 
+        {onOpenVerifyEmail && user && !user.isEmailVerified && (
+          <VCard style={styles.card}>
+            <Text style={[styles.title, { color: theme.textPrimary }]}>
+              Email Verification Required
+            </Text>
+            <Text style={[styles.sub, { color: theme.textSecondary }]}>
+              Verify {user.email} by pasting your token or opening your verification link.
+            </Text>
+            <VButton title="Verify Email Address" onPress={onOpenVerifyEmail} />
+          </VCard>
+        )}
+
         {onOpenSubscription && (
           <VCard style={styles.card}>
             <Text style={[styles.title, { color: theme.textPrimary }]}>
               Membership & Billing
             </Text>
             <Text style={[styles.sub, { color: theme.textSecondary }]}>
-              Manage your 7-day trial, ₹149/month VYONEX Premium subscription, UPI AutoPay mandate, and PDF invoices
+              Manage your 7-day trial, ₹149/month FIC VYONEX Premium subscription, UPI AutoPay mandate, and PDF invoices
             </Text>
             <VButton title="Open Subscription & Billing" onPress={onOpenSubscription} />
           </VCard>
@@ -62,7 +75,7 @@ export const SettingsScreen: React.FC<{
             <View>
               <Text style={[styles.title, { color: theme.textPrimary }]}>Dark Appearance</Text>
               <Text style={[styles.sub, { color: theme.textSecondary }]}>
-                Toggle between light and dark VYONEX theme
+                Toggle between light and dark FIC VYONEX theme
               </Text>
             </View>
             <Switch value={isDark} onValueChange={toggleTheme} />

@@ -106,20 +106,23 @@ export const emailService = {
     const safeName = escapeHtml(params.fullName.trim() || 'Business Member');
     const env = getEnv();
     const origin = env.CLIENT_ORIGINS_LIST[0] || env.PUBLIC_BASE_URL;
+    const deepLinkUrl = `vyonex://verify-email?token=${encodeURIComponent(params.verificationToken)}`;
 
     return this.sendTransactionalEmail({
       templateType: 'AUTH_EMAIL_VERIFICATION',
       to: { email: params.toEmail, name: params.fullName },
-      subject: 'Verify your VYONEX account email',
+      subject: 'Verify your FIC VYONEX account email',
       tags: ['auth', 'verification'],
       idempotencyKey: params.idempotencyKey,
       htmlContent: `<div style="font-family:Inter,Arial,sans-serif;color:#172033;max-width:560px">
-        <h2 style="color:#14213D">Welcome to VYONEX, ${safeName}</h2>
-        <p>Use the verification token below in the VYONEX app within 24 hours to verify your email address:</p>
+        <h2 style="color:#14213D">Welcome to FIC VYONEX, ${safeName}</h2>
+        <p>Tap the verification link below on your device within 24 hours, or paste the verification token into the FIC VYONEX app:</p>
+        <p style="margin:16px 0"><a href="${escapeHtml(deepLinkUrl)}" style="display:inline-block;padding:12px 20px;background:#356DF3;color:#FFFFFF;text-decoration:none;border-radius:8px;font-weight:700">Verify Email in FIC VYONEX</a></p>
         <p style="padding:12px;background:#F5F7FC;border:1px solid #E5EAF3;border-radius:8px;font-family:monospace;word-break:break-all">${escapeHtml(params.verificationToken)}</p>
-        <p style="font-size:12px;color:#64748B">Origin: ${escapeHtml(origin)} &bull; If you did not register on VYONEX, ignore this message.</p>
+        <p style="font-size:12px;color:#64748B">Deep link: ${escapeHtml(deepLinkUrl)}</p>
+        <p style="font-size:12px;color:#64748B">Origin: ${escapeHtml(origin)} &bull; If you did not register on FIC VYONEX, ignore this message.</p>
       </div>`,
-      textContent: `Welcome to VYONEX, ${params.fullName}. Verify your email within 24 hours using token: ${params.verificationToken}`,
+      textContent: `Welcome to FIC VYONEX, ${params.fullName}. Open ${deepLinkUrl} or paste token ${params.verificationToken} in the FIC VYONEX app within 24 hours to verify your email.`,
     });
   },
 
@@ -127,22 +130,24 @@ export const emailService = {
     toEmail: string;
     fullName: string;
     resetToken: string;
+    timeoutMs?: number;
     idempotencyKey?: string;
   }): Promise<EmailDeliveryResult> {
     const safeName = escapeHtml(params.fullName.trim() || 'Member');
     return this.sendTransactionalEmail({
       templateType: 'AUTH_PASSWORD_RESET',
       to: { email: params.toEmail, name: params.fullName },
-      subject: 'Reset your VYONEX password',
+      subject: 'Reset your FIC VYONEX password',
       tags: ['auth', 'password-reset'],
+      timeoutMs: params.timeoutMs ?? 5000,
       idempotencyKey: params.idempotencyKey,
       htmlContent: `<div style="font-family:Inter,Arial,sans-serif;color:#172033;max-width:560px">
         <h2 style="color:#14213D">Password Reset Request</h2>
-        <p>Hello ${safeName}, submit this single-use token inside the VYONEX reset password screen within 1 hour:</p>
+        <p>Hello ${safeName}, submit this single-use token inside the FIC VYONEX reset password screen within 1 hour:</p>
         <p style="padding:12px;background:#F5F7FC;border:1px solid #E5EAF3;border-radius:8px;font-family:monospace;word-break:break-all">${escapeHtml(params.resetToken)}</p>
         <p style="font-size:12px;color:#64748B">If you did not request a password reset, you can safely ignore this email.</p>
       </div>`,
-      textContent: `Reset your VYONEX password within 1 hour using single-use token: ${params.resetToken}`,
+      textContent: `Reset your FIC VYONEX password within 1 hour using single-use token: ${params.resetToken}`,
     });
   },
 
@@ -156,7 +161,7 @@ export const emailService = {
     return this.sendTransactionalEmail({
       templateType: 'SECURITY_ALERT',
       to: { email: params.toEmail, name: params.fullName },
-      subject: `VYONEX Security Notice: ${params.eventTitle}`,
+      subject: `FIC VYONEX Security Notice: ${params.eventTitle}`,
       tags: ['security'],
       idempotencyKey: params.idempotencyKey,
       htmlContent: `<div style="font-family:Inter,Arial,sans-serif;color:#172033;max-width:560px">

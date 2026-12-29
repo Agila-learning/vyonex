@@ -1,5 +1,6 @@
 export const VYONEX_BRAND = {
-  name: 'VYONEX',
+  name: 'FIC VYONEX',
+  shortName: 'FIC VYONEX',
   tagline: 'Where Ideas Meet Opportunities.',
   subscriptionPriceInr: 149,
   trialDays: 7,

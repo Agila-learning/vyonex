@@ -33,6 +33,7 @@ import { rewardRouter } from './modules/rewards/routes/reward.routes';
 import { roleRouter } from './modules/roles/role.routes';
 import { sponsorshipRouter } from './modules/sponsorships/sponsorship.routes';
 import { leadRouter } from './modules/leads/lead.routes';
+import { roleVerificationRouter } from './modules/roleVerifications/roleVerification.routes';
 import { subscriptionRouter } from './modules/subscriptions/subscription.routes';
 import { webhookRouter } from './modules/subscriptions/webhook.routes';
 import { userRouter } from './modules/users/user.routes';
@@ -158,6 +159,7 @@ export function createApp(): Express {
   apiV1.use('/platform', platformRouter);
   apiV1.use('/projects', projectRouter);
   apiV1.use('/roles', roleRouter);
+  apiV1.use('/role-verifications', roleVerificationRouter);
   apiV1.use('/videos', videoScopedTranslationRouter);
   apiV1.use('/videos', videoRouter);
   apiV1.use('/video-translations', videoTranslationMetaRouter);

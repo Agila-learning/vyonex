@@ -33,7 +33,7 @@ export const PlaceholderPage: React.FC<PlaceholderPageProps> = ({
         />
       </Card>
 
-      <Card title="Planned Module Capabilities" subtitle="Defined in VYONEX Master Architecture">
+      <Card title="Planned Module Capabilities" subtitle="Defined in FIC VYONEX Master Architecture">
         <ul className="grid gap-2.5 sm:grid-cols-2">
           {plannedCapabilities.map((item) => (
             <li

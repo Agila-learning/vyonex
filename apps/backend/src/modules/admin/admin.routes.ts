@@ -67,6 +67,7 @@ import { adminRegisterSchema, loginSchema } from '@vyonex/validation';
 import { requirePermissions, requireSuperAdmin } from '../roles/role.middleware';
 import { adminController } from './admin.controller';
 import {
+  adminAnalyticsQuerySchema,
   adminUpdateUserSchema,
   adminUsersQuerySchema,
   paginationQuerySchema,
@@ -74,6 +75,11 @@ import {
   updateRolePermissionsSchema,
   userIdParamSchema,
 } from './admin.validation';
+import {
+  adminListRoleVerificationsQuerySchema,
+  adminReviewRoleVerificationSchema,
+} from '@vyonex/validation';
+import { roleVerificationController } from '../roleVerifications/roleVerification.controller';
 
 export const adminRouter = Router();
 const authLimiter = createAuthRateLimiter();
@@ -137,6 +143,13 @@ adminRouter.get(
   '/dashboard',
   requirePermissions(PERMISSIONS.ADMIN_DASHBOARD_VIEW),
   adminController.getDashboard,
+);
+
+adminRouter.get(
+  '/analytics/overview',
+  requirePermissions(PERMISSIONS.ADMIN_DASHBOARD_VIEW),
+  validateRequest({ query: adminAnalyticsQuerySchema }),
+  adminController.getVisualAnalyticsOverview,
 );
 
 adminRouter.get(
@@ -875,4 +888,37 @@ adminRouter.post(
   requirePermissions(PERMISSIONS.ADMIN_USER_UPDATE),
   validateRequest({ params: adminLeadIdParamSchema, body: adminRevealContactSchema }),
   adminController.revealAdminLeadContact,
+);
+
+// Stage 13 Phase D (NEW-05): Per-Role Professional Verification Governance
+const adminVerificationIdParamSchema = z.object({
+  verificationId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid verification ID'),
+});
+
+adminRouter.get(
+  '/role-verifications',
+  requirePermissions(PERMISSIONS.ADMIN_USER_READ),
+  validateRequest({ query: adminListRoleVerificationsQuerySchema }),
+  roleVerificationController.adminListVerifications,
+);
+adminRouter.get(
+  '/role-verifications/:verificationId',
+  requirePermissions(PERMISSIONS.ADMIN_USER_READ),
+  validateRequest({ params: adminVerificationIdParamSchema }),
+  roleVerificationController.adminGetById,
+);
+adminRouter.post(
+  '/role-verifications/:verificationId/review',
+  requirePermissions(PERMISSIONS.ADMIN_USER_VERIFY),
+  validateRequest({
+    params: adminVerificationIdParamSchema,
+    body: adminReviewRoleVerificationSchema,
+  }),
+  roleVerificationController.adminReview,
+);
+adminRouter.post(
+  '/role-verifications/:verificationId/evidence-links',
+  requirePermissions(PERMISSIONS.ADMIN_USER_READ),
+  validateRequest({ params: adminVerificationIdParamSchema }),
+  roleVerificationController.adminGetEvidenceLinks,
 );

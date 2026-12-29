@@ -20,7 +20,11 @@ import {
   UserRewardAchievement,
 } from '@vyonex/shared-types';
 import { BadRequestError, NotFoundError } from '../../../common/errors/AppError';
-import { adminService, AuditActor } from '../../admin/admin.service';
+import {
+  adminService,
+  assertNotSelfTargetedPrivilegeChange,
+  AuditActor,
+} from '../../admin/admin.service';
 import { notificationService } from '../../notifications/notification.service';
 import { UserModel } from '../../users/user.model';
 import {
@@ -807,7 +811,19 @@ export const rewardAdminService = {
     reason: string | undefined,
     actor: AuditActor,
   ): Promise<RewardWallet> {
-    const wallet = await rewardWalletService.getOrCreateWalletDoc(userId);
+    const targetUser = await UserModel.findById(userId).select('_id').lean();
+    if (!targetUser) {
+      throw new NotFoundError('User not found', 'USER_NOT_FOUND');
+    }
+
+    assertNotSelfTargetedPrivilegeChange(
+      actor,
+      targetUser._id.toString(),
+      suspended,
+      'reward privileges',
+    );
+
+    const wallet = await rewardWalletService.getOrCreateWalletDoc(targetUser._id.toString());
     wallet.rewardSuspended = suspended;
     wallet.suspensionReason = suspended ? reason ?? 'Suspended by Super Admin' : undefined;
     await wallet.save();

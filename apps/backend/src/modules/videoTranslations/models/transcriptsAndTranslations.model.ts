@@ -63,10 +63,9 @@ const transcriptSchema = new Schema<VideoTranscriptDocument>(
   },
 );
 
-export const VideoTranscriptModel = mongoose.model<VideoTranscriptDocument>(
-  'VideoTranscript',
-  transcriptSchema,
-);
+export const VideoTranscriptModel =
+  (mongoose.models.VideoTranscript as mongoose.Model<VideoTranscriptDocument> | undefined) ??
+  mongoose.model<VideoTranscriptDocument>('VideoTranscript', transcriptSchema);
 
 export interface VideoTranscriptVersionDocument extends Document {
   videoId: mongoose.Types.ObjectId;
@@ -103,10 +102,13 @@ const transcriptVersionSchema = new Schema<VideoTranscriptVersionDocument>(
 
 transcriptVersionSchema.index({ videoId: 1, versionNumber: 1 }, { unique: true });
 
-export const VideoTranscriptVersionModel = mongoose.model<VideoTranscriptVersionDocument>(
-  'VideoTranscriptVersion',
-  transcriptVersionSchema,
-);
+export const VideoTranscriptVersionModel =
+  (mongoose.models
+    .VideoTranscriptVersion as mongoose.Model<VideoTranscriptVersionDocument> | undefined) ??
+  mongoose.model<VideoTranscriptVersionDocument>(
+    'VideoTranscriptVersion',
+    transcriptVersionSchema,
+  );
 
 export interface VideoTranslationDocument extends Document {
   videoId: mongoose.Types.ObjectId;
@@ -181,10 +183,9 @@ translationSchema.index({ videoId: 1, targetLanguageCode: 1 }, { unique: true })
 translationSchema.index({ videoId: 1, status: 1 });
 translationSchema.index({ updatedAt: -1 });
 
-export const VideoTranslationModel = mongoose.model<VideoTranslationDocument>(
-  'VideoTranslation',
-  translationSchema,
-);
+export const VideoTranslationModel =
+  (mongoose.models.VideoTranslation as mongoose.Model<VideoTranslationDocument> | undefined) ??
+  mongoose.model<VideoTranslationDocument>('VideoTranslation', translationSchema);
 
 export interface VideoTranslationSegmentDocument extends Document {
   videoId: mongoose.Types.ObjectId;
@@ -230,7 +231,10 @@ const translationSegmentSchema = new Schema<VideoTranslationSegmentDocument>(
 translationSegmentSchema.index({ translationId: 1, segmentId: 1 }, { unique: true });
 translationSegmentSchema.index({ translationId: 1, index: 1 });
 
-export const VideoTranslationSegmentModel = mongoose.model<VideoTranslationSegmentDocument>(
-  'VideoTranslationSegment',
-  translationSegmentSchema,
-);
+export const VideoTranslationSegmentModel =
+  (mongoose.models
+    .VideoTranslationSegment as mongoose.Model<VideoTranslationSegmentDocument> | undefined) ??
+  mongoose.model<VideoTranslationSegmentDocument>(
+    'VideoTranslationSegment',
+    translationSegmentSchema,
+  );

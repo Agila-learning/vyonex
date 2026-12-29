@@ -146,8 +146,8 @@ export const RewardsHubScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =
     await Clipboard.setStringAsync(dashboard.referralSummary.shareUrl);
     setNotice('Referral link copied to clipboard.');
     await Share.share({
-      title: 'Join VYONEX',
-      message: `Join me on VYONEX – Where Ideas Meet Opportunities: ${dashboard.referralSummary.shareUrl}`,
+      title: 'Join FIC VYONEX',
+      message: `Join me on FIC VYONEX – Where Ideas Meet Opportunities: ${dashboard.referralSummary.shareUrl}`,
       url: dashboard.referralSummary.shareUrl,
     }).catch(() => {});
   };
@@ -162,7 +162,7 @@ export const RewardsHubScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadAll} />}
       >
         <VHeader
-          title="VYONEX Rewards"
+          title="FIC VYONEX Rewards"
           subtitle="Loyalty Levels, Achievements, Referrals & Store"
           onBack={onBack}
         />
@@ -473,7 +473,7 @@ export const RewardsHubScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =
           <>
             <VCard style={{ gap: 10 }}>
               <Text style={{ color: theme.textPrimary, fontSize: 15, fontWeight: '700' }}>
-                Share VYONEX Referral Link
+                Share FIC VYONEX Referral Link
               </Text>
               <Text style={{ color: theme.secondary, fontSize: 20, fontWeight: '800' }}>
                 {dashboard.referralSummary.referralCode}

@@ -60,20 +60,57 @@ function signWebhook(rawBody: string): string {
 
 class DeterministicRazorpayAdapter implements IRazorpayGateway {
   public subCounter = 0;
+  public custCounter = 0;
   public refundCounter = 0;
+  public customers = new Map<string, { id: string; name?: string; email?: string; contact?: string; notes?: Record<string, string | number> }>();
+  public subCustomerMap = new Map<string, string>();
   public nextFetchSubStatus = 'authenticated';
   public nextFetchPaymentStatus = 'captured';
   public nextPaymentMethod = 'upi';
   public failCancelCall = false;
 
+  async createCustomer(params: {
+    name: string;
+    email: string;
+    contact?: string;
+    failExisting?: boolean;
+    notes: Record<string, string>;
+  }) {
+    this.custCounter += 1;
+    const id = `cust_test_${this.custCounter}`;
+    const c = { id, name: params.name, email: params.email, contact: params.contact, notes: params.notes };
+    this.customers.set(id, c);
+    return c;
+  }
+
+  async fetchCustomer(customerId: string) {
+    return this.customers.get(customerId) ?? { id: customerId };
+  }
+
+  async createOrder(params: { amountPaise: number; currency: string; receipt: string; notes: Record<string, string> }) {
+    return {
+      id: `order_test_${Date.now()}`,
+      amount: params.amountPaise,
+      currency: params.currency,
+      receipt: params.receipt,
+      status: 'created',
+    };
+  }
+
+  async fetchOrder(orderId: string) {
+    return { id: orderId, amount: 14900, currency: 'INR', status: 'paid' };
+  }
+
   async createSubscription(params: {
     planId: string;
     totalCount: number;
+    customerId: string;
     startAtUnix?: number;
     notes: Record<string, string>;
   }) {
     this.subCounter += 1;
     const id = `sub_test_${this.subCounter}`;
+    this.subCustomerMap.set(id, params.customerId);
     return {
       id,
       plan_id: params.planId,
@@ -81,7 +118,7 @@ class DeterministicRazorpayAdapter implements IRazorpayGateway {
       short_url: `https://rzp.io/i/${id}`,
       start_at: params.startAtUnix,
       charge_at: params.startAtUnix,
-      customer_id: `cust_test_${this.subCounter}`,
+      customer_id: params.customerId,
     };
   }
 
@@ -94,6 +131,7 @@ class DeterministicRazorpayAdapter implements IRazorpayGateway {
       current_start: nowSec,
       current_end: nowSec + 30 * 86400,
       charge_at: nowSec + 30 * 86400,
+      customer_id: this.subCustomerMap.get(subscriptionId),
     };
   }
 

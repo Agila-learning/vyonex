@@ -23,4 +23,10 @@ export const updateRolePermissionsSchema = z.object({
   permissions: z.array(z.enum(Object.values(PERMISSIONS) as [string, ...string[]])).min(1),
 });
 
+export const adminAnalyticsQuerySchema = z.object({
+  range: z.enum(['today', '7d', '30d', '90d', 'custom']).default('30d'),
+  startDate: z.string().trim().optional(),
+  endDate: z.string().trim().optional(),
+});
+
 export { adminUpdateUserSchema, paginationQuerySchema };

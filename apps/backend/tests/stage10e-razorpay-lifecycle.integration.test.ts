@@ -44,7 +44,19 @@ function signWebhook(rawBody: string): string {
   return crypto.createHmac('sha256', TEST_WEBHOOK_SECRET).update(rawBody).digest('hex');
 }
 
+const s10eCustomers = new Map<string, { id: string; name?: string; email?: string; contact?: string; notes?: Record<string, string | number> }>();
+const s10eSubCustomers = new Map<string, string>();
+
 const mockGateway: IRazorpayGateway = {
+  async createCustomer(params) {
+    const id = `cust_s10e_${Date.now()}_${s10eCustomers.size + 1}`;
+    const c = { id, name: params.name, email: params.email, contact: params.contact, notes: params.notes };
+    s10eCustomers.set(id, c);
+    return c;
+  },
+  async fetchCustomer(customerId) {
+    return s10eCustomers.get(customerId) ?? { id: customerId };
+  },
   async createOrder(params) {
     return {
       id: `order_s10e_${Date.now()}`,
@@ -58,12 +70,15 @@ const mockGateway: IRazorpayGateway = {
     return { id: orderId, amount: 14900, currency: 'INR', status: 'paid' };
   },
   async createSubscription(params) {
+    const id = `sub_s10e_${Date.now()}`;
+    s10eSubCustomers.set(id, params.customerId);
     return {
-      id: `sub_s10e_${Date.now()}`,
+      id,
       plan_id: params.planId,
       status: 'created',
       short_url: 'https://rzp.io/i/mock-stage10e-sub',
       charge_at: Math.floor(Date.now() / 1000) + 86400,
+      customer_id: params.customerId,
     };
   },
   async fetchSubscription(subscriptionId) {
@@ -74,6 +89,7 @@ const mockGateway: IRazorpayGateway = {
       status: 'active',
       current_start: now,
       current_end: now + 30 * 86400,
+      customer_id: s10eSubCustomers.get(subscriptionId),
     };
   },
   async fetchPayment(paymentId) {

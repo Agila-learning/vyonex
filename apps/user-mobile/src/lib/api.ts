@@ -75,6 +75,7 @@ export const mobileTokenStorage = new MobileTokenStorage();
 
 export const userApi = new VyonexApiClient({
   baseUrl: DEFAULT_API_BASE_URL,
+  timeoutMs: 25000,
   tokenStorage: mobileTokenStorage,
 });
 

@@ -7,10 +7,18 @@ import { ForbiddenError, NotFoundError } from '../../common/errors/AppError';
 import { hashToken } from '../../common/utils/crypto';
 import { rewardPointsService } from '../rewards/services/rewardPoints.service';
 import { VideoModel } from '../videos/video.model';
+import { UserVideoHistoryModel } from './userVideoHistory.model';
 import { VideoAnalyticsModel } from './videoAnalytics.model';
 import { VideoViewSessionModel } from './videoViewSession.model';
 
 const QUALIFIED_VIEW_MIN_SECONDS = 3;
+const DEFAULT_IMPRESSION_COOLDOWN_HOURS = 24;
+const QUALIFIED_VIEW_COOLDOWN_HOURS = 48;
+const COMPLETED_VIEW_COOLDOWN_HOURS = 72;
+
+function getUtcDayKey(date = new Date()): string {
+  return date.toISOString().slice(0, 10);
+}
 
 export const analyticsService = {
   async recordEvent(params: {
@@ -41,6 +49,7 @@ export const analyticsService = {
           videoId: video._id,
           viewerKey,
           sessionKey: params.sessionKey,
+          impressionCounted: false,
           qualifiedCounted: false,
           completedCounted: false,
           maxWatchSeconds: 0,
@@ -52,12 +61,42 @@ export const analyticsService = {
 
     const incAnalytics: Record<string, number> = {};
     let qualifiedViewCounted = false;
+    let shouldWriteUserHistory = false;
+    const historyInc: Record<string, number> = {};
+    const historySet: Record<string, unknown> = {};
+    const now = new Date();
+    const todayKey = getUtcDayKey(now);
 
     if (params.eventType === 'IMPRESSION') {
       incAnalytics.impressions = 1;
       await VideoModel.updateOne({ _id: video._id }, { $inc: { impressionsCount: 1 } });
+
+      // Gate UserVideoHistory impression writes to once per playback session to avoid rapid-swipe write amplification
+      if (params.userId && !session.impressionCounted) {
+        session.impressionCounted = true;
+        shouldWriteUserHistory = true;
+        historyInc.impressionCount = 1;
+        historySet.lastShownAt = now;
+        historySet.lastShownDayKey = todayKey;
+        historySet.lastInteractionType = 'IMPRESSION';
+        historySet.cooldownUntil = new Date(
+          now.getTime() + DEFAULT_IMPRESSION_COOLDOWN_HOURS * 60 * 60 * 1000,
+        );
+      }
     } else if (params.eventType === 'START') {
       incAnalytics.starts = 1;
+      if (params.userId && !session.impressionCounted) {
+        session.impressionCounted = true;
+        shouldWriteUserHistory = true;
+        historyInc.impressionCount = 1;
+        historySet.lastShownAt = now;
+        historySet.lastShownDayKey = todayKey;
+        historySet.lastViewedAt = now;
+        historySet.lastInteractionType = 'START';
+        historySet.cooldownUntil = new Date(
+          now.getTime() + DEFAULT_IMPRESSION_COOLDOWN_HOURS * 60 * 60 * 1000,
+        );
+      }
     } else if (params.eventType === 'QUALIFIED_VIEW') {
       const minThreshold =
         video.durationSeconds > 0
@@ -69,6 +108,18 @@ export const analyticsService = {
         incAnalytics.qualifiedViews = 1;
         qualifiedViewCounted = true;
         await VideoModel.updateOne({ _id: video._id }, { $inc: { viewsCount: 1 } });
+
+        if (params.userId) {
+          shouldWriteUserHistory = true;
+          historyInc.viewCount = 1;
+          historySet.lastShownAt = now;
+          historySet.lastShownDayKey = todayKey;
+          historySet.lastViewedAt = now;
+          historySet.lastInteractionType = 'QUALIFIED_VIEW';
+          historySet.cooldownUntil = new Date(
+            now.getTime() + QUALIFIED_VIEW_COOLDOWN_HOURS * 60 * 60 * 1000,
+          );
+        }
 
         // Prevent self-view reward farming
         if (params.userId && params.userId !== video.creatorId.toString()) {
@@ -94,6 +145,17 @@ export const analyticsService = {
       if (!session.completedCounted) {
         session.completedCounted = true;
         incAnalytics.completions = 1;
+        if (params.userId) {
+          shouldWriteUserHistory = true;
+          historyInc.completedViewCount = 1;
+          historySet.lastShownAt = now;
+          historySet.lastShownDayKey = todayKey;
+          historySet.lastViewedAt = now;
+          historySet.lastInteractionType = 'COMPLETE';
+          historySet.cooldownUntil = new Date(
+            now.getTime() + COMPLETED_VIEW_COOLDOWN_HOURS * 60 * 60 * 1000,
+          );
+        }
       }
     }
 
@@ -106,6 +168,22 @@ export const analyticsService = {
     }
 
     await session.save();
+
+    if (shouldWriteUserHistory && params.userId) {
+      await UserVideoHistoryModel.findOneAndUpdate(
+        { userId: params.userId, videoId: video._id },
+        {
+          $setOnInsert: {
+            userId: params.userId,
+            videoId: video._id,
+            firstShownAt: now,
+          },
+          $set: historySet,
+          ...(Object.keys(historyInc).length > 0 ? { $inc: historyInc } : {}),
+        },
+        { upsert: true },
+      ).catch(() => {});
+    }
 
     if (Object.keys(incAnalytics).length > 0) {
       await VideoAnalyticsModel.updateOne(

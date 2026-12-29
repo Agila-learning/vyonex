@@ -3,6 +3,7 @@ import {
   loginSchema,
   refreshTokenSchema,
   registerSchema,
+  resendVerificationSchema,
   resetPasswordSchema,
   verifyEmailSchema,
 } from '@vyonex/validation';
@@ -12,6 +13,7 @@ export {
   loginSchema,
   refreshTokenSchema,
   registerSchema,
+  resendVerificationSchema,
   resetPasswordSchema,
   verifyEmailSchema,
 };

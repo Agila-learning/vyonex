@@ -138,11 +138,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
     }
 
     setPhase('loading');
-    setFeedbackMsg('Creating your VYONEX business account & 7-day trial...');
+    setFeedbackMsg('Creating your FIC VYONEX business account & 7-day trial...');
     try {
       await register(parsed.data);
       setPhase('success');
-      setFeedbackMsg('Account created! Entering VYONEX onboarding...');
+      setFeedbackMsg('Account created! Entering FIC VYONEX onboarding...');
     } catch (err) {
       setPhase('error');
       if (err instanceof VyonexApiError) {
@@ -156,7 +156,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
   return (
     <UserAuthBackdrop
       headlineTop="Join"
-      headlineAccent="VYONEX!"
+      headlineAccent="FIC VYONEX!"
       subtitle="Build your multi-role business profile with a 7-day Premium trial."
       backLabel={step > 1 ? `Step ${step - 1}` : 'Home'}
       onBack={() => (step > 1 ? setStep((s) => (s - 1) as Step) : onBack())}
@@ -217,7 +217,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
                 onChangeText={setPhoneNumber}
               />
               <Text style={{ fontSize: 11, color: '#64748B', marginTop: -4 }}>
-                VYONEX operates in India (+91 · INR ₹).
+                FIC VYONEX operates in India (+91 · INR ₹).
               </Text>
               <VInput
                 label="Password"
@@ -273,12 +273,12 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
 
           {step === 2 && (
             <>
-              <Text style={styles.stepTitle}>2. Roles & Preferred Language</Text>
+              <Text style={styles.stepTitle}>2. Professional Roles &amp; Language</Text>
               <Text style={styles.helper}>
-                Select one or more roles you operate under. Switch active roles anytime.
+                Select one or more account-level professional roles. These do not grant admin permissions; project participation roles are chosen separately per project.
               </Text>
 
-              <View style={styles.chipWrap}>
+              <View style={styles.roleCardsCol}>
                 {USER_ASSIGNABLE_ROLES.map((roleKey) => {
                   const active = selectedRoles.includes(roleKey);
                   const meta = ROLE_METADATA[roleKey];
@@ -289,23 +289,38 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
                       accessibilityRole="checkbox"
                       accessibilityState={{ checked: active }}
                       style={[
-                        styles.chip,
+                        styles.roleSelectCard,
                         {
-                          backgroundColor: active ? '#2563EB' : '#F4F7FC',
+                          backgroundColor: active ? '#EFF6FF' : '#F8FAFC',
                           borderColor: active ? '#2563EB' : '#DCE4F2',
                         },
                       ]}
                     >
-                      {active && <Ionicons name="checkmark-circle" size={14} color="#FFFFFF" />}
-                      <Text
-                        style={{
-                          color: active ? '#FFFFFF' : '#1E293B',
-                          fontSize: 12,
-                          fontWeight: '600',
-                        }}
-                      >
-                        {meta.label}
-                      </Text>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text
+                          style={{
+                            color: '#1E293B',
+                            fontSize: 13,
+                            fontWeight: '700',
+                          }}
+                        >
+                          {meta.label}
+                        </Text>
+                        <Text
+                          style={{
+                            color: '#475569',
+                            fontSize: 11.5,
+                            lineHeight: 15,
+                          }}
+                        >
+                          {meta.description}
+                        </Text>
+                      </View>
+                      <Ionicons
+                        name={active ? 'checkmark-circle' : 'ellipse-outline'}
+                        size={20}
+                        color={active ? '#2563EB' : '#94A3B8'}
+                      />
                     </TouchableOpacity>
                   );
                 })}
@@ -413,7 +428,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
                   color={consentAccepted ? theme.success : '#94A3B8'}
                 />
                 <Text style={styles.consentText}>
-                  I agree to VYONEX Terms of Service, Privacy Policy (DPDP), and understand this
+                  I agree to FIC VYONEX Terms of Service, Privacy Policy (DPDP), and understand this
                   account is dedicated to business & professional networking.
                 </Text>
               </TouchableOpacity>
@@ -467,7 +482,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
           )}
 
           {phase === 'success' && feedbackMsg && (
-            <VSuccessBanner title="Welcome to VYONEX" subtitle={feedbackMsg} />
+            <VSuccessBanner title="Welcome to FIC VYONEX" subtitle={feedbackMsg} />
           )}
 
           {phase === 'error' && feedbackMsg && (
@@ -561,6 +576,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+  },
+  roleCardsCol: {
+    gap: 8,
+  },
+  roleSelectCard: {
+    borderRadius: RADII.md,
+    borderWidth: 1.5,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   chip: {
     minHeight: 34,

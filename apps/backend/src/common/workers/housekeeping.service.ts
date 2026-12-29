@@ -1,6 +1,7 @@
 import { logger } from '../../config/logger';
 import { leadService } from '../../modules/leads/services/lead.service';
 import { runRewardExpirySweep } from '../../modules/rewards/workers/rewardWorker';
+import { runSubscriptionLifecycleSweep } from '../../modules/subscriptions/subscription.service';
 import { privacyService } from '../../modules/users/privacy.service';
 import { videoProcessingService } from '../../modules/videos/videoProcessing.service';
 import {
@@ -13,6 +14,7 @@ export interface HousekeepingSummary {
   rewardSweepRan: boolean;
   mediaSweepRan: boolean;
   leadReminderSweepRan: boolean;
+  subscriptionSweepRan: boolean;
   rewardResult?: {
     expiredPointBatches: number;
     expiredReservations: number;
@@ -26,6 +28,12 @@ export interface HousekeepingSummary {
     anonymizedUsers: number;
   };
   leadRemindersSent?: number;
+  subscriptionResult?: {
+    trialsWarned: number;
+    trialsExpired: number;
+    cancelPendingFinalized: number;
+    gracePeriodsExpired: number;
+  };
 }
 
 /**
@@ -39,6 +47,7 @@ export async function runScheduledHousekeeping(options?: {
     rewardSweepRan: false,
     mediaSweepRan: false,
     leadReminderSweepRan: false,
+    subscriptionSweepRan: false,
   };
 
   if (options?.isShuttingDown?.()) return summary;
@@ -131,6 +140,37 @@ export async function runScheduledHousekeeping(options?: {
       });
       await recordWorkerHeartbeat({
         workerKey: 'lead_followup_worker',
+        status: 'DEGRADED',
+        incrementFailed: 1,
+        lastErrorMessage: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  if (options?.isShuttingDown?.()) return summary;
+
+  const subLifecycleLease = await acquireDistributedLease('subscription_lifecycle_sweep', 10 * 60_000);
+  if (subLifecycleLease) {
+    summary.subscriptionSweepRan = true;
+    try {
+      const subRes = await runSubscriptionLifecycleSweep();
+      summary.subscriptionResult = subRes;
+      await recordWorkerHeartbeat({
+        workerKey: 'subscription_lifecycle_worker',
+        status: 'RUNNING',
+        incrementProcessed:
+          subRes.trialsWarned +
+          subRes.trialsExpired +
+          subRes.cancelPendingFinalized +
+          subRes.gracePeriodsExpired,
+        metadata: subRes,
+      });
+    } catch (err) {
+      logger.error('Subscription lifecycle sweep error', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      await recordWorkerHeartbeat({
+        workerKey: 'subscription_lifecycle_worker',
         status: 'DEGRADED',
         incrementFailed: 1,
         lastErrorMessage: err instanceof Error ? err.message : String(err),

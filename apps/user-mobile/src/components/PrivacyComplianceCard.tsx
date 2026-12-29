@@ -100,7 +100,7 @@ export const PrivacyComplianceCard: React.FC = () => {
         anchor.click();
       } else {
         await Share.share({
-          title: 'VYONEX Personal Data Export',
+          title: 'FIC VYONEX Personal Data Export',
           message: jsonString.slice(0, 12000),
         }).catch(() => {});
       }

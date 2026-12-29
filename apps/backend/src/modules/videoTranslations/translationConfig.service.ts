@@ -334,7 +334,7 @@ export async function assertQuotaForTranslationRequest(params: {
 
   if (params.requestDubbedAudio && !usage.dubbingEnabledForTier) {
     throw new ForbiddenError(
-      'AI audio dubbing requires VYONEX Premium or an active trial.',
+      'AI audio dubbing requires FIC VYONEX Premium or an active trial.',
       'SUBSCRIPTION_ENTITLEMENT_REQUIRED',
     );
   }

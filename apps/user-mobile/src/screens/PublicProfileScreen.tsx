@@ -141,7 +141,6 @@ export const PublicProfileScreen: React.FC<{
                     imageUrl={profile.avatarUrl}
                     size="xl"
                     storyRing
-                    verified={profile.isVerified}
                   />
                 </View>
                 <View style={{ flex: 1 }}>
@@ -156,6 +155,15 @@ export const PublicProfileScreen: React.FC<{
                     {formatLocation(profile.location)}
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+                    {(profile.roleVerifications ?? [])
+                      .filter((rv) => rv.verificationStatus === 'VERIFIED')
+                      .map((rv) => (
+                        <VBadge
+                          key={rv.accountRole}
+                          label={`Verified ${getRoleLabel(rv.accountRole)}`}
+                          tone="success"
+                        />
+                      ))}
                     {profile.businessVerificationStatus === 'VERIFIED' && (
                       <VBadge label="Verified Indian Business" tone="success" />
                     )}

@@ -3,6 +3,16 @@ import Razorpay from 'razorpay';
 import { AppError, BadRequestError } from '../../common/errors/AppError';
 import { getEnv } from '../../config/env';
 
+export interface RazorpayGatewayCustomerResponse {
+  id: string;
+  entity?: string;
+  name?: string;
+  email?: string;
+  contact?: string;
+  notes?: Record<string, string | number>;
+  created_at?: number;
+}
+
 export interface RazorpayGatewaySubscriptionResponse {
   id: string;
   plan_id: string;
@@ -14,6 +24,7 @@ export interface RazorpayGatewaySubscriptionResponse {
   current_end?: number | null;
   ended_at?: number | null;
   customer_id?: string;
+  notes?: Record<string, string | number>;
 }
 
 export interface RazorpayGatewayPaymentResponse {
@@ -26,6 +37,7 @@ export interface RazorpayGatewayPaymentResponse {
   token_id?: string;
   invoice_id?: string;
   order_id?: string;
+  customer_id?: string;
   error_code?: string;
   error_description?: string;
 }
@@ -46,6 +58,14 @@ export interface RazorpayGatewayRefundResponse {
 }
 
 export interface IRazorpayGateway {
+  createCustomer(params: {
+    name: string;
+    email: string;
+    contact?: string;
+    failExisting?: boolean;
+    notes: Record<string, string>;
+  }): Promise<RazorpayGatewayCustomerResponse>;
+  fetchCustomer(customerId: string): Promise<RazorpayGatewayCustomerResponse>;
   createOrder(params: {
     amountPaise: number;
     currency: string;
@@ -56,6 +76,7 @@ export interface IRazorpayGateway {
   createSubscription(params: {
     planId: string;
     totalCount: number;
+    customerId: string;
     startAtUnix?: number;
     notes: Record<string, string>;
   }): Promise<RazorpayGatewaySubscriptionResponse>;
@@ -88,6 +109,38 @@ class LiveRazorpayGateway implements IRazorpayGateway {
     });
   }
 
+  async createCustomer(params: {
+    name: string;
+    email: string;
+    contact?: string;
+    failExisting?: boolean;
+    notes: Record<string, string>;
+  }): Promise<RazorpayGatewayCustomerResponse> {
+    const client = this.getClient();
+    const cleanName = params.name
+      .replace(/[^a-zA-Z0-9 .'()-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const safeName = cleanName.length >= 3 ? cleanName.slice(0, 50) : 'FIC VYONEX Member';
+    const cleanEmail = params.email.trim().toLowerCase().slice(0, 64);
+    const cleanContact = params.contact?.trim();
+
+    const res = await client.customers.create({
+      name: safeName,
+      email: cleanEmail,
+      ...(cleanContact ? { contact: cleanContact.slice(0, 15) } : {}),
+      fail_existing: params.failExisting === false ? 0 : 1,
+      notes: params.notes,
+    });
+    return res as unknown as RazorpayGatewayCustomerResponse;
+  }
+
+  async fetchCustomer(customerId: string): Promise<RazorpayGatewayCustomerResponse> {
+    const client = this.getClient();
+    const res = await client.customers.fetch(customerId);
+    return res as unknown as RazorpayGatewayCustomerResponse;
+  }
+
   async createOrder(params: {
     amountPaise: number;
     currency: string;
@@ -113,17 +166,22 @@ class LiveRazorpayGateway implements IRazorpayGateway {
   async createSubscription(params: {
     planId: string;
     totalCount: number;
+    customerId: string;
     startAtUnix?: number;
     notes: Record<string, string>;
   }): Promise<RazorpayGatewaySubscriptionResponse> {
     const client = this.getClient();
-    const res = await client.subscriptions.create({
+    const payload = {
       plan_id: params.planId,
       total_count: params.totalCount,
+      customer_id: params.customerId,
       customer_notify: 1,
       ...(params.startAtUnix ? { start_at: params.startAtUnix } : {}),
       notes: params.notes,
-    });
+    };
+    const res = await client.subscriptions.create(
+      payload as Parameters<typeof client.subscriptions.create>[0] & { customer_id: string },
+    );
     return res as unknown as RazorpayGatewaySubscriptionResponse;
   }
 

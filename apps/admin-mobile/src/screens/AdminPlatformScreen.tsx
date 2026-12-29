@@ -232,7 +232,7 @@ export const AdminPlatformScreen: React.FC = () => {
         {tab === 'policies' && policies && (
           <AdminCard style={{ gap: 8 }}>
             <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
-              VYONEX India Platform Policies
+              FIC VYONEX India Platform Policies
             </Text>
             <Text style={{ fontSize: 12, color: theme.textSecondary }}>
               Country: {policies.indiaEligibility.enforcedCountry} ({policies.indiaEligibility.callingCode} ·{' '}

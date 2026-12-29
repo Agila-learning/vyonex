@@ -566,7 +566,7 @@ export const CreateCampaignScreen: React.FC<{
           </View>
           <VInput label="Required Languages" value={languagesText} onChangeText={setLanguagesText} />
           <VInput label="Deliverables (comma-separated)" value={deliverablesText} onChangeText={setDeliverablesText} />
-          <VInput label="Promoted Product / Service" value={promotedProduct} onChangeText={setPromotedProduct} placeholder="e.g. VYONEX GST Billing Suite" />
+          <VInput label="Promoted Product / Service" value={promotedProduct} onChangeText={setPromotedProduct} placeholder="e.g. FIC VYONEX GST Billing Suite" />
           <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>Campaign Objectives</Text>
           <View style={styles.wrapRow}>
             {CAMPAIGN_OBJECTIVES.map((obj) => {

@@ -319,4 +319,9 @@ export interface CreateSubscriptionCheckoutResult {
   authorizationDisclosure: string;
   preferredMethod: PaymentMethodCategory;
   fallbackMethods: PaymentMethodCategory[];
+  customerPrefill?: {
+    name: string;
+    email: string;
+    contact?: string;
+  };
 }

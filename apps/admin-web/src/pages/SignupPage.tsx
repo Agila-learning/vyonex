@@ -150,7 +150,7 @@ export const SignupPage: React.FC = () => {
             <input
               id="admin-signup-name"
               type="text"
-              placeholder="VYONEX Super Admin"
+              placeholder="FIC VYONEX Super Admin"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               autoComplete="name"

@@ -5,6 +5,7 @@ import {
   BusinessProfileType,
   BusinessServiceAreas,
   ProfessionalProfile,
+  PublicRoleVerificationSummary,
 } from '@vyonex/shared-types';
 import {
   BadRequestError,
@@ -23,10 +24,30 @@ import { isSafeHttpUrl } from '@vyonex/validation';
 import { blockService } from '../interactions/block.service';
 import { FollowModel } from '../interactions/follow.model';
 import { platformService } from '../platform/platform.service';
+import { roleVerificationService } from '../roleVerifications/roleVerification.service';
 import { rewardPointsService } from '../rewards/services/rewardPoints.service';
 import { rewardReferralService } from '../rewards/services/rewardReferral.service';
 import { UserDocument, UserModel } from '../users/user.model';
+import { VideoModel } from '../videos/video.model';
 import { ProfileDocument, ProfileModel } from './profile.model';
+
+function validateExternalHttpUrl(url: string, fieldLabel: string): void {
+  if (!isSafeHttpUrl(url)) {
+    throw new BadRequestError(
+      `Only http:// and https:// URLs are allowed for ${fieldLabel}`,
+      'UNSAFE_URL_SCHEME',
+    );
+  }
+  assertSafeExternalUrl(url);
+}
+
+function isRestrictedAccountForPublicProfile(user: UserDocument): boolean {
+  return (
+    user.status === 'BLOCKED' ||
+    Boolean(user.deletionRequestedAt) ||
+    Boolean(user.privacyAnonymizedAt)
+  );
+}
 
 function slugifyUsername(seed: string): string {
   const base = seed
@@ -54,7 +75,12 @@ async function generateUniqueUsername(user: UserDocument): Promise<string> {
 export function mergeProfileDTO(
   user: UserDocument,
   profile: ProfileDocument,
-  options: { isOwner?: boolean; isFollowing?: boolean; isBlockedByMe?: boolean } = {},
+  options: {
+    isOwner?: boolean;
+    isFollowing?: boolean;
+    isBlockedByMe?: boolean;
+    roleVerifications?: PublicRoleVerificationSummary[];
+  } = {},
 ): ProfessionalProfile {
   const isOwner = options.isOwner ?? false;
   const privacy = profile.privacy ?? {
@@ -103,6 +129,9 @@ export function mergeProfileDTO(
     roles: user.roles,
     activeRole: user.activeRole,
     isVerified: user.isVerified,
+    identityVerificationStatus:
+      user.identityVerificationStatus ?? (user.isVerified ? 'VERIFIED' : 'UNVERIFIED'),
+    ...(options.roleVerifications ? { roleVerifications: options.roleVerifications } : {}),
     privacy,
     ...(isOwner || privacy.showEmail ? { email: user.email } : {}),
     ...(isOwner || privacy.showPhone ? { phoneNumber: user.phoneNumber } : {}),
@@ -133,8 +162,14 @@ export const profileService = {
     const user = await UserModel.findById(userId);
     if (!user) throw new NotFoundError('User not found', 'USER_NOT_FOUND');
 
-    const profile = await this.ensureProfileForUser(user);
-    return mergeProfileDTO(user, profile, { isOwner: true });
+    const [profile, roleMap] = await Promise.all([
+      this.ensureProfileForUser(user),
+      roleVerificationService.getPublicSummariesForUsers([userId]),
+    ]);
+    return mergeProfileDTO(user, profile, {
+      isOwner: true,
+      roleVerifications: roleMap.get(user._id.toString()) ?? [],
+    });
   },
 
   async isUsernameAvailable(username: string, currentUserId?: string): Promise<boolean> {
@@ -197,17 +232,15 @@ export const profileService = {
     }
 
     if (input.fullName !== undefined) user.fullName = input.fullName;
-    if (input.avatarUrl !== undefined) user.avatarUrl = input.avatarUrl;
+    if (input.avatarUrl !== undefined) {
+      if (input.avatarUrl) validateExternalHttpUrl(input.avatarUrl, 'avatarUrl');
+      user.avatarUrl = input.avatarUrl;
+    }
     if (input.bio !== undefined) user.bio = input.bio;
     if (input.industry !== undefined) user.industry = input.industry;
     if (input.skills !== undefined) user.skills = input.skills;
     if (input.website !== undefined) {
-      if (input.website) {
-        if (!isSafeHttpUrl(input.website)) {
-          throw new BadRequestError('Only http:// and https:// URLs are allowed for website', 'UNSAFE_URL_SCHEME');
-        }
-        assertSafeExternalUrl(input.website);
-      }
+      if (input.website) validateExternalHttpUrl(input.website, 'website');
       user.website = input.website;
     }
     if (input.location !== undefined) {
@@ -220,7 +253,10 @@ export const profileService = {
       };
     }
 
-    if (input.coverImageUrl !== undefined) profile.coverImageUrl = input.coverImageUrl;
+    if (input.coverImageUrl !== undefined) {
+      if (input.coverImageUrl) validateExternalHttpUrl(input.coverImageUrl, 'coverImageUrl');
+      profile.coverImageUrl = input.coverImageUrl;
+    }
     if (input.professionalCategory !== undefined) {
       profile.professionalCategory = input.professionalCategory;
     }
@@ -246,9 +282,23 @@ export const profileService = {
       profile.serviceAreas = input.serviceAreas;
     }
     if (input.businessIntroVideoId !== undefined) {
-      profile.businessIntroVideoId = input.businessIntroVideoId
-        ? new mongoose.Types.ObjectId(input.businessIntroVideoId)
-        : undefined;
+      if (input.businessIntroVideoId) {
+        const introVideo = await VideoModel.findById(input.businessIntroVideoId)
+          .select('creatorId')
+          .lean();
+        if (!introVideo) {
+          throw new NotFoundError('Business intro video not found', 'VIDEO_NOT_FOUND');
+        }
+        if (introVideo.creatorId.toString() !== userId) {
+          throw new ForbiddenError(
+            'You can only link your own video as business intro video',
+            'VIDEO_OWNERSHIP_REQUIRED',
+          );
+        }
+        profile.businessIntroVideoId = new mongoose.Types.ObjectId(input.businessIntroVideoId);
+      } else {
+        profile.businessIntroVideoId = undefined;
+      }
     }
 
     user.indiaEligibilityStatus = await platformService.evaluateIndiaEligibility({
@@ -269,15 +319,7 @@ export const profileService = {
     }
     if (input.socialLinks !== undefined) {
       for (const [key, val] of Object.entries(input.socialLinks)) {
-        if (val) {
-          if (!isSafeHttpUrl(val)) {
-            throw new BadRequestError(
-              `Only http:// and https:// URLs are allowed for social link "${key}"`,
-              'UNSAFE_URL_SCHEME',
-            );
-          }
-          assertSafeExternalUrl(val);
-        }
+        if (val) validateExternalHttpUrl(val, `social link "${key}"`);
       }
       profile.socialLinks = {
         ...(profile.socialLinks ?? {}),
@@ -285,6 +327,10 @@ export const profileService = {
       };
     }
     if (input.portfolio !== undefined) {
+      for (const item of input.portfolio) {
+        if (item.url) validateExternalHttpUrl(item.url, 'portfolio[].url');
+        if (item.imageUrl) validateExternalHttpUrl(item.imageUrl, 'portfolio[].imageUrl');
+      }
       profile.portfolio = input.portfolio.map((item) => ({
         ...item,
         id: item.id || crypto.randomUUID(),
@@ -390,6 +436,9 @@ export const profileService = {
     if (mongoose.isValidObjectId(identifier)) {
       user = await UserModel.findById(identifier);
       if (user) {
+        if (isRestrictedAccountForPublicProfile(user)) {
+          throw new NotFoundError('Profile not found', 'PROFILE_NOT_FOUND');
+        }
         profile = await this.ensureProfileForUser(user);
       }
     }
@@ -401,7 +450,7 @@ export const profileService = {
       }
     }
 
-    if (!user || !profile) {
+    if (!user || !profile || isRestrictedAccountForPublicProfile(user)) {
       throw new NotFoundError('Profile not found', 'PROFILE_NOT_FOUND');
     }
 
@@ -422,7 +471,13 @@ export const profileService = {
       ]);
     }
 
-    return mergeProfileDTO(user, profile, { isOwner, isFollowing, isBlockedByMe });
+    const rvMap = await roleVerificationService.getPublicSummariesForUsers([user._id.toString()]);
+    return mergeProfileDTO(user, profile, {
+      isOwner,
+      isFollowing,
+      isBlockedByMe,
+      roleVerifications: rvMap.get(user._id.toString()) ?? [],
+    });
   },
 
   async requestBusinessVerification(

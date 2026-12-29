@@ -1,14 +1,20 @@
-import React, { useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Linking, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { VToastProvider } from './components/ui';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
-import { NavigationContainer } from '@react-navigation/native';
+import { createNavigationContainerRef, NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
+import {
+  parseVerificationDeepLink,
+  subscribeUserNotificationTaps,
+  UserNotificationRouteTarget,
+} from './lib/pushNotifications';
+import { socketManager } from './lib/socket';
 import { ChatScreen } from './screens/ChatScreen';
 import { ConversationInfoScreen } from './screens/ConversationInfoScreen';
 import { CreateProjectScreen } from './screens/CreateProjectScreen';
@@ -33,6 +39,7 @@ import { LeadDetailScreen } from './screens/LeadDetailScreen';
 import { LeadCrmSettingsScreen } from './screens/LeadCrmSettingsScreen';
 import { MyEnquiriesScreen } from './screens/MyEnquiriesScreen';
 import { RoleSelectionScreen } from './screens/RoleSelectionScreen';
+import { RoleVerificationScreen } from './screens/RoleVerificationScreen';
 import { SavedVideosScreen } from './screens/SavedVideosScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { SplashScreen } from './screens/SplashScreen';
@@ -65,6 +72,7 @@ import { SubscriptionBillingScreen } from './screens/subscriptions/SubscriptionB
 import { SubscriptionCheckoutScreen } from './screens/subscriptions/SubscriptionCheckoutScreens';
 import { SubscriptionHubScreen } from './screens/subscriptions/SubscriptionHubScreen';
 import { UploadVideoScreen } from './screens/UploadVideoScreen';
+import { VerifyEmailScreen } from './screens/VerifyEmailScreen';
 import { VideoTranslationManagerScreen } from './screens/VideoTranslationManagerScreen';
 import { WelcomeScreen } from './screens/WelcomeScreen';
 
@@ -73,6 +81,7 @@ type AuthStackParamList = {
   Login: undefined;
   Register: undefined;
   ForgotPassword: undefined;
+  VerifyEmail: { initialToken?: string } | undefined;
 };
 
 type OnboardingStackParamList = {
@@ -83,6 +92,7 @@ type OnboardingStackParamList = {
 type MainStackParamList = {
   Tabs: undefined;
   Settings: undefined;
+  VerifyEmail: { initialToken?: string } | undefined;
   EditProfile: undefined;
   EditRoles: undefined;
   Notifications: undefined;
@@ -121,12 +131,14 @@ type MainStackParamList = {
   LeadDetail: { leadId: string };
   LeadCrmSettings: undefined;
   MyEnquiries: undefined;
+  RoleVerification: { initialRole?: string } | undefined;
 };
 
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
 const OnboardingStack = createNativeStackNavigator<OnboardingStackParamList>();
 const MainStack = createNativeStackNavigator<MainStackParamList>();
 const Tab = createBottomTabNavigator();
+const rootNavRef = createNavigationContainerRef<Record<string, unknown>>();
 
 const MainTabs: React.FC<{
   navigation: {
@@ -246,12 +258,16 @@ const MainTabs: React.FC<{
             onOpenSavedVideos={() => navigation.navigate('SavedVideos')}
             onOpenNotifications={() => navigation.navigate('Notifications')}
             onOpenMessages={() => navigation.navigate('MessagesInbox')}
+            onOpenVerifyEmail={() => navigation.navigate('VerifyEmail')}
             onOpenCreatorHub={() => navigation.navigate('CreatorDashboard')}
             onOpenBrandProfile={() => navigation.navigate('BrandProfile', {})}
             onOpenSubscription={() => navigation.navigate('SubscriptionHub')}
             onOpenRewards={() => navigation.navigate('RewardsHub')}
             onOpenBusinessLeads={() => navigation.navigate('BusinessLeads')}
             onOpenMyEnquiries={() => navigation.navigate('MyEnquiries')}
+            onOpenRoleVerification={(initialRole) =>
+              navigation.navigate('RoleVerification', { initialRole })
+            }
             onOpenPublicProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
           />
         )}
@@ -264,13 +280,82 @@ const RootNavigator: React.FC = () => {
   const { isInitializing, isAuthenticated, user } = useAuth();
   const { isDark } = useTheme();
   const [skippedOnboarding, setSkippedOnboarding] = useState(false);
+  const [navReady, setNavReady] = useState(false);
+  const pendingVerifyTokenRef = useRef<string | null>(null);
+  const pendingNotificationRef = useRef<UserNotificationRouteTarget | null>(null);
+
+  const canAccessMainStack = Boolean(isAuthenticated && (user?.onboardingCompleted || skippedOnboarding));
+
+  const flushPendingNavigation = useCallback(() => {
+    if (!navReady || !rootNavRef.isReady()) return;
+
+    const verifyToken = pendingVerifyTokenRef.current;
+    if (verifyToken && (!isAuthenticated || canAccessMainStack)) {
+      pendingVerifyTokenRef.current = null;
+      (rootNavRef.navigate as (screen: string, params?: Record<string, unknown>) => void)(
+        'VerifyEmail',
+        { initialToken: verifyToken },
+      );
+      return;
+    }
+
+    const notifTarget = pendingNotificationRef.current;
+    if (notifTarget && canAccessMainStack) {
+      pendingNotificationRef.current = null;
+      (rootNavRef.navigate as (screen: string, params?: Record<string, unknown>) => void)(
+        notifTarget.screen,
+        notifTarget.params,
+      );
+    }
+  }, [canAccessMainStack, isAuthenticated, navReady]);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      void socketManager.connect();
+    } else {
+      socketManager.disconnect();
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    const handleIncomingUrl = (url: string | null | undefined) => {
+      const token = parseVerificationDeepLink(url);
+      if (!token) return;
+      pendingVerifyTokenRef.current = token;
+      flushPendingNavigation();
+    };
+
+    void Linking.getInitialURL()
+      .then(handleIncomingUrl)
+      .catch(() => {});
+
+    const linkSub = Linking.addEventListener('url', ({ url }) => handleIncomingUrl(url));
+    const pushSubCleanup = subscribeUserNotificationTaps((target) => {
+      pendingNotificationRef.current = target;
+      flushPendingNavigation();
+    });
+
+    return () => {
+      linkSub.remove();
+      pushSubCleanup();
+    };
+  }, [flushPendingNavigation]);
+
+  useEffect(() => {
+    flushPendingNavigation();
+  }, [flushPendingNavigation]);
 
   if (isInitializing) {
     return <SplashScreen />;
   }
 
   return (
-    <NavigationContainer>
+    <NavigationContainer
+      ref={rootNavRef}
+      onReady={() => {
+        setNavReady(true);
+      }}
+    >
       <StatusBar style={isDark ? 'light' : 'dark'} />
       {!isAuthenticated ? (
         <AuthStack.Navigator screenOptions={{ headerShown: false }}>
@@ -302,6 +387,14 @@ const RootNavigator: React.FC = () => {
           <AuthStack.Screen name="ForgotPassword">
             {({ navigation }) => <ForgotPasswordScreen onBack={() => navigation.goBack()} />}
           </AuthStack.Screen>
+          <AuthStack.Screen name="VerifyEmail">
+            {({ navigation, route }) => (
+              <VerifyEmailScreen
+                initialToken={route.params?.initialToken}
+                onBack={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Login'))}
+              />
+            )}
+          </AuthStack.Screen>
         </AuthStack.Navigator>
       ) : !user?.onboardingCompleted && !skippedOnboarding ? (
         <OnboardingStack.Navigator screenOptions={{ headerShown: false }}>
@@ -330,6 +423,15 @@ const RootNavigator: React.FC = () => {
                 onOpenLanguagePrefs={() =>
                   navigation.navigate('VideoTranslationManager', { initialTab: 'preferences' })
                 }
+                onOpenVerifyEmail={() => navigation.navigate('VerifyEmail')}
+              />
+            )}
+          </MainStack.Screen>
+          <MainStack.Screen name="VerifyEmail">
+            {({ navigation, route }) => (
+              <VerifyEmailScreen
+                initialToken={route.params?.initialToken}
+                onBack={() => navigation.goBack()}
               />
             )}
           </MainStack.Screen>
@@ -678,6 +780,14 @@ const RootNavigator: React.FC = () => {
                 onBack={() => navigation.goBack()}
                 onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
                 onOpenBusinessProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+              />
+            )}
+          </MainStack.Screen>
+          <MainStack.Screen name="RoleVerification">
+            {({ navigation, route }) => (
+              <RoleVerificationScreen
+                initialRole={route.params?.initialRole as never}
+                onBack={() => navigation.goBack()}
               />
             )}
           </MainStack.Screen>

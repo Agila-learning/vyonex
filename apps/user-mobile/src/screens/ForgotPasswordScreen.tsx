@@ -32,9 +32,15 @@ export const ForgotPasswordScreen: React.FC<{ onBack: () => void }> = ({ onBack 
       setMessage(res.message);
     } catch (err) {
       if (err instanceof VyonexApiError) {
-        setError(err.message);
+        if (err.status === 408 || err.status === 502 || err.status === 503 || err.code === 'REQUEST_TIMEOUT') {
+          setError('The server is taking longer than expected to respond. Please wait a moment and try again.');
+        } else if (err.status === 0 || err.code === 'NETWORK_ERROR') {
+          setError('Unable to connect right now. Check your internet connection and try again.');
+        } else {
+          setError(err.message);
+        }
       } else {
-        setError('Unable to reach backend server.');
+        setError('Unable to connect right now. Check your internet connection and try again.');
       }
     } finally {
       setLoading(false);
@@ -53,7 +59,7 @@ export const ForgotPasswordScreen: React.FC<{ onBack: () => void }> = ({ onBack 
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <VHeader
             title="Account Recovery"
-            subtitle="Reset access to your VYONEX account"
+            subtitle="Reset access to your FIC VYONEX account"
             onBack={onBack}
           />
 

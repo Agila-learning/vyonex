@@ -3,6 +3,7 @@ import { NotFoundError } from '../../common/errors/AppError';
 import { assertSafeExternalUrl } from '../../common/utils/ssrfGuard';
 import { UserModel } from './user.model';
 import { UserProfileDTO, toUserProfileDTO } from './user.types';
+import { roleVerificationService } from '../roleVerifications/roleVerification.service';
 
 export const userService = {
   async getProfileById(userId: string): Promise<UserProfileDTO> {
@@ -10,7 +11,11 @@ export const userService = {
     if (!user) {
       throw new NotFoundError('User profile not found', 'USER_NOT_FOUND');
     }
-    return toUserProfileDTO(user);
+    const roleVerificationsMap = await roleVerificationService.getPublicSummariesForUsers([user._id.toString()]);
+    return {
+      ...toUserProfileDTO(user),
+      roleVerifications: roleVerificationsMap.get(user._id.toString()) ?? [],
+    };
   },
 
   async updateProfile(userId: string, input: UpdateProfileInput): Promise<UserProfileDTO> {
@@ -39,11 +44,17 @@ export const userService = {
       user.location = {
         country: input.location.country ?? user.location?.country,
         state: input.location.state ?? user.location?.state,
+        district: input.location.district ?? user.location?.district,
         city: input.location.city ?? user.location?.city,
+        pinCode: input.location.pinCode ?? user.location?.pinCode,
       };
     }
 
     await user.save();
-    return toUserProfileDTO(user);
+    const roleVerificationsMap = await roleVerificationService.getPublicSummariesForUsers([user._id.toString()]);
+    return {
+      ...toUserProfileDTO(user),
+      roleVerifications: roleVerificationsMap.get(user._id.toString()) ?? [],
+    };
   },
 };

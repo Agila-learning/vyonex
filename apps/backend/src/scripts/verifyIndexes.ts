@@ -3,19 +3,12 @@ import { connectDatabase, disconnectDatabase } from '../config/database';
 import { getEnv } from '../config/env';
 import { logger } from '../config/logger';
 
-async function verifyIndexes(): Promise<void> {
-  const env = getEnv();
-  if ((env.NODE_ENV === 'staging' || env.NODE_ENV === 'production') && env.MONGODB_URI.includes('vyonex_test')) {
-    throw new Error(`Refusing index verification against vyonex_test in NODE_ENV=${env.NODE_ENV}`);
-  }
-
-  await connectDatabase();
-
-  // Register EVERY Phase 1-7 Mongoose model so syncIndexes runs across all collections
+export async function loadAllRegisteredModels(): Promise<string[]> {
   await Promise.all([
     import('../common/email/emailDispatchLog.model'),
     import('../common/workers/workerCoordinator'),
     import('../modules/admin/adminAuditLog.model'),
+    import('../modules/analytics/userVideoHistory.model'),
     import('../modules/analytics/videoAnalytics.model'),
     import('../modules/analytics/videoViewSession.model'),
     import('../modules/auth/refreshToken.model'),
@@ -67,6 +60,7 @@ async function verifyIndexes(): Promise<void> {
     import('../modules/rewards/models/rewardWalletLedger.model'),
     import('../modules/roles/permission.model'),
     import('../modules/roles/role.model'),
+    import('../modules/roleVerifications/roleVerification.model'),
     import('../modules/sponsorships/models/affiliate.model'),
     import('../modules/sponsorships/models/applicationNegotiation.model'),
     import('../modules/sponsorships/models/campaign.model'),
@@ -81,13 +75,24 @@ async function verifyIndexes(): Promise<void> {
     import('../modules/videos/hashtag.model'),
     import('../modules/videos/moderationHistory.model'),
     import('../modules/videos/video.model'),
-    import('../modules/videos/videoTranslation.model'),
     import('../modules/videoTranslations/models/assetsUsageAndReports.model'),
     import('../modules/videoTranslations/models/transcriptsAndTranslations.model'),
     import('../modules/videoTranslations/models/translationConfigAndJobs.model'),
   ]);
 
-  const modelNames = mongoose.modelNames();
+  return mongoose.modelNames();
+}
+
+export async function verifyIndexes(): Promise<void> {
+  const env = getEnv();
+  if ((env.NODE_ENV === 'staging' || env.NODE_ENV === 'production') && env.MONGODB_URI.includes('vyonex_test')) {
+    throw new Error(`Refusing index verification against vyonex_test in NODE_ENV=${env.NODE_ENV}`);
+  }
+
+  await connectDatabase();
+
+  // Register EVERY Phase 1-7 Mongoose model so syncIndexes runs across all collections
+  const modelNames = await loadAllRegisteredModels();
   const report: Array<{ model: string; collection: string; indexCount: number }> = [];
 
   for (const name of modelNames) {
@@ -109,9 +114,11 @@ async function verifyIndexes(): Promise<void> {
   await disconnectDatabase();
 }
 
-verifyIndexes().catch((err) => {
-  logger.error('Index verification failed', {
-    error: err instanceof Error ? err.message : String(err),
+if (typeof require !== 'undefined' && require.main === module) {
+  verifyIndexes().catch((err) => {
+    logger.error('Index verification failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    process.exit(1);
   });
-  process.exit(1);
-});
+}

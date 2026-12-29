@@ -15,6 +15,7 @@ import { UserDocument, UserModel } from '../users/user.model';
 import { HashtagModel } from '../videos/hashtag.model';
 import { VideoModel } from '../videos/video.model';
 import { hydrateVideoItems } from '../videos/video.service';
+import { videoRecommendationService } from '../videos/videoRecommendation.service';
 
 export const discoverService = {
   async discover(
@@ -45,10 +46,12 @@ export const discoverService = {
     const blockedObjectIds = blockedIds;
 
     // 1. Video search (STRICTLY PUBLISHED only!)
-    const videoFilter: Record<string, unknown> = { status: 'PUBLISHED' };
+    const publishedPublicFilter: Record<string, unknown> = { status: 'PUBLISHED' };
     if (blockedObjectIds.length > 0) {
-      videoFilter.creatorId = { $nin: blockedObjectIds };
+      publishedPublicFilter.creatorId = { $nin: blockedObjectIds };
     }
+
+    const videoFilter: Record<string, unknown> = { ...publishedPublicFilter };
     if (query.category) videoFilter.category = query.category;
     if (query.language) videoFilter.originalLanguage = query.language;
     if (regexQ) {
@@ -172,25 +175,14 @@ export const discoverService = {
       followedIds = follows.map((f) => f.followingId);
     }
 
-    const recommendedFilter: Record<string, unknown> = {
-      status: 'PUBLISHED',
-      ...(blockedObjectIds.length > 0 ? { creatorId: { $nin: blockedObjectIds } } : {}),
-    };
-    const publishedPublicFilter: Record<string, unknown> = {
-      status: 'PUBLISHED',
-      ...(blockedObjectIds.length > 0 ? { creatorId: { $nin: blockedObjectIds } } : {}),
-    };
-    if (followedIds.length > 0 || viewerInterests.length > 0) {
-      const recOr: Record<string, unknown>[] = [];
-      if (followedIds.length > 0) recOr.push({ creatorId: { $in: followedIds } });
-      if (viewerInterests.length > 0) {
-        const interestRegex = new RegExp(
-          viewerInterests.map((i) => i.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
-          'i',
-        );
-        recOr.push({ category: interestRegex }, { title: interestRegex }, { hashtags: interestRegex });
-      }
-      if (recOr.length > 0) recommendedFilter.$or = recOr;
+    const recommendedOr: Record<string, unknown>[] = [];
+    if (followedIds.length > 0) recommendedOr.push({ creatorId: { $in: followedIds } });
+    if (viewerInterests.length > 0) {
+      const interestRegex = new RegExp(
+        viewerInterests.map((i) => i.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
+        'i',
+      );
+      recommendedOr.push({ category: interestRegex }, { title: interestRegex }, { hashtags: interestRegex });
     }
 
     const [
@@ -210,9 +202,20 @@ export const discoverService = {
         .sort({ viewsCount: -1, likesCount: -1, publishedAt: -1 })
         .limit(8),
       VideoModel.find(publishedPublicFilter).sort({ publishedAt: -1 }).limit(8),
-      VideoModel.find(recommendedFilter)
-        .sort({ likesCount: -1, publishedAt: -1 })
-        .limit(8),
+      // Keep explicit Discover search (`?q=...`) unrestricted; apply cooldown only to recommendation strip when browsing without search query
+      !regexQ
+        ? videoRecommendationService.getDiscoverRecommended({
+            baseFilter: publishedPublicFilter,
+            preferredOrClauses: recommendedOr,
+            viewerUserId,
+            limit: 8,
+          })
+        : VideoModel.find({
+            ...publishedPublicFilter,
+            ...(recommendedOr.length > 0 ? { $or: recommendedOr } : {}),
+          })
+            .sort({ likesCount: -1, publishedAt: -1 })
+            .limit(8),
       UserModel.find(userFilter).sort({ isVerified: -1, createdAt: -1 }).limit(query.limit),
       ProfileModel.find(
         blockedObjectIds.length > 0 ? { userId: { $nin: blockedObjectIds } } : {},

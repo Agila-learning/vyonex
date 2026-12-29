@@ -44,6 +44,10 @@ const CODE_TO_NAME: Record<TranslationLanguageCode, string> = {
   PA: 'Punjabi',
 };
 
+export function getLanguageDisplayName(code: TranslationLanguageCode): string {
+  return CODE_TO_NAME[code] ?? code;
+}
+
 export function normalizeLanguageToCode(
   input?: string,
   fallback: TranslationLanguageCode = 'EN',

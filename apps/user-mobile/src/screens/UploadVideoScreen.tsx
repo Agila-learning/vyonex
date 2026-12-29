@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AppState,
+  AppStateStatus,
   Image,
   Modal,
   Platform,
@@ -11,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useIsFocused } from '@react-navigation/native';
 import { ResizeMode, Video } from 'expo-av';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,6 +25,7 @@ import {
   VideoAnalyticsSummary,
   VideoCategory,
   VideoItem,
+  toTranslationLanguageCode,
 } from '@vyonex/shared-types';
 import { formatCompactCount, formatDurationSeconds } from '@vyonex/shared-utils';
 import { createVideoSchema } from '@vyonex/validation';
@@ -35,7 +39,33 @@ export const UploadVideoScreen: React.FC<{
 }> = ({ onOpenTranslationManager, onUploadSuccess }) => {
   const { theme } = useTheme();
   const { showToast } = useVToast();
+  const isScreenFocused = useIsFocused();
+  const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
+  const previewVideoRef = useRef<Video>(null);
+  const canPlayPreview = isScreenFocused && isAppActive;
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      setIsAppActive(nextState === 'active');
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!canPlayPreview) {
+      void previewVideoRef.current?.pauseAsync().catch(() => {});
+    }
+  }, [canPlayPreview]);
+
   const [videoAsset, setVideoAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
+
+  useEffect(() => {
+    const playerRef = previewVideoRef;
+    return () => {
+      void playerRef.current?.stopAsync().catch(() => {});
+      void playerRef.current?.unloadAsync().catch(() => {});
+    };
+  }, [videoAsset?.uri]);
   const [thumbAsset, setThumbAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -46,10 +76,20 @@ export const UploadVideoScreen: React.FC<{
   // Optional Phase 6B Multilingual Configuration
   const [enableTranslation, setEnableTranslation] = useState(false);
   const [enquiriesEnabled, setEnquiriesEnabled] = useState(true);
-  const [autoDetectSpeech, setAutoDetectSpeech] = useState(true);
-  const [targetSubLangs, setTargetSubLangs] = useState<TranslationLanguageCode[]>(['EN', 'HI']);
+  const [autoDetectSpeech, setAutoDetectSpeech] = useState(false);
+  const [targetSubLangs, setTargetSubLangs] = useState<TranslationLanguageCode[]>(['HI']);
   const [generateDubbedAudio, setGenerateDubbedAudio] = useState(false);
   const [targetAudioLangs, setTargetAudioLangs] = useState<TranslationLanguageCode[]>([]);
+
+  const selectedSourceCode = toTranslationLanguageCode(language, 'EN');
+
+  const handleSelectOriginalLanguage = (lang: string) => {
+    setLanguage(lang);
+    setAutoDetectSpeech(false);
+    const nextSourceCode = toTranslationLanguageCode(lang, 'EN');
+    setTargetSubLangs((prev) => prev.filter((c) => c !== nextSourceCode));
+    setTargetAudioLangs((prev) => prev.filter((c) => c !== nextSourceCode));
+  };
 
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
@@ -245,19 +285,31 @@ export const UploadVideoScreen: React.FC<{
       }
 
       let translationNote = '';
-      if (enableTranslation && targetSubLangs.length > 0 && videoId) {
-        try {
-          await userApi.videoTranslations.requestTranslation(videoId, {
-            autoDetectLanguage: autoDetectSpeech,
-            targetSubtitleLanguages: targetSubLangs,
-            generateDubbedAudio,
-            targetAudioLanguages: generateDubbedAudio ? targetAudioLangs : [],
-            style: 'PROFESSIONAL_BUSINESS',
-            confirmQuotaEstimate: true,
-          });
-          translationNote = ` Multilingual job queued asynchronously (${targetSubLangs.join(', ')}).`;
-        } catch (trErr) {
-          translationNote = ` Note: translation not queued (${trErr instanceof Error ? trErr.message : 'check quota'}).`;
+      if (enableTranslation && videoId) {
+        const filteredSubTargets = autoDetectSpeech
+          ? targetSubLangs
+          : targetSubLangs.filter((c) => c !== selectedSourceCode);
+        const filteredAudioTargets = autoDetectSpeech
+          ? targetAudioLangs
+          : targetAudioLangs.filter((c) => c !== selectedSourceCode);
+
+        if (filteredSubTargets.length === 0) {
+          translationNote = ` Note: ${language} (${selectedSourceCode}) is already your video's original language; select another target language in Translation Manager.`;
+        } else {
+          try {
+            await userApi.videoTranslations.requestTranslation(videoId, {
+              autoDetectLanguage: autoDetectSpeech,
+              ...(autoDetectSpeech ? {} : { sourceLanguageCode: selectedSourceCode }),
+              targetSubtitleLanguages: filteredSubTargets,
+              generateDubbedAudio: generateDubbedAudio && filteredAudioTargets.length > 0,
+              targetAudioLanguages: generateDubbedAudio ? filteredAudioTargets : [],
+              style: 'PROFESSIONAL_BUSINESS',
+              confirmQuotaEstimate: true,
+            });
+            translationNote = ` Multilingual job queued asynchronously (${filteredSubTargets.join(', ')}).`;
+          } catch (trErr) {
+            translationNote = ` Note: translation not queued (${trErr instanceof Error ? trErr.message : 'check quota'}).`;
+          }
         }
       }
 
@@ -326,8 +378,10 @@ export const UploadVideoScreen: React.FC<{
           {videoAsset && (
             <View style={styles.previewBox}>
               <Video
+                ref={previewVideoRef}
                 source={{ uri: videoAsset.uri }}
                 useNativeControls
+                shouldPlay={canPlayPreview ? undefined : false}
                 resizeMode={ResizeMode.CONTAIN}
                 style={styles.previewVideo}
               />
@@ -418,7 +472,7 @@ export const UploadVideoScreen: React.FC<{
               return (
                 <TouchableOpacity
                   key={lang}
-                  onPress={() => setLanguage(lang)}
+                  onPress={() => handleSelectOriginalLanguage(lang)}
                   style={[
                     styles.chip,
                     {
@@ -458,11 +512,14 @@ export const UploadVideoScreen: React.FC<{
                   </Text>
                   <Switch value={autoDetectSpeech} onValueChange={setAutoDetectSpeech} />
                 </View>
+                <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                  Source: {language} ({selectedSourceCode}) · Auto-detect is OFF when original language is chosen
+                </Text>
                 <Text style={{ color: theme.textSecondary, fontSize: 12, fontWeight: '600' }}>
-                  Target Subtitle Languages
+                  Target Subtitle Languages (excludes {selectedSourceCode})
                 </Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-                  {TRANSLATION_LANGUAGE_CODES.map((code) => {
+                  {TRANSLATION_LANGUAGE_CODES.filter((code) => autoDetectSpeech || code !== selectedSourceCode).map((code) => {
                     const active = targetSubLangs.includes(code);
                     return (
                       <TouchableOpacity
@@ -497,7 +554,7 @@ export const UploadVideoScreen: React.FC<{
 
                 {generateDubbedAudio && (
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-                    {TRANSLATION_LANGUAGE_CODES.map((code) => {
+                    {TRANSLATION_LANGUAGE_CODES.filter((code) => autoDetectSpeech || code !== selectedSourceCode).map((code) => {
                       const active = targetAudioLangs.includes(code);
                       return (
                         <TouchableOpacity

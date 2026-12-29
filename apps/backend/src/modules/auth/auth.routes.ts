@@ -1,5 +1,8 @@
 import { Router } from 'express';
-import { createAuthRateLimiter } from '../../common/middleware/rateLimiter';
+import {
+  createAuthRateLimiter,
+  createVerificationResendRateLimiter,
+} from '../../common/middleware/rateLimiter';
 import { validateRequest } from '../../common/middleware/validateRequest';
 import { authController } from './auth.controller';
 import { authenticate } from './auth.middleware';
@@ -8,12 +11,14 @@ import {
   loginSchema,
   refreshTokenSchema,
   registerSchema,
+  resendVerificationSchema,
   resetPasswordSchema,
   verifyEmailSchema,
 } from './auth.validation';
 
 export const authRouter = Router();
 const authLimiter = createAuthRateLimiter();
+const verificationResendLimiter = createVerificationResendRateLimiter();
 
 authRouter.post(
   '/register',
@@ -54,6 +59,13 @@ authRouter.post(
   authLimiter,
   validateRequest({ body: verifyEmailSchema }),
   authController.verifyEmail,
+);
+authRouter.post(
+  '/resend-verification',
+  authenticate,
+  verificationResendLimiter,
+  validateRequest({ body: resendVerificationSchema }),
+  authController.resendVerification,
 );
 
 // Future Phase interfaces (explicitly return 501 until provider keys are configured)

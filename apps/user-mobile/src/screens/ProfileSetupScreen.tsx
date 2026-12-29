@@ -200,7 +200,7 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
             </View>
           )}
 
-          <VButton title="Save & Enter VYONEX" onPress={handleSave} loading={loading} />
+          <VButton title="Save & Enter FIC VYONEX" onPress={handleSave} loading={loading} />
         </VCard>
       </ScrollView>
     </SafeAreaView>

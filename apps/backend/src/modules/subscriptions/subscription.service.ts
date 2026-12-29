@@ -24,6 +24,8 @@ import {
   NotFoundError,
 } from '../../common/errors/AppError';
 import { getEnv } from '../../config/env';
+import { logger } from '../../config/logger';
+import { NotificationModel } from '../notifications/notification.model';
 import { notificationService } from '../notifications/notification.service';
 import { UserModel } from '../users/user.model';
 import {
@@ -53,6 +55,12 @@ import {
   getRazorpayGateway,
   verifySubscriptionCheckoutSignature,
 } from './razorpayClient';
+import {
+  getAuthenticatedUserCheckoutPrefill,
+  recordCustomerOwnershipMismatchAudit,
+  resolveVerifiedRazorpayCustomerForUser,
+  verifySubscriptionCustomerOwnership,
+} from './subscriptionCustomer.service';
 
 export function formatPaiseToInr(paise: number): string {
   const rupees = (paise / 100).toFixed(2);
@@ -344,9 +352,9 @@ export async function createInvoiceForCapturedPayment(
       userId: payment.userId,
       subscriptionId: payment.subscriptionId,
       paymentId: payment._id,
-      customerName: user?.fullName ?? 'VYONEX Member',
+      customerName: user?.fullName ?? 'FIC VYONEX Member',
       customerEmail: user?.email ?? 'member@vyonex.io',
-      planName: sub?.planName ?? 'VYONEX Premium',
+      planName: sub?.planName ?? 'FIC VYONEX Premium',
       billingPeriodStart: payment.billingPeriodStart,
       billingPeriodEnd: payment.billingPeriodEnd,
       subtotalPaise,
@@ -376,7 +384,7 @@ export const subscriptionService = {
 
     const defaultPlanSeed = {
       code: 'PREMIUM_MONTHLY',
-      name: 'VYONEX Premium',
+      name: 'FIC VYONEX Premium',
       description: 'Monthly business networking membership with 7-day free trial and UPI AutoPay.',
       tier: 'PREMIUM' as const,
       amountPaise: cfg.monthlyPricePaise || 14900,
@@ -407,7 +415,7 @@ export const subscriptionService = {
     }> = [
       {
         code: 'FREE_BASIC',
-        name: 'VYONEX Free',
+        name: 'FIC VYONEX Free',
         description: 'Baseline access for business profiles and public discovery.',
         tier: 'FREE',
         amountPaise: 0,
@@ -415,7 +423,7 @@ export const subscriptionService = {
       },
       {
         code: 'PREMIUM_YEARLY',
-        name: 'VYONEX Premium Annual',
+        name: 'FIC VYONEX Premium Annual',
         description: 'Annual creator and professional membership.',
         tier: 'PREMIUM',
         amountPaise: 149000,
@@ -423,7 +431,7 @@ export const subscriptionService = {
       },
       {
         code: 'BUSINESS_MONTHLY',
-        name: 'VYONEX Business',
+        name: 'FIC VYONEX Business',
         description: 'Multi-seat project & brand sponsorship plan.',
         tier: 'BUSINESS',
         amountPaise: 49900,
@@ -431,7 +439,7 @@ export const subscriptionService = {
       },
       {
         code: 'ENTERPRISE_MONTHLY',
-        name: 'VYONEX Enterprise',
+        name: 'FIC VYONEX Enterprise',
         description: 'Custom enterprise sponsorship & dedicated onboarding.',
         tier: 'ENTERPRISE',
         amountPaise: 199900,
@@ -479,11 +487,24 @@ export const subscriptionService = {
       return this.syncAndGetTrial(userId);
     }
 
-    const [user, cfg] = await Promise.all([
-      UserModel.findById(userId).select('roles').lean(),
+    const [user, cfg, priorSub] = await Promise.all([
+      UserModel.findById(userId).select('roles status').lean(),
       getOrCreateSubscriptionConfig(),
+      SubscriptionModel.exists({ userId }),
     ]);
     if (!user) throw new NotFoundError('User not found', 'USER_NOT_FOUND');
+
+    // Do not grant a fresh trial to blocked/suspended accounts or users with prior subscription history
+    if (user.status === 'BLOCKED' || user.status === 'SUSPENDED' || priorSub) {
+      return {
+        id: '',
+        userId,
+        status: 'NOT_STARTED',
+        trialDays: cfg.defaultTrialDays,
+        remainingDays: 0,
+        isEligible: false,
+      };
+    }
 
     const now = new Date();
     const expiresAt = new Date(now.getTime() + cfg.defaultTrialDays * 86400_000);
@@ -502,7 +523,7 @@ export const subscriptionService = {
         recipientId: userId,
         type: 'TRIAL_STARTED',
         title: `${cfg.defaultTrialDays}-Day Free Trial Activated`,
-        message: `Welcome to VYONEX Premium. Your ${cfg.defaultTrialDays}-day trial expires on ${expiresAt.toUTCString()}.`,
+        message: `Welcome to FIC VYONEX Premium. Your ${cfg.defaultTrialDays}-day trial expires on ${expiresAt.toUTCString()}.`,
         entityType: 'SUBSCRIPTION',
         entityId: created._id.toString(),
         idempotencyKey: `trial_started:${userId}`,
@@ -518,9 +539,21 @@ export const subscriptionService = {
   },
 
   async syncAndGetTrial(userId: string): Promise<SubscriptionTrialItem> {
-    let doc = await SubscriptionTrialModel.findOne({ userId });
+    const doc = await SubscriptionTrialModel.findOne({ userId });
     if (!doc) {
-      return this.startEligibleTrialForUser(userId);
+      // Never recreate a missing or deleted trial record on read endpoints
+      const [cfg, priorSub] = await Promise.all([
+        getOrCreateSubscriptionConfig(),
+        SubscriptionModel.exists({ userId }),
+      ]);
+      return {
+        id: '',
+        userId,
+        status: 'NOT_STARTED',
+        trialDays: cfg.defaultTrialDays,
+        remainingDays: 0,
+        isEligible: !priorSub,
+      };
     }
 
     const now = new Date();
@@ -533,7 +566,7 @@ export const subscriptionService = {
           recipientId: userId,
           type: 'TRIAL_EXPIRED',
           title: 'Free Trial Expired',
-          message: 'Your 7-day VYONEX Premium trial has ended. Subscribe for ₹149/month to continue premium access.',
+          message: 'Your 7-day FIC VYONEX Premium trial has ended. Subscribe for ₹149/month to continue premium access.',
           entityType: 'SUBSCRIPTION',
           entityId: doc._id.toString(),
           idempotencyKey: `trial_expired:${doc._id.toString()}`,
@@ -543,7 +576,7 @@ export const subscriptionService = {
           recipientId: userId,
           type: 'TRIAL_ENDING_SOON',
           title: 'Free Trial Ending Soon',
-          message: `Your VYONEX Premium trial expires on ${doc.expiresAt.toUTCString()}. Set up UPI AutoPay or card mandate to avoid interruption.`,
+          message: `Your FIC VYONEX Premium trial expires on ${doc.expiresAt.toUTCString()}. Set up UPI AutoPay or card mandate to avoid interruption.`,
           entityType: 'SUBSCRIPTION',
           entityId: doc._id.toString(),
           idempotencyKey: `trial_ending_soon:${doc._id.toString()}`,
@@ -683,19 +716,102 @@ export const subscriptionService = {
       });
     }
 
-    // Prevent creating duplicate active/pending subscription if one is already active
-    const existingActive = await SubscriptionModel.findOne({
-      userId,
-      status: { $in: ['ACTIVE', 'TRIALING', 'CANCEL_PENDING'] },
-    });
-    if (existingActive) {
-      throw new ConflictError(
-        'You already have an active or trialing subscription',
-        'SUBSCRIPTION_ALREADY_ACTIVE',
-      );
-    }
+    const OPEN_SUBSCRIPTION_STATUSES: SubscriptionStatus[] = [
+      'CREATED',
+      'AUTHENTICATION_PENDING',
+      'TRIALING',
+      'ACTIVE',
+      'CANCEL_PENDING',
+      'PAST_DUE',
+      'PAYMENT_FAILED',
+      'PAUSED',
+    ];
+
+    const buildCheckoutPayload = (
+      subDoc: UserSubscriptionDocument,
+      rzpSubId: string,
+      trialInfo: { startedAt?: string; expiresAt?: string; status: string },
+      customerPrefill?: { name: string; email: string; contact?: string },
+    ): CreateSubscriptionCheckoutResult => {
+      const chargeAt = subDoc.nextBillingAt ?? new Date();
+      const isDeferred =
+        Boolean(subDoc.trialExpiresAt && subDoc.trialExpiresAt.getTime() - Date.now() > 15 * 60 * 1000) ||
+        (trialInfo.status === 'ACTIVE' &&
+          Boolean(trialInfo.expiresAt && new Date(trialInfo.expiresAt).getTime() - Date.now() > 15 * 60 * 1000));
+      const authorizationDisclosure = isDeferred
+        ? `Mandate setup only during your active trial: first recurring charge of INR ${(plan.amountPaise / 100).toFixed(2)} occurs on ${chargeAt.toUTCString()}. Any nominal ₹1 mandate verification charge (if used by your UPI app/bank) is not a monthly subscription payment.`
+        : `First recurring subscription charge of INR ${(plan.amountPaise / 100).toFixed(2)} will be processed immediately upon authorisation and monthly thereafter.`;
+
+      return {
+        subscription: toSubscriptionDTO(subDoc),
+        razorpayKeyId: env.RAZORPAY_KEY_ID || '',
+        razorpaySubscriptionId: rzpSubId,
+        razorpayMode: env.RAZORPAY_MODE,
+        firstChargeAt: chargeAt.toISOString(),
+        firstChargeAmountPaise: plan.amountPaise,
+        authorizationDisclosure,
+        preferredMethod: subDoc.preferredPaymentMethod ?? input.preferredPaymentMethod,
+        fallbackMethods,
+        ...(customerPrefill ? { customerPrefill } : {}),
+      };
+    };
 
     const trial = await this.syncAndGetTrial(userId);
+
+    const resolveExistingOpenCheckout = async (
+      existingOpen: UserSubscriptionDocument,
+    ): Promise<CreateSubscriptionCheckoutResult> => {
+      if (['ACTIVE', 'TRIALING', 'CANCEL_PENDING'].includes(existingOpen.status)) {
+        throw new ConflictError(
+          'You already have an active or trialing subscription',
+          'SUBSCRIPTION_ALREADY_ACTIVE',
+        );
+      }
+      if (['PAST_DUE', 'PAYMENT_FAILED', 'PAUSED'].includes(existingOpen.status)) {
+        throw new ConflictError(
+          'Resolve your existing past-due or paused subscription before starting a new checkout',
+          'SUBSCRIPTION_RECOVERY_REQUIRED',
+        );
+      }
+      if (existingOpen.planId.toString() !== plan._id.toString()) {
+        throw new ConflictError(
+          'Complete or cancel your existing pending subscription checkout before choosing another plan',
+          'CHECKOUT_IN_PROGRESS',
+        );
+      }
+      if (!existingOpen.providerSubscriptionId) {
+        throw new ConflictError(
+          'A subscription checkout request is already in progress',
+          'CHECKOUT_IN_PROGRESS',
+        );
+      }
+
+      if (existingOpen.preferredPaymentMethod !== input.preferredPaymentMethod) {
+        existingOpen.preferredPaymentMethod = input.preferredPaymentMethod;
+        await existingOpen.save();
+        await SubscriptionMandateModel.updateOne(
+          { subscriptionId: existingOpen._id },
+          {
+            $set: {
+              methodCategory: input.preferredPaymentMethod,
+              ...(input.upiApp ? { upiApp: input.upiApp } : {}),
+            },
+          },
+        );
+      }
+      const customerPrefill = await getAuthenticatedUserCheckoutPrefill(userId);
+      return buildCheckoutPayload(existingOpen, existingOpen.providerSubscriptionId, trial, customerPrefill);
+    };
+
+    // Reject active/past-due duplicates and reuse valid pending checkout for the same user & plan
+    const existingOpen = await SubscriptionModel.findOne({
+      userId,
+      status: { $in: OPEN_SUBSCRIPTION_STATUSES },
+    });
+    if (existingOpen) {
+      return resolveExistingOpenCheckout(existingOpen);
+    }
+
     const now = new Date();
     let startAtUnix: number | undefined;
     let firstChargeDate = now;
@@ -708,37 +824,89 @@ export const subscriptionService = {
       }
     }
 
-    const gatewaySub = await getRazorpayGateway().createSubscription({
-      planId: razorpayPlanId,
-      totalCount: 120,
-      startAtUnix,
-      notes: {
-        vyonexUserId: userId,
+    // Reserve DB slot atomically before invoking Razorpay createSubscription to block concurrent races
+    let sub: UserSubscriptionDocument;
+    try {
+      sub = await SubscriptionModel.create({
+        userId,
+        planId: plan._id,
         planCode: plan.code,
+        planName: plan.name,
+        planTier: plan.tier,
+        amountPaise: plan.amountPaise,
+        currency: 'INR',
+        status: 'CREATED',
+        provider: 'RAZORPAY',
         preferredPaymentMethod: input.preferredPaymentMethod,
-      },
-    });
+        mandateStatus: 'PENDING_AUTHORIZATION',
+        trialStartedAt: trial.startedAt ? new Date(trial.startedAt) : undefined,
+        trialExpiresAt: trial.expiresAt ? new Date(trial.expiresAt) : undefined,
+        nextBillingAt: firstChargeDate,
+        cancelAtCycleEnd: false,
+      });
+    } catch (err: unknown) {
+      if (typeof err === 'object' && err !== null && (err as { code?: number }).code === 11000) {
+        const concurrentExisting = await SubscriptionModel.findOne({
+          userId,
+          status: { $in: OPEN_SUBSCRIPTION_STATUSES },
+        });
+        if (concurrentExisting) {
+          return resolveExistingOpenCheckout(concurrentExisting);
+        }
+        throw new ConflictError(
+          'A subscription checkout request is already in progress',
+          'CHECKOUT_IN_PROGRESS',
+        );
+      }
+      throw err;
+    }
 
-    const sub = await SubscriptionModel.create({
-      userId,
-      planId: plan._id,
-      planCode: plan.code,
-      planName: plan.name,
-      planTier: plan.tier,
-      amountPaise: plan.amountPaise,
-      currency: 'INR',
-      status: 'CREATED',
-      provider: 'RAZORPAY',
-      providerSubscriptionId: gatewaySub.id,
-      providerCustomerId: gatewaySub.customer_id,
-      shortUrl: gatewaySub.short_url,
-      preferredPaymentMethod: input.preferredPaymentMethod,
-      mandateStatus: 'PENDING_AUTHORIZATION',
-      trialStartedAt: trial.startedAt ? new Date(trial.startedAt) : undefined,
-      trialExpiresAt: trial.expiresAt ? new Date(trial.expiresAt) : undefined,
-      nextBillingAt: firstChargeDate,
-      cancelAtCycleEnd: false,
-    });
+    let gatewaySub;
+    let resolvedCustomerPrefill: { name: string; email: string; contact?: string } | undefined;
+    try {
+      const { customerId, customerPrefill } = await resolveVerifiedRazorpayCustomerForUser(userId);
+      resolvedCustomerPrefill = customerPrefill;
+      gatewaySub = await getRazorpayGateway().createSubscription({
+        planId: razorpayPlanId,
+        totalCount: 120,
+        customerId,
+        startAtUnix,
+        notes: {
+          vyonexUserId: userId,
+          planCode: plan.code,
+          preferredPaymentMethod: input.preferredPaymentMethod,
+        },
+      });
+      if (gatewaySub.customer_id && gatewaySub.customer_id !== customerId) {
+        await recordCustomerOwnershipMismatchAudit({
+          userId,
+          actorEmail: customerPrefill.email,
+          action: 'RAZORPAY_CUSTOMER_OWNERSHIP_MISMATCH',
+          targetType: 'SUBSCRIPTION',
+          targetId: sub._id.toString(),
+          expectedCustomerId: customerId,
+          actualCustomerId: gatewaySub.customer_id,
+          providerSubscriptionId: gatewaySub.id,
+          source: 'SUBSCRIPTION_CREATE',
+          actorType: 'SYSTEM',
+          reason: 'Razorpay returned a subscription linked to an unexpected customer ID',
+        });
+        throw new ConflictError(
+          'Razorpay returned a mismatched customer association for this subscription',
+          'RAZORPAY_CUSTOMER_OWNERSHIP_MISMATCH',
+        );
+      }
+      sub.providerSubscriptionId = gatewaySub.id;
+      sub.providerCustomerId = gatewaySub.customer_id ?? customerId;
+      sub.shortUrl = gatewaySub.short_url;
+      await sub.save();
+    } catch (err) {
+      await SubscriptionModel.deleteOne({
+        _id: sub._id,
+        providerSubscriptionId: { $exists: false },
+      });
+      throw err;
+    }
 
     await SubscriptionMandateModel.create({
       userId,
@@ -776,21 +944,7 @@ export const subscriptionService = {
       idempotencyKey: `auth_pending:${sub._id.toString()}`,
     });
 
-    const authorizationDisclosure = startAtUnix
-      ? `Mandate setup only during your active trial: first recurring charge of INR ${(plan.amountPaise / 100).toFixed(2)} occurs on ${firstChargeDate.toUTCString()}. Any nominal ₹1 mandate verification charge (if used by your UPI app/bank) is not a monthly subscription payment.`
-      : `First recurring subscription charge of INR ${(plan.amountPaise / 100).toFixed(2)} will be processed immediately upon authorisation and monthly thereafter.`;
-
-    return {
-      subscription: toSubscriptionDTO(sub),
-      razorpayKeyId: env.RAZORPAY_KEY_ID || '',
-      razorpaySubscriptionId: gatewaySub.id,
-      razorpayMode: env.RAZORPAY_MODE,
-      firstChargeAt: firstChargeDate.toISOString(),
-      firstChargeAmountPaise: plan.amountPaise,
-      authorizationDisclosure,
-      preferredMethod: input.preferredPaymentMethod,
-      fallbackMethods,
-    };
+    return buildCheckoutPayload(sub, gatewaySub.id, trial, resolvedCustomerPrefill);
   },
 
   async verifySubscriptionCheckout(
@@ -848,11 +1002,176 @@ export const subscriptionService = {
 
     const now = new Date();
     const prevStatus = sub.status;
+
+    const { verifiedCustomerId } = await verifySubscriptionCustomerOwnership({
+      userId,
+      subscriptionId: sub._id,
+      currentStatus: prevStatus,
+      storedSubCustomerId: sub.providerCustomerId,
+      incomingSubCustomerId: gwSub.customer_id,
+      incomingPayCustomerId: gwPay.customer_id,
+      providerSubscriptionId: sub.providerSubscriptionId,
+      source: 'CHECKOUT_VERIFY',
+      verifyGatewayOwnershipWhenUnset: true,
+    });
+    const expectedCurrency = (sub.currency || 'INR').toUpperCase();
+    const actualCurrency = (gwPay.currency || '').trim().toUpperCase();
     const isTrialDeferred =
       gwSub.status === 'authenticated' &&
       Boolean(sub.trialExpiresAt && sub.trialExpiresAt > now);
 
-    // Record mandate state distinctly from payment state
+    const isSmallMandateAuth = gwPay.amount > 0 && gwPay.amount < sub.amountPaise;
+    const payStatus =
+      gwPay.status === 'captured'
+        ? 'CAPTURED'
+        : gwPay.status === 'authorized'
+          ? 'AUTHORIZED'
+          : gwPay.status === 'failed'
+            ? 'FAILED'
+            : 'CREATED';
+
+    const hasValidFullCapturedPayment =
+      payStatus === 'CAPTURED' &&
+      !isSmallMandateAuth &&
+      actualCurrency === expectedCurrency &&
+      gwPay.amount === sub.amountPaise &&
+      !['cancelled', 'halted', 'completed', 'expired'].includes(gwSub.status);
+
+    const hasValidTrialAuthorization =
+      isTrialDeferred &&
+      isSmallMandateAuth &&
+      actualCurrency === expectedCurrency &&
+      (payStatus === 'CAPTURED' || payStatus === 'AUTHORIZED');
+
+    const failVerification = async (
+      code: string,
+      message: string,
+      reason: string,
+    ): Promise<never> => {
+      // Preserve an existing verified/active subscription & its successful payment references
+      const preserveExistingState = ['ACTIVE', 'TRIALING', 'CANCEL_PENDING'].includes(prevStatus);
+      if (!preserveExistingState) {
+        sub.status = 'AUTHENTICATION_PENDING';
+        sub.lastFailureReason = message;
+        await sub.save();
+      }
+      await recordSubscriptionHistory({
+        subscriptionId: sub._id,
+        userId,
+        fromStatus: prevStatus,
+        toStatus: sub.status,
+        reason,
+        actorType: 'SYSTEM',
+        metadata: {
+          providerPaymentId: gwPay.id,
+          gatewaySubStatus: gwSub.status,
+          gatewayPayStatus: gwPay.status,
+          gatewayPayAmount: gwPay.amount,
+          gatewayPayCurrency: gwPay.currency,
+          code,
+        },
+      });
+      throw new BadRequestError(message, code);
+    };
+
+    if (actualCurrency !== expectedCurrency) {
+      return failVerification(
+        'INVALID_PAYMENT_CURRENCY',
+        `Payment currency mismatch: expected ${expectedCurrency}, got ${actualCurrency || 'UNKNOWN'}`,
+        `Rejected checkout payment due to currency mismatch (${actualCurrency || 'UNKNOWN'})`,
+      );
+    }
+
+    if (gwPay.amount <= 0) {
+      return failVerification(
+        'INVALID_PAYMENT_AMOUNT',
+        'Payment amount must be greater than zero',
+        `Rejected checkout payment due to non-positive amount (${gwPay.amount})`,
+      );
+    }
+
+    if (
+      payStatus === 'CAPTURED' &&
+      !isTrialDeferred &&
+      gwPay.amount !== sub.amountPaise
+    ) {
+      return failVerification(
+        'INVALID_PAYMENT_AMOUNT',
+        `Payment amount mismatch: expected ${sub.amountPaise} paise, got ${gwPay.amount} paise`,
+        `Rejected checkout payment due to amount mismatch (${gwPay.amount} vs ${sub.amountPaise} paise)`,
+      );
+    }
+
+    if (
+      hasValidFullCapturedPayment === false &&
+      hasValidTrialAuthorization === false &&
+      payStatus === 'CAPTURED'
+    ) {
+      return failVerification(
+        'PAYMENT_VERIFICATION_FAILED',
+        `Subscription checkout could not be verified (gateway subscription status: ${gwSub.status})`,
+        `Rejected checkout verification for gateway status ${gwSub.status} / ${payStatus}`,
+      );
+    }
+
+    let paymentDoc = await SubscriptionPaymentModel.findOne({ providerPaymentId: gwPay.id });
+    if (paymentDoc && paymentDoc.subscriptionId.toString() !== sub._id.toString()) {
+      return failVerification(
+        'PAYMENT_SUBSCRIPTION_MISMATCH',
+        'Payment reference belongs to a different subscription',
+        `Rejected payment ${gwPay.id} belonging to another subscription`,
+      );
+    }
+
+    if (!paymentDoc) {
+      paymentDoc = await SubscriptionPaymentModel.create({
+        internalPaymentRef: `VX-PAY-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+        userId,
+        subscriptionId: sub._id,
+        providerPaymentId: gwPay.id,
+        providerOrderId: gwPay.order_id,
+        providerInvoiceId: gwPay.invoice_id,
+        providerSubscriptionId: sub.providerSubscriptionId,
+        amountPaise: gwPay.amount,
+        refundedAmountPaise: 0,
+        currency: 'INR',
+        status: payStatus,
+        paymentMethodCategory: input.paymentMethodCategory,
+        billingPeriodStart: hasValidFullCapturedPayment ? now : undefined,
+        billingPeriodEnd: hasValidFullCapturedPayment
+          ? gwSub.current_end
+            ? new Date(gwSub.current_end * 1000)
+            : new Date(now.getTime() + 30 * 86400_000)
+          : undefined,
+        transactionDate: now,
+        failureCode: payStatus === 'FAILED' ? gwPay.error_code : undefined,
+        failureReason:
+          payStatus === 'FAILED'
+            ? gwPay.error_description || 'Checkout payment failed at gateway'
+            : undefined,
+        isAuthorizationCharge: isSmallMandateAuth,
+        disclosedPurpose: isSmallMandateAuth
+          ? 'Mandate setup verification transaction (distinct from monthly billing)'
+          : `${sub.planName} monthly subscription charge`,
+      });
+    } else if (paymentDoc.status !== 'CAPTURED' && payStatus === 'CAPTURED') {
+      paymentDoc.status = 'CAPTURED';
+      paymentDoc.failureCode = undefined;
+      paymentDoc.failureReason = undefined;
+      await paymentDoc.save();
+    }
+
+    if (!hasValidFullCapturedPayment && !hasValidTrialAuthorization) {
+      return failVerification(
+        'PAYMENT_NOT_CAPTURED',
+        payStatus === 'FAILED'
+          ? gwPay.error_description || 'Checkout payment failed at payment gateway'
+          : `Checkout payment is not captured (status: ${gwPay.status})`,
+        `Rejected checkout payment with uncaptured gateway status (${gwPay.status})`,
+      );
+    }
+
+    // Record mandate state only after payment/authorization validation succeeds
     const mandateActive = ['authenticated', 'active'].includes(gwSub.status);
     await SubscriptionMandateModel.findOneAndUpdate(
       { subscriptionId: sub._id },
@@ -869,57 +1188,17 @@ export const subscriptionService = {
       { new: true },
     );
 
-    const isSmallMandateAuth = gwPay.amount > 0 && gwPay.amount < sub.amountPaise;
-    const payStatus =
-      gwPay.status === 'captured'
-        ? 'CAPTURED'
-        : gwPay.status === 'authorized'
-          ? 'AUTHORIZED'
-          : gwPay.status === 'failed'
-            ? 'FAILED'
-            : 'CREATED';
-
-    let paymentDoc = await SubscriptionPaymentModel.findOne({ providerPaymentId: gwPay.id });
-    if (!paymentDoc) {
-      paymentDoc = await SubscriptionPaymentModel.create({
-        internalPaymentRef: `VX-PAY-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-        userId,
-        subscriptionId: sub._id,
-        providerPaymentId: gwPay.id,
-        providerOrderId: gwPay.order_id,
-        providerInvoiceId: gwPay.invoice_id,
-        providerSubscriptionId: sub.providerSubscriptionId,
-        amountPaise: gwPay.amount,
-        refundedAmountPaise: 0,
-        currency: 'INR',
-        status: payStatus,
-        paymentMethodCategory: input.paymentMethodCategory,
-        billingPeriodStart: isSmallMandateAuth ? undefined : now,
-        billingPeriodEnd: isSmallMandateAuth
-          ? undefined
-          : gwSub.current_end
-            ? new Date(gwSub.current_end * 1000)
-            : new Date(now.getTime() + 30 * 86400_000),
-        transactionDate: now,
-        isAuthorizationCharge: isSmallMandateAuth,
-        disclosedPurpose: isSmallMandateAuth
-          ? 'Mandate setup verification transaction (distinct from monthly billing)'
-          : `${sub.planName} monthly subscription charge`,
-      });
-    }
-
-    if (payStatus === 'CAPTURED' && !isSmallMandateAuth) {
+    // State transition strictly anchored to verified captured payment or verified trial authorization
+    if (hasValidFullCapturedPayment) {
       await createInvoiceForCapturedPayment(paymentDoc);
-    }
 
-    // State transition strictly anchored to verified provider status
-    if (gwSub.status === 'active' || (payStatus === 'CAPTURED' && !isSmallMandateAuth)) {
       sub.status = 'ACTIVE';
       sub.mandateStatus = 'ACTIVE';
       sub.mandateAuthorizedAt = sub.mandateAuthorizedAt ?? now;
       sub.firstPaymentAt = sub.firstPaymentAt ?? now;
       sub.lastSuccessfulPaymentId = paymentDoc._id;
       sub.lastSuccessfulPaymentAt = now;
+      sub.lastFailureReason = undefined;
       sub.currentPeriodStart = gwSub.current_start ? new Date(gwSub.current_start * 1000) : now;
       sub.currentPeriodEnd = gwSub.current_end
         ? new Date(gwSub.current_end * 1000)
@@ -935,16 +1214,17 @@ export const subscriptionService = {
       await notificationService.notify({
         recipientId: userId,
         type: 'SUBSCRIPTION_ACTIVATED',
-        title: 'VYONEX Premium Activated',
+        title: 'FIC VYONEX Premium Activated',
         message: `Your ${sub.planName} subscription is active. Payment reference: ${gwPay.id}.`,
         entityType: 'SUBSCRIPTION',
         entityId: sub._id.toString(),
         idempotencyKey: `sub_activated:${sub._id.toString()}`,
       });
-    } else if (isTrialDeferred) {
+    } else if (hasValidTrialAuthorization) {
       sub.status = 'TRIALING';
       sub.mandateStatus = 'ACTIVE';
       sub.mandateAuthorizedAt = now;
+      sub.lastFailureReason = undefined;
       sub.entitlementExpiresAt = sub.trialExpiresAt;
       sub.nextBillingAt = sub.trialExpiresAt;
 
@@ -957,8 +1237,10 @@ export const subscriptionService = {
         entityId: sub._id.toString(),
         idempotencyKey: `mandate_active:${sub._id.toString()}:${gwPay.id}`,
       });
-    } else {
-      sub.status = 'AUTHENTICATION_PENDING';
+    }
+
+    if (verifiedCustomerId && sub.providerCustomerId !== verifiedCustomerId) {
+      sub.providerCustomerId = verifiedCustomerId;
     }
 
     await sub.save();
@@ -1064,20 +1346,63 @@ export const subscriptionService = {
       throw new ForbiddenError('Unauthorized', 'FORBIDDEN');
     }
 
-    if (sub.status === 'CANCEL_PENDING' && sub.entitlementExpiresAt && sub.entitlementExpiresAt > new Date()) {
+    const now = new Date();
+    if (
+      sub.status === 'CANCEL_PENDING' &&
+      sub.entitlementExpiresAt &&
+      sub.entitlementExpiresAt > now &&
+      sub.providerSubscriptionId
+    ) {
+      const gwSub = await getRazorpayGateway().fetchSubscription(sub.providerSubscriptionId);
+      const gatewayCanRenew =
+        ['active', 'authenticated'].includes(gwSub.status) && !gwSub.ended_at;
+
+      if (!gatewayCanRenew) {
+        await recordSubscriptionHistory({
+          subscriptionId: sub._id,
+          userId,
+          fromStatus: sub.status,
+          toStatus: sub.status,
+          reason: `Reactivation blocked: Razorpay subscription cannot renew in gateway status "${gwSub.status}"`,
+          actorType: 'USER',
+          actorId: userId,
+          metadata: {
+            providerSubscriptionId: sub.providerSubscriptionId,
+            gatewayStatus: gwSub.status,
+            gatewayEndedAt: gwSub.ended_at ?? null,
+          },
+        });
+        throw new BadRequestError(
+          `Auto-renewal is already ${gwSub.status} at the payment gateway and cannot be resumed locally; please complete a new subscription checkout after cycle end`,
+          'RECHECKOUT_REQUIRED',
+        );
+      }
+
       const prev = sub.status;
       sub.status = sub.firstPaymentAt ? 'ACTIVE' : 'TRIALING';
       sub.cancelAtCycleEnd = false;
       sub.cancelledAt = undefined;
+      if (gwSub.current_end) {
+        sub.currentPeriodEnd = new Date(gwSub.current_end * 1000);
+        sub.entitlementExpiresAt = sub.currentPeriodEnd;
+      }
+      if (gwSub.charge_at) {
+        sub.nextBillingAt = new Date(gwSub.charge_at * 1000);
+      }
       await sub.save();
+
       await recordSubscriptionHistory({
         subscriptionId: sub._id,
         userId,
         fromStatus: prev,
         toStatus: sub.status,
-        reason: 'User reactivated subscription prior to cycle expiry',
+        reason: `User reactivated subscription after verifying active gateway status (${gwSub.status})`,
         actorType: 'USER',
         actorId: userId,
+        metadata: {
+          providerSubscriptionId: sub.providerSubscriptionId,
+          gatewayStatus: gwSub.status,
+        },
       });
       return toSubscriptionDTO(sub);
     }
@@ -1144,12 +1469,18 @@ export const subscriptionService = {
     const payment = await SubscriptionPaymentModel.findById(paymentId);
     if (!payment) throw new NotFoundError('Payment not found', 'PAYMENT_NOT_FOUND');
     if (payment.userId.toString() !== userId) throw new ForbiddenError('Forbidden', 'FORBIDDEN');
-    if (payment.status !== 'CAPTURED') {
-      throw new BadRequestError('Only captured payments are eligible for refund requests', 'NOT_CAPTURED');
+    if (payment.isAuthorizationCharge) {
+      throw new BadRequestError(
+        'Nominal mandate authorization charges are not eligible for subscription refund requests',
+        'AUTH_CHARGE_NOT_REFUNDABLE',
+      );
     }
     const refundablePaise = payment.amountPaise - payment.refundedAmountPaise;
-    if (refundablePaise <= 0) {
+    if (payment.status === 'REFUNDED' || refundablePaise <= 0) {
       throw new ConflictError('This payment has already been fully refunded', 'ALREADY_REFUNDED');
+    }
+    if (!['CAPTURED', 'PARTIALLY_REFUNDED'].includes(payment.status)) {
+      throw new BadRequestError('Only captured payments are eligible for refund requests', 'NOT_CAPTURED');
     }
 
     const existingReq = await SubscriptionRefundModel.findOne({
@@ -1207,7 +1538,7 @@ export const subscriptionService = {
       pdf.on('end', () => resolve(Buffer.concat(chunks)));
       pdf.on('error', reject);
 
-      pdf.fontSize(20).fillColor('#14213D').text('VYONEX', { continued: true });
+      pdf.fontSize(20).fillColor('#14213D').text('FIC VYONEX', { continued: true });
       pdf.fontSize(10).fillColor('#356DF3').text('   Where Ideas Meet Opportunities');
       pdf.moveDown(0.5);
       pdf.fontSize(14).fillColor('#172033').text('TAX INVOICE / PAYMENT RECEIPT');
@@ -1241,7 +1572,7 @@ export const subscriptionService = {
       pdf.text(`Tax (${item.taxPercent}%): ${formatPaiseToInr(item.taxAmountPaise)}`);
       pdf.fontSize(12).fillColor('#14213D').text(`Total Paid: ${formatPaiseToInr(item.totalAmountPaise)}`);
       pdf.moveDown(1.5);
-      pdf.fontSize(8).fillColor('#64748B').text('Generated electronically by VYONEX Subscription Billing Ledger.');
+      pdf.fontSize(8).fillColor('#64748B').text('Generated electronically by FIC VYONEX Subscription Billing Ledger.');
 
       pdf.end();
     });
@@ -1249,3 +1580,502 @@ export const subscriptionService = {
     return { invoice: item, buffer };
   },
 };
+
+/**
+ * Atomically records a processed provider refund on a payment document at most once per refund ID,
+ * rejecting any refund that would exceed the original captured payment amount.
+ */
+export async function applyIdempotentPaymentRefund(params: {
+  paymentId: mongoose.Types.ObjectId | string;
+  providerRefundId: string;
+  amountPaise: number;
+}): Promise<{
+  applied: boolean;
+  reason:
+    | 'APPLIED'
+    | 'DUPLICATE_REFUND'
+    | 'OVER_LIMIT'
+    | 'NOT_ELIGIBLE'
+    | 'INVALID_INPUT';
+  payment: SubscriptionPaymentDocument | null;
+}> {
+  const cleanRefundId = params.providerRefundId.trim();
+  const refundAmount = Math.trunc(params.amountPaise);
+  if (
+    !cleanRefundId ||
+    !Number.isInteger(params.amountPaise) ||
+    !Number.isFinite(refundAmount) ||
+    refundAmount <= 0
+  ) {
+    return { applied: false, reason: 'INVALID_INPUT', payment: null };
+  }
+
+  const updated = await SubscriptionPaymentModel.findOneAndUpdate(
+    {
+      _id: params.paymentId,
+      status: { $in: ['CAPTURED', 'PARTIALLY_REFUNDED'] },
+      isAuthorizationCharge: { $ne: true },
+      processedRefundIds: { $ne: cleanRefundId },
+      $expr: {
+        $lte: [{ $add: ['$refundedAmountPaise', refundAmount] }, '$amountPaise'],
+      },
+    },
+    [
+      {
+        $set: {
+          processedRefundIds: {
+            $concatArrays: [{ $ifNull: ['$processedRefundIds', []] }, [cleanRefundId]],
+          },
+          refundedAmountPaise: { $add: ['$refundedAmountPaise', refundAmount] },
+        },
+      },
+      {
+        $set: {
+          status: {
+            $cond: [
+              { $gte: ['$refundedAmountPaise', '$amountPaise'] },
+              'REFUNDED',
+              'PARTIALLY_REFUNDED',
+            ],
+          },
+        },
+      },
+    ],
+    { new: true },
+  );
+
+  if (updated) {
+    return {
+      applied: true,
+      reason: 'APPLIED',
+      payment: updated,
+    };
+  }
+
+  const current = await SubscriptionPaymentModel.findById(params.paymentId)
+    .select('processedRefundIds status refundedAmountPaise amountPaise isAuthorizationCharge')
+    .lean();
+  if (!current || current.isAuthorizationCharge) {
+    return { applied: false, reason: 'NOT_ELIGIBLE', payment: null };
+  }
+  if (current.processedRefundIds?.includes(cleanRefundId)) {
+    return { applied: false, reason: 'DUPLICATE_REFUND', payment: null };
+  }
+  if (
+    ['CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED'].includes(current.status) &&
+    current.refundedAmountPaise + refundAmount > current.amountPaise
+  ) {
+    return { applied: false, reason: 'OVER_LIMIT', payment: null };
+  }
+  return { applied: false, reason: 'NOT_ELIGIBLE', payment: null };
+}
+
+/**
+ * Cancels active recurring subscriptions at the Razorpay gateway and revokes active trials/mandates
+ * before completing self-service user account deletion. Throws on gateway failure so callers can retry.
+ */
+export async function cancelUserSubscriptionsForAccountDeletion(userId: string): Promise<{
+  cancelledSubscriptions: number;
+  cancelledMandates: number;
+  revokedTrials: number;
+}> {
+  const now = new Date();
+  let cancelledSubscriptions = 0;
+
+  const openSubs = await SubscriptionModel.find({
+    userId,
+    status: { $nin: ['CANCELLED', 'EXPIRED'] },
+  }).sort({ createdAt: 1 });
+
+  for (const sub of openSubs) {
+    const prevStatus = sub.status;
+    if (sub.providerSubscriptionId && sub.status !== 'CREATED') {
+      try {
+        await getRazorpayGateway().cancelSubscription(sub.providerSubscriptionId, false);
+      } catch (err) {
+        logger.error('Failed to cancel recurring subscription at Razorpay during account deletion', {
+          userId,
+          subscriptionId: sub._id.toString(),
+          providerSubscriptionId: sub.providerSubscriptionId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        throw new AppError({
+          message:
+            'Unable to cancel active recurring billing at the payment gateway; please retry account deletion',
+          statusCode: 502,
+          code: 'SUBSCRIPTION_CANCELLATION_FAILED',
+        });
+      }
+    }
+
+    sub.status = 'CANCELLED';
+    sub.mandateStatus = 'CANCELLED';
+    sub.cancelledAt = sub.cancelledAt ?? now;
+    sub.cancelAtCycleEnd = false;
+    sub.cancellationReason = sub.cancellationReason || 'Account deletion requested';
+    sub.entitlementExpiresAt = now;
+    if (sub.currentPeriodEnd && sub.currentPeriodEnd > now) {
+      sub.currentPeriodEnd = now;
+    }
+    sub.gracePeriodEndsAt = undefined;
+    await sub.save();
+
+    await SubscriptionMandateModel.updateMany(
+      {
+        subscriptionId: sub._id,
+        status: { $in: ['CREATED', 'PENDING_AUTHORIZATION', 'ACTIVE', 'PAUSED'] },
+      },
+      {
+        $set: {
+          status: 'CANCELLED',
+          revokedAt: now,
+          failureReason: 'Cancelled on account deletion',
+        },
+      },
+    );
+
+    await recordSubscriptionHistory({
+      subscriptionId: sub._id,
+      userId,
+      fromStatus: prevStatus,
+      toStatus: 'CANCELLED',
+      reason: 'Subscription and recurring mandate cancelled on account deletion request',
+      actorType: 'USER',
+      actorId: userId,
+    });
+    cancelledSubscriptions += 1;
+  }
+
+  const mandateRes = await SubscriptionMandateModel.updateMany(
+    {
+      userId,
+      status: { $in: ['CREATED', 'PENDING_AUTHORIZATION', 'ACTIVE', 'PAUSED'] },
+    },
+    {
+      $set: {
+        status: 'CANCELLED',
+        revokedAt: now,
+        failureReason: 'Cancelled on account deletion',
+      },
+    },
+  );
+
+  const trialRes = await SubscriptionTrialModel.updateOne(
+    { userId, status: 'ACTIVE' },
+    { $set: { status: 'REVOKED', revokedAt: now, revokedReason: 'ACCOUNT_DELETION_REQUESTED' } },
+  );
+
+  return {
+    cancelledSubscriptions,
+    cancelledMandates: mandateRes.modifiedCount ?? 0,
+    revokedTrials: trialRes.modifiedCount ?? 0,
+  };
+}
+
+/**
+ * Idempotent scheduled lifecycle sweep for trial expirations/warnings,
+ * cycle-end cancellations, and expired grace periods.
+ */
+export async function runSubscriptionLifecycleSweep(limit = 100): Promise<{
+  trialsWarned: number;
+  trialsExpired: number;
+  cancelPendingFinalized: number;
+  gracePeriodsExpired: number;
+}> {
+  const now = new Date();
+  const warnCutoff = new Date(now.getTime() + 48 * 60 * 60 * 1000);
+  const cfg = await getOrCreateSubscriptionConfig();
+
+  let trialsWarned = 0;
+  let trialsExpired = 0;
+  let cancelPendingFinalized = 0;
+  let gracePeriodsExpired = 0;
+
+  // 1. Warn users whose active trial ends within 48h (idempotent)
+  const soonExpiringTrials = await SubscriptionTrialModel.find({
+    status: 'ACTIVE',
+    expiresAt: { $gt: now, $lte: warnCutoff },
+  }).limit(limit);
+  for (const trial of soonExpiringTrials) {
+    const idempotencyKey = `trial_ending_soon:${trial._id.toString()}`;
+    const alreadyWarned = await NotificationModel.exists({ idempotencyKey });
+    if (!alreadyWarned) {
+      await notificationService.notify({
+        recipientId: trial.userId.toString(),
+        type: 'TRIAL_ENDING_SOON',
+        title: 'Free Trial Ending Soon',
+        message: `Your FIC VYONEX Premium trial expires on ${trial.expiresAt?.toUTCString()}. Set up UPI AutoPay or card mandate to avoid interruption.`,
+        entityType: 'SUBSCRIPTION',
+        entityId: trial._id.toString(),
+        idempotencyKey,
+      });
+      trialsWarned += 1;
+    }
+  }
+
+  // 2. Expire trials past UTC expiry timestamp
+  const expiredTrialCandidates = await SubscriptionTrialModel.find({
+    status: 'ACTIVE',
+    expiresAt: { $lte: now },
+  })
+    .select('_id')
+    .limit(limit)
+    .lean();
+  for (const item of expiredTrialCandidates) {
+    const updated = await SubscriptionTrialModel.findOneAndUpdate(
+      { _id: item._id, status: 'ACTIVE', expiresAt: { $lte: now } },
+      { $set: { status: 'EXPIRED' } },
+      { new: true },
+    );
+    if (updated) {
+      await notificationService.notify({
+        recipientId: updated.userId.toString(),
+        type: 'TRIAL_EXPIRED',
+        title: 'Free Trial Expired',
+        message:
+          'Your 7-day FIC VYONEX Premium trial has ended. Subscribe for ₹149/month to continue premium access.',
+        entityType: 'SUBSCRIPTION',
+        entityId: updated._id.toString(),
+        idempotencyKey: `trial_expired:${updated._id.toString()}`,
+      });
+      trialsExpired += 1;
+    }
+  }
+
+  // 3. Finalize CANCEL_PENDING subscriptions whose paid period or entitlement window ended
+  const dueCancelCandidates = await SubscriptionModel.find({
+    status: 'CANCEL_PENDING',
+    $or: [
+      { entitlementExpiresAt: { $lte: now } },
+      { entitlementExpiresAt: { $exists: false }, currentPeriodEnd: { $lte: now } },
+    ],
+  })
+    .select('_id')
+    .limit(limit)
+    .lean();
+  for (const item of dueCancelCandidates) {
+    const updated = await SubscriptionModel.findOneAndUpdate(
+      {
+        _id: item._id,
+        status: 'CANCEL_PENDING',
+        $or: [
+          { entitlementExpiresAt: { $lte: now } },
+          { entitlementExpiresAt: { $exists: false }, currentPeriodEnd: { $lte: now } },
+        ],
+      },
+      { $set: { status: 'CANCELLED' } },
+      { new: true },
+    );
+    if (updated) {
+      await recordSubscriptionHistory({
+        subscriptionId: updated._id,
+        userId: updated.userId,
+        fromStatus: 'CANCEL_PENDING',
+        toStatus: 'CANCELLED',
+        reason: 'Scheduled lifecycle sweep finalized cycle-end cancellation.',
+        actorType: 'SYSTEM',
+      });
+      await notificationService.notify({
+        recipientId: updated.userId.toString(),
+        type: 'SUBSCRIPTION_CANCELLED',
+        title: 'Subscription Ended',
+        message: 'Your billing cycle ended and your scheduled cancellation is now complete.',
+        entityType: 'SUBSCRIPTION',
+        entityId: updated._id.toString(),
+        idempotencyKey: `cancel:${updated._id.toString()}:CANCELLED`,
+      });
+      cancelPendingFinalized += 1;
+    }
+  }
+
+  // 4. Expire PAST_DUE / PAYMENT_FAILED subscriptions whose grace window elapsed
+  const graceCutoff = new Date(now.getTime() - cfg.gracePeriodDays * 86400_000);
+  const dueGraceCandidates = await SubscriptionModel.find({
+    status: { $in: ['PAST_DUE', 'PAYMENT_FAILED'] },
+    $or: [
+      { gracePeriodEndsAt: { $lte: now } },
+      {
+        gracePeriodEndsAt: { $exists: false },
+        lastFailedPaymentAt: { $lte: graceCutoff },
+      },
+    ],
+  })
+    .select('_id')
+    .limit(limit)
+    .lean();
+  for (const item of dueGraceCandidates) {
+    const existingSub = await SubscriptionModel.findOne({
+      _id: item._id,
+      status: { $in: ['PAST_DUE', 'PAYMENT_FAILED'] },
+    })
+      .select('status')
+      .lean();
+    if (!existingSub) continue;
+
+    const updated = await SubscriptionModel.findOneAndUpdate(
+      {
+        _id: item._id,
+        status: { $in: ['PAST_DUE', 'PAYMENT_FAILED'] },
+        $or: [
+          { gracePeriodEndsAt: { $lte: now } },
+          {
+            gracePeriodEndsAt: { $exists: false },
+            lastFailedPaymentAt: { $lte: graceCutoff },
+          },
+        ],
+      },
+      { $set: { status: 'EXPIRED' } },
+      { new: true },
+    );
+    if (updated) {
+      await recordSubscriptionHistory({
+        subscriptionId: updated._id,
+        userId: updated.userId,
+        fromStatus: existingSub.status,
+        toStatus: 'EXPIRED',
+        reason: 'Scheduled lifecycle sweep expired subscription after grace period.',
+        actorType: 'SYSTEM',
+      });
+      await notificationService.notify({
+        recipientId: updated.userId.toString(),
+        type: 'SUBSCRIPTION_EXPIRED',
+        title: 'Subscription Expired',
+        message: 'Your payment grace period expired. Renew to restore FIC VYONEX Premium benefits.',
+        entityType: 'SUBSCRIPTION',
+        entityId: updated._id.toString(),
+        idempotencyKey: `sub_grace_expired:${updated._id.toString()}`,
+      });
+      gracePeriodsExpired += 1;
+    }
+  }
+
+  return {
+    trialsWarned,
+    trialsExpired,
+    cancelPendingFinalized,
+    gracePeriodsExpired,
+  };
+}
+
+/**
+ * Revokes paid subscription entitlements when a non-authorization cycle payment
+ * reaches REFUNDED status without reactivating already closed or suspended accounts.
+ */
+export async function revokeSubscriptionEntitlementOnFullRefund(params: {
+  payment: SubscriptionPaymentDocument;
+  providerRefundId: string;
+  actorType: 'ADMIN' | 'WEBHOOK';
+  actorId?: string;
+  reason?: string;
+}): Promise<{
+  revoked: boolean;
+  fromStatus?: SubscriptionStatus;
+  toStatus?: SubscriptionStatus;
+}> {
+  const { payment, providerRefundId, actorType, actorId } = params;
+  if (
+    payment.isAuthorizationCharge ||
+    payment.status !== 'REFUNDED' ||
+    payment.refundedAmountPaise < payment.amountPaise
+  ) {
+    return { revoked: false };
+  }
+
+  const sub = await SubscriptionModel.findOne({
+    _id: payment.subscriptionId,
+    userId: payment.userId,
+  });
+  if (!sub) {
+    return { revoked: false };
+  }
+
+  if (
+    sub.lastSuccessfulPaymentId &&
+    sub.lastSuccessfulPaymentId.toString() !== payment._id.toString()
+  ) {
+    return { revoked: false };
+  }
+
+  const now = new Date();
+  const prevStatus = sub.status;
+  const hadRemainingEntitlement = hasSubscriptionEntitlementNow(sub);
+  const preservedClosedStatuses: SubscriptionStatus[] = ['CANCELLED', 'EXPIRED', 'SUSPENDED'];
+
+  if (preservedClosedStatuses.includes(prevStatus)) {
+    let clamped = false;
+    if (sub.entitlementExpiresAt && sub.entitlementExpiresAt > now) {
+      sub.entitlementExpiresAt = now;
+      clamped = true;
+    }
+    if (sub.currentPeriodEnd && sub.currentPeriodEnd > now) {
+      sub.currentPeriodEnd = now;
+      clamped = true;
+    }
+    if (sub.gracePeriodEndsAt) {
+      sub.gracePeriodEndsAt = undefined;
+      clamped = true;
+    }
+    if (clamped) {
+      await sub.save();
+      await recordSubscriptionHistory({
+        subscriptionId: sub._id,
+        userId: sub.userId,
+        fromStatus: prevStatus,
+        toStatus: prevStatus,
+        reason: `Full refund processed (${providerRefundId}); preserved ${prevStatus} status and cleared remaining entitlement window`,
+        actorType,
+        actorId,
+        metadata: {
+          paymentId: payment._id.toString(),
+          providerRefundId,
+          refundedAmountPaise: payment.refundedAmountPaise,
+          amountPaise: payment.amountPaise,
+        },
+      });
+    }
+    return {
+      revoked: clamped || hadRemainingEntitlement,
+      fromStatus: prevStatus,
+      toStatus: prevStatus,
+    };
+  }
+
+  sub.status = 'CANCELLED';
+  sub.cancelledAt = sub.cancelledAt ?? now;
+  sub.cancellationReason =
+    sub.cancellationReason || params.reason || `Full refund processed (${providerRefundId})`;
+  sub.entitlementExpiresAt = now;
+  if (sub.currentPeriodEnd && sub.currentPeriodEnd > now) {
+    sub.currentPeriodEnd = now;
+  }
+  sub.gracePeriodEndsAt = undefined;
+  await sub.save();
+
+  await recordSubscriptionHistory({
+    subscriptionId: sub._id,
+    userId: sub.userId,
+    fromStatus: prevStatus,
+    toStatus: 'CANCELLED',
+    reason: `Full refund processed (${providerRefundId}); subscription cancelled and paid entitlements revoked`,
+    actorType,
+    actorId,
+    metadata: {
+      paymentId: payment._id.toString(),
+      providerRefundId,
+      refundedAmountPaise: payment.refundedAmountPaise,
+      amountPaise: payment.amountPaise,
+    },
+  });
+
+  await notificationService.notify({
+    recipientId: sub.userId.toString(),
+    type: 'SUBSCRIPTION_CANCELLED',
+    title: 'Subscription Ended After Full Refund',
+    message: `Your full refund of ${formatPaiseToInr(payment.refundedAmountPaise)} (${providerRefundId}) was processed and paid membership access has ended.`,
+    entityType: 'SUBSCRIPTION',
+    entityId: sub._id.toString(),
+    idempotencyKey: `sub_refund_revoked:${sub._id.toString()}:${payment._id.toString()}`,
+  });
+
+  return { revoked: true, fromStatus: prevStatus, toStatus: 'CANCELLED' };
+}

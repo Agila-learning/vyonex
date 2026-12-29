@@ -195,7 +195,12 @@ export const CreateProjectScreen: React.FC<CreateProjectScreenProps> = ({
             placeholder="TypeScript, React Native, Node.js, UI Design"
           />
 
-          <Text style={[styles.label, { color: theme.textPrimary }]}>Required Roles</Text>
+          <Text style={[styles.label, { color: theme.textPrimary }]}>
+            Required Roles (Project Participation)
+          </Text>
+          <Text style={{ color: theme.textSecondary, fontSize: 12, lineHeight: 16 }}>
+            Select collaborator roles needed inside this project. These are separate from account-level professional roles.
+          </Text>
           <View style={styles.wrapRow}>
             {PROJECT_PARTICIPATION_ROLES.map((role) => {
               const active = requiredRoles.includes(role);
@@ -336,7 +341,7 @@ export const CreateProjectScreen: React.FC<CreateProjectScreenProps> = ({
 
           <View style={styles.switchRow}>
             <Text style={{ color: theme.textPrimary, fontSize: 13, flex: 1, paddingRight: 8 }}>
-              Require 5% VYONEX Commission Agreement before proposal acceptance
+              Require 5% FIC VYONEX Commission Agreement before proposal acceptance
             </Text>
             <Switch
               value={commissionRequiredForAcceptance}

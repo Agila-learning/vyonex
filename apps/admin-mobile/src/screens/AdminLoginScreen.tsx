@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -9,6 +10,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+
+const ADMIN_BRAND_LOGO = require('../../assets/brand-logo.png');
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,7 +21,6 @@ import { loginSchema } from '@vyonex/validation';
 import { AdminBadge, AdminButton, AdminCard, AdminInput } from '../components/ui';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { getAdminRuntimeApiBaseUrl, setAdminRuntimeApiBaseUrl } from '../lib/api';
 
 type AuthPhase = 'idle' | 'loading' | 'success' | 'error';
 
@@ -45,8 +47,6 @@ export const AdminLoginScreen: React.FC = () => {
   const [rememberMe, setRememberMe] = useState(Boolean(email));
   const [phase, setPhase] = useState<AuthPhase>('idle');
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [serverEditorOpen, setServerEditorOpen] = useState(false);
-  const [serverUrlInput, setServerUrlInput] = useState(() => getAdminRuntimeApiBaseUrl());
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
@@ -99,9 +99,15 @@ export const AdminLoginScreen: React.FC = () => {
         ) {
           setMfaVisible(true);
         }
-        setFeedback(err.message);
+        if (err.status === 408 || err.status === 502 || err.status === 503 || err.code === 'REQUEST_TIMEOUT') {
+          setFeedback('The server is waking up or temporarily busy. Please wait a few seconds and try again.');
+        } else if (err.status === 0 || err.code === 'NETWORK_ERROR') {
+          setFeedback('Unable to connect right now. Check your internet connection and try again.');
+        } else {
+          setFeedback(err.message);
+        }
       } else {
-        setFeedback(`Unable to reach backend (${getAdminRuntimeApiBaseUrl()}). Tap "Server URL" below to change.`);
+        setFeedback('Unable to connect right now. Check your internet connection and try again.');
       }
     }
   };
@@ -119,7 +125,12 @@ export const AdminLoginScreen: React.FC = () => {
           <LinearGradient colors={['#14213D', '#1E3158', '#8055E8']} style={[styles.hero, SHADOWS.md]}>
             <View style={styles.brandRow}>
               <Animated.View style={[styles.emblem, { transform: [{ scale: pulseAnim }] }]}>
-                <Text style={styles.emblemText}>V</Text>
+                <Image
+                  source={ADMIN_BRAND_LOGO}
+                  resizeMode="contain"
+                  accessibilityLabel="FIC VYONEX Logo"
+                  style={styles.emblemImg}
+                />
               </Animated.View>
               <View style={{ flex: 1, gap: 4 }}>
                 <AdminBadge label="SUPER ADMIN MOBILE" tone="cyan" />
@@ -222,41 +233,6 @@ export const AdminLoginScreen: React.FC = () => {
               loading={phase === 'loading'}
               disabled={phase === 'success'}
             />
-
-            <TouchableOpacity
-              onPress={() => setServerEditorOpen((v) => !v)}
-              style={{ alignSelf: 'center', paddingVertical: 4 }}
-            >
-              <Text style={{ fontSize: 11, fontWeight: '600', color: theme.textSecondary }}>
-                Server: {getAdminRuntimeApiBaseUrl().replace('/api/v1', '')} ·{' '}
-                <Text style={{ color: theme.secondary, fontWeight: '700' }}>
-                  {serverEditorOpen ? 'Hide' : 'Configure'}
-                </Text>
-              </Text>
-            </TouchableOpacity>
-
-            {serverEditorOpen && (
-              <View style={{ gap: 8, paddingTop: 4 }}>
-                <AdminInput
-                  label="Backend Server URL"
-                  placeholder="http://10.114.250.7:5000/api/v1"
-                  value={serverUrlInput}
-                  onChangeText={setServerUrlInput}
-                  autoCapitalize="none"
-                />
-                <AdminButton
-                  title="Save Server URL"
-                  variant="outline"
-                  onPress={async () => {
-                    const saved = await setAdminRuntimeApiBaseUrl(serverUrlInput);
-                    setServerUrlInput(saved);
-                    setServerEditorOpen(false);
-                    setFeedback(null);
-                    setPhase('idle');
-                  }}
-                />
-              </View>
-            )}
           </AdminCard>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -270,16 +246,17 @@ const styles = StyleSheet.create({
   hero: { borderRadius: RADII.xl, padding: 20, gap: 10 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   emblem: {
-    width: 46,
-    height: 46,
+    width: 50,
+    height: 50,
     borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: 'rgba(53,201,208,0.6)',
     alignItems: 'center',
     justifyContent: 'center',
+    padding: 4,
   },
-  emblemText: { color: '#FFFFFF', fontSize: 20, fontWeight: '800' },
+  emblemImg: { width: '100%', height: '100%' },
   title: { color: '#FFFFFF', fontSize: 22, fontWeight: '800' },
   sub: { color: '#CBD5E1', fontSize: 12, lineHeight: 18 },
   rememberRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },

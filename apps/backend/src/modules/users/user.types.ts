@@ -29,6 +29,7 @@ export function toUserProfileDTO(doc: UserDocument): UserProfileDTO {
     activeRole: doc.activeRole,
     status: doc.status,
     isVerified: doc.isVerified,
+    identityVerificationStatus: doc.identityVerificationStatus ?? (doc.isVerified ? 'VERIFIED' : 'UNVERIFIED'),
     isEmailVerified: doc.isEmailVerified,
     isPhoneVerified: doc.isPhoneVerified,
     onboardingCompleted: doc.onboardingCompleted,

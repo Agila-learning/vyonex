@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -13,6 +14,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { RADII, SHADOWS, VYONEX_BRAND } from '@vyonex/design-tokens';
+
+const BRAND_LOGO = require('../../../assets/brand-logo.png');
 
 /**
  * Wraps inputs in a real <form> on Web so browser password managers and Chromium
@@ -45,52 +48,45 @@ export const VFormContainer: React.FC<{
 };
 
 /**
- * Pure React Native geometric "V" emblem matching the VYONEX brand lockup.
+ * Official FIC VYONEX brand logo badge.
  */
 export const VyonexLogoBadge: React.FC<{
   variant?: 'blueGold' | 'blueViolet';
   size?: number;
   withDarkBox?: boolean;
-}> = ({ variant = 'blueViolet', size = 48, withDarkBox = true }) => {
-  const leftColors: readonly [string, string] =
-    variant === 'blueGold' ? ['#3B8BFF', '#1456D6'] : ['#3B8BFF', '#2563EB'];
-  const rightColors: readonly [string, string] =
-    variant === 'blueGold' ? ['#FCE085', '#DF9B29'] : ['#9D72FF', '#6D28D9'];
-
-  const barW = Math.max(7, Math.round(size * 0.22));
-  const barH = Math.round(size * 0.56);
-  const gapOffset = Math.round(size * 0.13);
-
-  const emblem = (
-    <View style={{ width: size * 0.72, height: size * 0.68, alignItems: 'center', justifyContent: 'center' }}>
-      <LinearGradient
-        colors={leftColors}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={{
-          position: 'absolute',
-          width: barW,
-          height: barH,
-          borderRadius: barW / 2,
-          transform: [{ translateX: -gapOffset }, { rotate: '-21deg' }],
-        }}
-      />
-      <LinearGradient
-        colors={rightColors}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={{
-          position: 'absolute',
-          width: barW,
-          height: barH,
-          borderRadius: barW / 2,
-          transform: [{ translateX: gapOffset }, { rotate: '21deg' }],
-        }}
-      />
-    </View>
+}> = ({ size = 48, withDarkBox = true }) => {
+  const pad = Math.max(3, Math.round(size * 0.08));
+  const innerSize = size - pad * 2;
+  const img = (
+    <Image
+      source={BRAND_LOGO}
+      resizeMode="contain"
+      accessibilityLabel="FIC VYONEX Logo"
+      style={{
+        width: innerSize,
+        height: innerSize,
+        borderRadius: Math.max(6, Math.round(size * 0.16)),
+      }}
+    />
   );
 
-  if (!withDarkBox) return emblem;
+  if (!withDarkBox) {
+    return (
+      <View
+        style={{
+          width: size,
+          height: size,
+          padding: pad,
+          borderRadius: Math.round(size * 0.24),
+          backgroundColor: '#FFFFFF',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        {img}
+      </View>
+    );
+  }
 
   return (
     <View
@@ -99,12 +95,14 @@ export const VyonexLogoBadge: React.FC<{
         {
           width: size,
           height: size,
-          borderRadius: Math.round(size * 0.3),
+          padding: pad,
+          borderRadius: Math.round(size * 0.28),
+          backgroundColor: '#FFFFFF',
         },
         SHADOWS.md,
       ]}
     >
-      {emblem}
+      {img}
     </View>
   );
 };

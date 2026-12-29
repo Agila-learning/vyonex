@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Modal,
   ScrollView,
@@ -29,10 +29,30 @@ export const CommentsModal: React.FC<CommentsModalProps> = ({
   const { user } = useAuth();
   const { theme } = useTheme();
   const [comments, setComments] = useState<VideoCommentItem[]>([]);
+  const [repliesByParent, setRepliesByParent] = useState<Record<string, VideoCommentItem[]>>({});
+  const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
+  const [loadingRepliesFor, setLoadingRepliesFor] = useState<Record<string, boolean>>({});
   const [inputText, setInputText] = useState('');
   const [replyTo, setReplyTo] = useState<VideoCommentItem | null>(null);
   const [editing, setEditing] = useState<VideoCommentItem | null>(null);
   const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+
+  const loadRepliesForParent = useCallback(
+    async (parentId: string) => {
+      if (!video) return;
+      setLoadingRepliesFor((prev) => ({ ...prev, [parentId]: true }));
+      try {
+        const res = await userApi.comments.list(video.id, 1, 50, parentId);
+        setRepliesByParent((prev) => ({ ...prev, [parentId]: res.data.items }));
+        setExpandedParents((prev) => ({ ...prev, [parentId]: true }));
+      } finally {
+        setLoadingRepliesFor((prev) => ({ ...prev, [parentId]: false }));
+      }
+    },
+    [video],
+  );
 
   const loadComments = useCallback(async () => {
     if (!video) return;
@@ -40,40 +60,126 @@ export const CommentsModal: React.FC<CommentsModalProps> = ({
     try {
       const res = await userApi.comments.list(video.id, 1, 30);
       setComments(res.data.items);
+      const parentsWithReplies = res.data.items.filter((c) => c.repliesCount > 0);
+      if (parentsWithReplies.length > 0) {
+        const entries = await Promise.all(
+          parentsWithReplies.map(async (p) => {
+            const repRes = await userApi.comments
+              .list(video.id, 1, 50, p.id)
+              .catch(() => null);
+            return [p.id, repRes?.data.items ?? []] as const;
+          }),
+        );
+        const replyMap: Record<string, VideoCommentItem[]> = {};
+        const expandMap: Record<string, boolean> = {};
+        for (const [parentId, items] of entries) {
+          replyMap[parentId] = items;
+          expandMap[parentId] = true;
+        }
+        setRepliesByParent(replyMap);
+        setExpandedParents(expandMap);
+      } else {
+        setRepliesByParent({});
+        setExpandedParents({});
+      }
     } finally {
       setLoading(false);
     }
   }, [video]);
 
   useEffect(() => {
-    void loadComments();
-  }, [loadComments]);
-
-  const handleSubmit = async () => {
-    if (!video || !inputText.trim()) return;
-    if (editing) {
-      const res = await userApi.comments.update(editing.id, inputText.trim());
-      setComments((prev) => prev.map((c) => (c.id === editing.id ? res.data : c)));
+    if (!video) {
+      setComments([]);
+      setRepliesByParent({});
+      setExpandedParents({});
+      setReplyTo(null);
       setEditing(null);
       setInputText('');
       return;
     }
+    void loadComments();
+  }, [video, loadComments]);
 
-    const res = await userApi.comments.create(
-      video.id,
-      inputText.trim(),
-      replyTo?.id,
-    );
-    setComments((prev) => [res.data, ...prev]);
-    onCommentCountChanged(video.id, 1);
-    setReplyTo(null);
-    setInputText('');
+  const toggleReplies = async (parentId: string) => {
+    if (expandedParents[parentId]) {
+      setExpandedParents((prev) => ({ ...prev, [parentId]: false }));
+      return;
+    }
+    if (repliesByParent[parentId]) {
+      setExpandedParents((prev) => ({ ...prev, [parentId]: true }));
+      return;
+    }
+    await loadRepliesForParent(parentId);
+  };
+
+  const handleSubmit = async () => {
+    const trimmed = inputText.trim();
+    if (!video || !trimmed || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      if (editing) {
+        const res = await userApi.comments.update(editing.id, trimmed);
+        if (editing.parentCommentId) {
+          const parentId = editing.parentCommentId;
+          setRepliesByParent((prev) => ({
+            ...prev,
+            [parentId]: (prev[parentId] ?? []).map((r) =>
+              r.id === editing.id ? res.data : r,
+            ),
+          }));
+        } else {
+          setComments((prev) => prev.map((c) => (c.id === editing.id ? res.data : c)));
+        }
+        setEditing(null);
+        setInputText('');
+        return;
+      }
+
+      const parentId = replyTo?.parentCommentId ?? replyTo?.id;
+      const res = await userApi.comments.create(video.id, trimmed, parentId);
+      if (parentId) {
+        setRepliesByParent((prev) => ({
+          ...prev,
+          [parentId]: [res.data, ...(prev[parentId] ?? [])],
+        }));
+        setExpandedParents((prev) => ({ ...prev, [parentId]: true }));
+        setComments((prev) =>
+          prev.map((c) =>
+            c.id === parentId ? { ...c, repliesCount: (c.repliesCount ?? 0) + 1 } : c,
+          ),
+        );
+      } else {
+        setComments((prev) => [res.data, ...prev]);
+      }
+      onCommentCountChanged(video.id, 1);
+      setReplyTo(null);
+      setInputText('');
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
   };
 
   const handleDelete = async (comment: VideoCommentItem) => {
     if (!video) return;
     await userApi.comments.remove(comment.id);
-    setComments((prev) => prev.filter((c) => c.id !== comment.id));
+    if (comment.parentCommentId) {
+      const parentId = comment.parentCommentId;
+      setRepliesByParent((prev) => ({
+        ...prev,
+        [parentId]: (prev[parentId] ?? []).filter((r) => r.id !== comment.id),
+      }));
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === parentId
+            ? { ...c, repliesCount: Math.max(0, (c.repliesCount ?? 0) - 1) }
+            : c,
+        ),
+      );
+    } else {
+      setComments((prev) => prev.filter((c) => c.id !== comment.id));
+    }
     onCommentCountChanged(video.id, -1);
   };
 
@@ -81,6 +187,18 @@ export const CommentsModal: React.FC<CommentsModalProps> = ({
     const res = comment.isLiked
       ? await userApi.comments.unlike(comment.id)
       : await userApi.comments.like(comment.id);
+    if (comment.parentCommentId) {
+      const parentId = comment.parentCommentId;
+      setRepliesByParent((prev) => ({
+        ...prev,
+        [parentId]: (prev[parentId] ?? []).map((r) =>
+          r.id === comment.id
+            ? { ...r, isLiked: res.data.liked, likesCount: res.data.likesCount }
+            : r,
+        ),
+      }));
+      return;
+    }
     setComments((prev) =>
       prev.map((c) =>
         c.id === comment.id
@@ -98,6 +216,106 @@ export const CommentsModal: React.FC<CommentsModalProps> = ({
         reason: 'Inappropriate business comment',
       })
       .catch(() => {});
+  };
+
+  const renderCommentCard = (c: VideoCommentItem, isReply = false) => {
+    const isOwn = c.authorId === user?.id;
+    const loadedReplies = repliesByParent[c.id] ?? [];
+    const replyTotal = Math.max(c.repliesCount ?? 0, loadedReplies.length);
+    const isExpanded = Boolean(expandedParents[c.id]);
+
+    return (
+      <View
+        key={c.id}
+        style={[
+          styles.item,
+          {
+            backgroundColor: theme.surface,
+            borderColor: theme.border,
+            ...(isReply ? { marginLeft: 18, borderLeftWidth: 3, borderLeftColor: theme.secondary } : {}),
+          },
+        ]}
+      >
+        <View style={styles.itemHeader}>
+          <Text style={[styles.author, { color: theme.textPrimary }]}>
+            {c.author.fullName} (@{c.author.username})
+          </Text>
+          {c.isEdited && (
+            <Text style={{ color: theme.textMuted, fontSize: 11 }}>edited</Text>
+          )}
+        </View>
+        <Text style={[styles.content, { color: theme.textSecondary }]}>{c.content}</Text>
+        <View style={styles.itemActions}>
+          <TouchableOpacity
+            style={styles.inlineBtn}
+            onPress={() => void handleToggleLike(c)}
+          >
+            <Ionicons
+              name={c.isLiked ? 'heart' : 'heart-outline'}
+              size={15}
+              color={c.isLiked ? '#EF4444' : theme.textMuted}
+            />
+            <Text style={{ fontSize: 12, color: theme.textMuted }}>{c.likesCount}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => {
+              setEditing(null);
+              setReplyTo(c);
+            }}
+          >
+            <Text style={{ fontSize: 12, color: theme.secondary, fontWeight: '600' }}>
+              Reply
+            </Text>
+          </TouchableOpacity>
+          {isOwn ? (
+            <>
+              <TouchableOpacity
+                onPress={() => {
+                  setReplyTo(null);
+                  setEditing(c);
+                  setInputText(c.content);
+                }}
+              >
+                <Text style={{ fontSize: 12, color: theme.textMuted }}>Edit</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => void handleDelete(c)}>
+                <Text style={{ fontSize: 12, color: theme.danger }}>Delete</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <TouchableOpacity onPress={() => void handleReportComment(c)}>
+              <Text style={{ fontSize: 12, color: theme.textMuted }}>Report</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {!isReply && replyTotal > 0 && (
+          <TouchableOpacity
+            onPress={() => void toggleReplies(c.id)}
+            style={{ marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 4 }}
+          >
+            <Ionicons
+              name={isExpanded ? 'chevron-up' : 'chevron-down'}
+              size={14}
+              color={theme.secondary}
+            />
+            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.secondary }}>
+              {loadingRepliesFor[c.id]
+                ? 'Loading replies...'
+                : isExpanded
+                ? `Hide replies (${replyTotal})`
+                : `View replies (${replyTotal})`}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {!isReply && isExpanded && loadedReplies.length > 0 && (
+          <View style={{ marginTop: 8, gap: 8 }}>
+            {loadedReplies.map((reply) => renderCommentCard(reply, true))}
+          </View>
+        )}
+      </View>
+    );
   };
 
   return (
@@ -120,68 +338,7 @@ export const CommentsModal: React.FC<CommentsModalProps> = ({
               Start the business discussion with the first comment.
             </Text>
           ) : (
-            comments.map((c) => {
-              const isOwn = c.authorId === user?.id;
-              return (
-                <View
-                  key={c.id}
-                  style={[styles.item, { backgroundColor: theme.surface, borderColor: theme.border }]}
-                >
-                  <View style={styles.itemHeader}>
-                    <Text style={[styles.author, { color: theme.textPrimary }]}>
-                      {c.author.fullName} (@{c.author.username})
-                    </Text>
-                    {c.isEdited && (
-                      <Text style={{ color: theme.textMuted, fontSize: 11 }}>edited</Text>
-                    )}
-                  </View>
-                  <Text style={[styles.content, { color: theme.textSecondary }]}>{c.content}</Text>
-                  <View style={styles.itemActions}>
-                    <TouchableOpacity
-                      style={styles.inlineBtn}
-                      onPress={() => void handleToggleLike(c)}
-                    >
-                      <Ionicons
-                        name={c.isLiked ? 'heart' : 'heart-outline'}
-                        size={15}
-                        color={c.isLiked ? '#EF4444' : theme.textMuted}
-                      />
-                      <Text style={{ fontSize: 12, color: theme.textMuted }}>{c.likesCount}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => {
-                        setEditing(null);
-                        setReplyTo(c);
-                      }}
-                    >
-                      <Text style={{ fontSize: 12, color: theme.secondary, fontWeight: '600' }}>
-                        Reply
-                      </Text>
-                    </TouchableOpacity>
-                    {isOwn ? (
-                      <>
-                        <TouchableOpacity
-                          onPress={() => {
-                            setReplyTo(null);
-                            setEditing(c);
-                            setInputText(c.content);
-                          }}
-                        >
-                          <Text style={{ fontSize: 12, color: theme.textMuted }}>Edit</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={() => void handleDelete(c)}>
-                          <Text style={{ fontSize: 12, color: theme.danger }}>Delete</Text>
-                        </TouchableOpacity>
-                      </>
-                    ) : (
-                      <TouchableOpacity onPress={() => void handleReportComment(c)}>
-                        <Text style={{ fontSize: 12, color: theme.textMuted }}>Report</Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                </View>
-              );
-            })
+            comments.map((c) => renderCommentCard(c, false))
           )}
         </ScrollView>
 
@@ -208,11 +365,19 @@ export const CommentsModal: React.FC<CommentsModalProps> = ({
             onChangeText={setInputText}
             placeholder="Write a constructive business comment..."
             placeholderTextColor={theme.textMuted}
+            editable={!submitting}
             style={[styles.input, { color: theme.textPrimary, borderColor: theme.border }]}
           />
           <TouchableOpacity
+            disabled={submitting || !inputText.trim()}
             onPress={() => void handleSubmit()}
-            style={[styles.sendBtn, { backgroundColor: theme.secondary }]}
+            style={[
+              styles.sendBtn,
+              {
+                backgroundColor: theme.secondary,
+                opacity: submitting || !inputText.trim() ? 0.5 : 1,
+              },
+            ]}
           >
             <Ionicons name="send" size={18} color="#FFFFFF" />
           </TouchableOpacity>

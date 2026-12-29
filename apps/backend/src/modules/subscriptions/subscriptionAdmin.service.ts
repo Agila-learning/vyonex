@@ -12,7 +12,7 @@ import {
   SubscriptionStatus,
   UserSubscriptionItem,
 } from '@vyonex/shared-types';
-import { BadRequestError, NotFoundError } from '../../common/errors/AppError';
+import { BadRequestError, ConflictError, NotFoundError } from '../../common/errors/AppError';
 import { adminService, AuditActor } from '../admin/admin.service';
 import { notificationService } from '../notifications/notification.service';
 import { UserModel } from '../users/user.model';
@@ -33,8 +33,10 @@ import {
 } from './models/subscriptionCore.model';
 import { getRazorpayGateway } from './razorpayClient';
 import {
+  applyIdempotentPaymentRefund,
   getOrCreateSubscriptionConfig,
   recordSubscriptionHistory,
+  revokeSubscriptionEntitlementOnFullRefund,
   subscriptionService,
   toMandateDTO,
   toPaymentDTO,
@@ -298,10 +300,30 @@ export const subscriptionAdminService = {
     refund.reviewedByAdminId = new mongoose.Types.ObjectId(actor.userId);
     refund.adminNotes = adminNotes;
 
+    let revocationResult:
+      | { revoked: boolean; fromStatus?: SubscriptionStatus; toStatus?: SubscriptionStatus }
+      | undefined;
+
     if (action === 'REJECT') {
       refund.status = 'REJECTED';
       await refund.save();
     } else {
+      if (payment.isAuthorizationCharge) {
+        throw new BadRequestError(
+          'Nominal mandate authorization charges are not eligible for subscription refunds',
+          'AUTH_CHARGE_NOT_REFUNDABLE',
+        );
+      }
+      const remainingPaise = payment.amountPaise - payment.refundedAmountPaise;
+      if (payment.status === 'REFUNDED' || remainingPaise <= 0) {
+        throw new ConflictError('This payment has already been fully refunded', 'ALREADY_REFUNDED');
+      }
+      if (refund.amountPaise > remainingPaise) {
+        throw new ConflictError(
+          'Refund amount exceeds remaining refundable payment balance',
+          'REFUND_OVER_LIMIT',
+        );
+      }
       if (!payment.providerPaymentId) {
         throw new BadRequestError('Provider payment ID missing for Razorpay refund', 'NO_PROVIDER_PAYMENT');
       }
@@ -316,16 +338,34 @@ export const subscriptionAdminService = {
 
       refund.providerRefundId = gwRefund.id;
       if (gwRefund.status === 'processed') {
+        const { applied, reason, payment: updatedPayment } = await applyIdempotentPaymentRefund({
+          paymentId: payment._id,
+          providerRefundId: gwRefund.id,
+          amountPaise: refund.amountPaise,
+        });
+        if (!applied && reason === 'OVER_LIMIT') {
+          refund.status = 'FAILED';
+          await refund.save();
+          throw new ConflictError(
+            'Refund amount exceeds remaining refundable payment balance',
+            'REFUND_OVER_LIMIT',
+          );
+        }
         refund.status = 'PROCESSED';
         refund.processedAt = new Date();
-        // Record refund offset without mutating original payment amountPaise
-        const updatedRefunded = Math.min(
-          payment.amountPaise,
-          payment.refundedAmountPaise + refund.amountPaise,
-        );
-        payment.refundedAmountPaise = updatedRefunded;
-        payment.status = updatedRefunded >= payment.amountPaise ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
-        await payment.save();
+        if (updatedPayment) {
+          payment.refundedAmountPaise = updatedPayment.refundedAmountPaise;
+          payment.status = updatedPayment.status;
+          if (applied && updatedPayment.status === 'REFUNDED' && !updatedPayment.isAuthorizationCharge) {
+            revocationResult = await revokeSubscriptionEntitlementOnFullRefund({
+              payment: updatedPayment,
+              providerRefundId: gwRefund.id,
+              actorType: 'ADMIN',
+              actorId: actor.userId,
+              reason: adminNotes,
+            });
+          }
+        }
       } else {
         refund.status = 'PROCESSING';
       }
@@ -342,6 +382,13 @@ export const subscriptionAdminService = {
         amountPaise: refund.amountPaise,
         status: refund.status,
         adminNotes,
+        ...(revocationResult
+          ? {
+              entitlementRevoked: revocationResult.revoked,
+              subscriptionStatusFrom: revocationResult.fromStatus,
+              subscriptionStatusTo: revocationResult.toStatus,
+            }
+          : {}),
       },
     });
 

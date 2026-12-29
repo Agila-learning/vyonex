@@ -1,13 +1,15 @@
 import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { GRADIENTS, VYONEX_BRAND } from '@vyonex/design-tokens';
+
+const BRAND_LOGO = require('../../assets/brand-logo.png');
 
 export const SplashScreen: React.FC = () => {
   return (
     <LinearGradient colors={[...GRADIENTS.brandHero]} style={styles.container}>
       <View style={styles.logoBox}>
-        <Text style={styles.logoText}>V</Text>
+        <Image source={BRAND_LOGO} resizeMode="contain" style={styles.logoImage} accessibilityLabel="FIC VYONEX Logo" />
       </View>
       <Text style={styles.title}>{VYONEX_BRAND.name}</Text>
       <Text style={styles.tagline}>{VYONEX_BRAND.tagline}</Text>
@@ -24,20 +26,20 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   logoBox: {
-    width: 72,
-    height: 72,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    width: 96,
+    height: 96,
+    borderRadius: 24,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.3)',
+    borderColor: 'rgba(255,255,255,0.4)',
     alignItems: 'center',
     justifyContent: 'center',
+    padding: 8,
     marginBottom: 18,
   },
-  logoText: {
-    color: '#FFFFFF',
-    fontSize: 34,
-    fontWeight: '800',
+  logoImage: {
+    width: '100%',
+    height: '100%',
   },
   title: {
     color: '#FFFFFF',

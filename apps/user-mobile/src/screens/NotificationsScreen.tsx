@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Modal, RefreshControl, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { NotificationItem, NotificationPreferences } from '@vyonex/shared-types';
+import { NotificationItem, NotificationPreferences, SOCKET_EVENTS } from '@vyonex/shared-types';
 import { VBadge, VButton, VCard, VCardSkeleton, VEmptyState, VHeader, useVToast } from '../components/ui';
+import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
+import { socketManager } from '../lib/socket';
 
 export const NotificationsScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+  const { user } = useAuth();
   const { theme } = useTheme();
   const { showToast } = useVToast();
   const [items, setItems] = useState<NotificationItem[]>([]);
@@ -48,6 +51,29 @@ export const NotificationsScreen: React.FC<{ onBack: () => void }> = ({ onBack }
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let mounted = true;
+    let activeSocket: Awaited<ReturnType<typeof socketManager.connect>> = null;
+    const onNewNotification = (payload: NotificationItem) => {
+      if (!mounted || !payload?.id) return;
+      if (user?.id && payload.recipientId && payload.recipientId !== user.id) return;
+      setItems((prev) =>
+        prev.some((existing) => existing.id === payload.id) ? prev : [payload, ...prev],
+      );
+    };
+
+    void socketManager.connect().then((sock) => {
+      if (!mounted || !sock) return;
+      activeSocket = sock;
+      sock.on(SOCKET_EVENTS.NOTIFICATION_NEW, onNewNotification);
+    });
+
+    return () => {
+      mounted = false;
+      activeSocket?.off(SOCKET_EVENTS.NOTIFICATION_NEW, onNewNotification);
+    };
+  }, [user?.id]);
 
   const markRead = async (id: string) => {
     const res = await userApi.notifications.markRead(id);

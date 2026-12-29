@@ -342,8 +342,51 @@ export interface AdminTranslationAnalyticsSummary {
   languageBreakdown: Array<{ languageCode: TranslationLanguageCode; readyCount: number; audioCount: number }>;
 }
 
+export const LANGUAGE_NAME_TO_TRANSLATION_CODE: Record<string, TranslationLanguageCode> = {
+  english: 'EN',
+  en: 'EN',
+  tamil: 'TA',
+  ta: 'TA',
+  hindi: 'HI',
+  hi: 'HI',
+  telugu: 'TE',
+  te: 'TE',
+  kannada: 'KN',
+  kn: 'KN',
+  malayalam: 'ML',
+  ml: 'ML',
+  marathi: 'MR',
+  mr: 'MR',
+  urdu: 'UR',
+  ur: 'UR',
+  bengali: 'BN',
+  bn: 'BN',
+  gujarati: 'GU',
+  gu: 'GU',
+  punjabi: 'PA',
+  pa: 'PA',
+};
+
+export function toTranslationLanguageCode(
+  input?: string,
+  fallback: TranslationLanguageCode = 'EN',
+): TranslationLanguageCode {
+  if (!input) return fallback;
+  const trimmed = input.trim().toLowerCase();
+  if (LANGUAGE_NAME_TO_TRANSLATION_CODE[trimmed]) {
+    return LANGUAGE_NAME_TO_TRANSLATION_CODE[trimmed];
+  }
+  const upper = input.trim().toUpperCase();
+  if ((TRANSLATION_LANGUAGE_CODES as readonly string[]).includes(upper)) {
+    return upper as TranslationLanguageCode;
+  }
+  return fallback;
+}
+
 export interface VideoTranslationOverviewResponse {
   videoId: string;
+  originalLanguage?: string;
+  originalLanguageCode?: TranslationLanguageCode;
   translationEnabled: boolean;
   transcript: VideoTranscriptItem | null;
   translations: VideoTranslationItem[];

@@ -67,6 +67,18 @@ export const authController = {
     return sendSuccess(res, result, 'Email verified successfully');
   }),
 
+  resendVerification: asyncHandler(async (req: Request, res: Response) => {
+    const result = await authService.resendVerificationEmail(
+      req.auth!.userId,
+      req.body?.email,
+    );
+    return sendSuccess(
+      res,
+      result,
+      'If your account email requires verification, verification instructions have been prepared',
+    );
+  }),
+
   requestMobileOtp: asyncHandler(async (req: Request, res: Response) => {
     const result = await otpProvider.sendOtp(req.body?.phoneNumber ?? '');
     return sendSuccess(res, result, 'OTP sent');

@@ -33,52 +33,52 @@ export const ROLE_METADATA: Record<
 > = {
   COMPANY_OWNER: {
     label: 'Company Owner',
-    description: 'Manage business presence, publish company updates, and hire talent.',
+    description: 'Owns or manages a business.',
     isAdmin: false,
   },
   PROJECT_OWNER: {
     label: 'Project Owner',
-    description: 'Post business projects, review proposals, and manage project milestones.',
+    description: 'Creates and manages projects.',
     isAdmin: false,
   },
   FREELANCER: {
     label: 'Freelancer',
-    description: 'Discover business projects, submit proposals, and build client portfolios.',
+    description: 'Offers independent professional services.',
     isAdmin: false,
   },
   INFLUENCER: {
-    label: 'Influencer / Creator',
-    description: 'Share business videos, collaborate with sponsors, and earn creator rewards.',
+    label: 'Influencer',
+    description: 'Promotes businesses, brands, or opportunities through an audience.',
     isAdmin: false,
   },
   SPONSOR: {
-    label: 'Sponsor / Advertiser',
-    description: 'Launch targeted business campaigns and partner with industry creators.',
+    label: 'Sponsor',
+    description: 'Provides financial or other support to projects or campaigns.',
     isAdmin: false,
   },
   CONTENT_CREATOR: {
     label: 'Content Creator',
-    description: 'Produce business media, showcase creator portfolios, and partner with brands.',
+    description: 'Creates business-related videos and content.',
     isAdmin: false,
   },
   BRAND_ADVERTISER: {
-    label: 'Brand / Advertiser',
-    description: 'Operate an official brand presence, publish sponsorship briefs, and hire creators.',
+    label: 'Brand Advertiser',
+    description: 'Promotes a brand through advertising campaigns.',
     isAdmin: false,
   },
   SPONSORSHIP_MANAGER: {
     label: 'Sponsorship Manager',
-    description: 'Manage brand-creator negotiations, deliverables, approvals, and payouts.',
+    description: 'Coordinates sponsorship opportunities.',
     isAdmin: false,
   },
   MARKETING_PARTNER: {
     label: 'Marketing Partner',
-    description: 'Collaborate on growth campaigns, affiliate distribution, and co-marketing.',
+    description: 'Helps businesses grow through marketing activities.',
     isAdmin: false,
   },
   CAMPAIGN_MANAGER: {
     label: 'Campaign Manager',
-    description: 'Coordinate sponsorship execution, timelines, submissions, and reporting.',
+    description: 'Plans and manages promotional campaigns.',
     isAdmin: false,
   },
   SUPER_ADMIN: {
@@ -120,6 +120,10 @@ export type AuthProviderType = 'EMAIL' | 'MOBILE_OTP' | 'GOOGLE' | 'APPLE';
 export type TokenScope = 'USER' | 'ADMIN';
 
 import type { IndiaEligibilityStatus } from './phase1India';
+import type {
+  IdentityVerificationStatus,
+  PublicRoleVerificationSummary,
+} from './stage13Verification';
 
 export interface UserLocation {
   country?: string;
@@ -147,10 +151,12 @@ export interface UserProfile {
   activeRole: AccountRole;
   status: AccountStatus;
   isVerified: boolean;
+  identityVerificationStatus?: IdentityVerificationStatus;
   isEmailVerified: boolean;
   isPhoneVerified: boolean;
   onboardingCompleted: boolean;
   indiaEligibilityStatus?: IndiaEligibilityStatus;
+  roleVerifications?: PublicRoleVerificationSummary[];
   projectPublishingSuspended?: boolean;
   campaignPublishingSuspended?: boolean;
   messagingSuspended?: boolean;
@@ -266,6 +272,101 @@ export interface AdminDashboardSummary {
   };
 }
 
+export type AdminAnalyticsRange = 'today' | '7d' | '30d' | '90d' | 'custom';
+
+export interface AdminVisualAnalyticsSeriesPoint {
+  bucketKey: string;
+  label: string;
+  registrations: number;
+  publishedVideos: number;
+  uploadedVideos: number;
+  videoViewsOnCohort: number;
+  videoEngagementOnCohort: number;
+  projectsCreated: number;
+  campaignsLaunched: number;
+  newSubscriptions: number;
+  newTrials: number;
+  grossRevenuePaise: number;
+  refundedPaise: number;
+  netRevenuePaise: number;
+  capturedPaymentsCount: number;
+}
+
+export interface AdminVisualAnalyticsResponse {
+  period: {
+    range: AdminAnalyticsRange;
+    startDate: string;
+    endDate: string;
+    previousStartDate: string;
+    previousEndDate: string;
+    granularity: 'hour' | 'day' | 'week';
+  };
+  kpis: {
+    totalUsers: { allTime: number; inPeriod: number; previousPeriod: number };
+    activeUsers: { allTime: number; inPeriod: number; previousPeriod: number };
+    publishedVideos: { allTime: number; inPeriod: number; previousPeriod: number };
+    videoViews: {
+      allTimeQualifiedViews: number;
+      allTimeImpressions: number;
+      cohortViewsInPeriod: number;
+      cohortViewsPrevPeriod: number;
+      cohortLabel: string;
+    };
+    totalProjects: { allTime: number; inPeriod: number; previousPeriod: number };
+    activeOpportunities: {
+      totalAllTime: number;
+      openProjectsAllTime: number;
+      activeCampaignsAllTime: number;
+      launchedInPeriod: number;
+      launchedPrevPeriod: number;
+    };
+    activeSubscriptions: {
+      activePaidAllTime: number;
+      trialingAllTime: number;
+      activatedInPeriod: number;
+      activatedPrevPeriod: number;
+    };
+    subscriptionRevenue: {
+      grossCollectedAllTimePaise: number;
+      refundedAllTimePaise: number;
+      netRevenueAllTimePaise: number;
+      grossPeriodPaise: number;
+      refundedPeriodPaise: number;
+      netPeriodPaise: number;
+      netPrevPeriodPaise: number;
+      capturedPaymentsPeriodCount: number;
+      excludedFailedCount: number;
+      excludedFailedPaise: number;
+      excludedPendingOrAuthCount: number;
+    };
+  };
+  series: AdminVisualAnalyticsSeriesPoint[];
+  distributions: {
+    roles: Array<{ role: AccountRole; label: string; count: number }>;
+    videoStatus: {
+      published: number;
+      pendingReview: number;
+      rejected: number;
+      removed: number;
+    };
+    projectStatus: {
+      published: number;
+      inProgress: number;
+      completed: number;
+      draft: number;
+    };
+    subscriptionStatus: {
+      active: number;
+      trialing: number;
+      cancelPending: number;
+      cancelled: number;
+      pastDue: number;
+      expired: number;
+    };
+    topVideoCategories: Array<{ category: string; count: number; views: number }>;
+  };
+}
+
 export interface AdminAuditLogEntry {
   id: string;
   actorId: string;
@@ -369,3 +470,4 @@ export * from './phase5';
 export * from './phase6a';
 export * from './phase6b';
 export * from './phase6c';
+export * from './stage13Verification';

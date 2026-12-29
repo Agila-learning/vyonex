@@ -78,7 +78,7 @@ export const RolesPage: React.FC = () => {
           Role &amp; Permission Management
         </h2>
         <p className="mt-1 text-sm text-[#64748B] dark:text-slate-400">
-          Configure backend-enforced RBAC permissions for every VYONEX account role.
+          Configure backend-enforced RBAC permissions for every FIC VYONEX account role.
         </p>
       </div>
 

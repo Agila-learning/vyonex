@@ -1,10 +1,16 @@
 {
   "expo": {
-    "name": "VYONEX",
+    "name": "FIC VYONEX",
     "slug": "vyonex-user",
     "version": "0.1.0",
     "orientation": "portrait",
     "scheme": "vyonex",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFFFFF"
+    },
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
@@ -13,16 +19,17 @@
       "buildNumber": "1",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSCameraUsageDescription": "VYONEX uses the camera to record business pitch and creator videos.",
-        "NSMicrophoneUsageDescription": "VYONEX uses the microphone when recording creator videos and audio.",
-        "NSPhotoLibraryUsageDescription": "VYONEX accesses your photo library to upload profile photos, project attachments, and business videos."
+        "NSCameraUsageDescription": "FIC VYONEX uses the camera to record business pitch and creator videos.",
+        "NSMicrophoneUsageDescription": "FIC VYONEX uses the microphone when recording creator videos and audio.",
+        "NSPhotoLibraryUsageDescription": "FIC VYONEX accesses your photo library to upload profile photos, project attachments, and business videos."
       }
     },
     "android": {
       "package": "com.vyonex.user",
       "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#14213D"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FFFFFF"
       },
       "permissions": [
         "android.permission.INTERNET",

@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { ACCOUNT_ROLES, USER_ASSIGNABLE_ROLES } from '@vyonex/shared-types';
+import {
+  ACCOUNT_ROLES,
+  ROLE_VERIFICATION_EVIDENCE_TYPES,
+  ROLE_VERIFICATION_STATUSES,
+  USER_ASSIGNABLE_ROLES,
+} from '@vyonex/shared-types';
 import { allRoleSchema, userAssignableRoleSchema } from './roles';
 import { optionalHttpUrlSchema } from './url';
 
@@ -66,7 +71,11 @@ export const resetPasswordSchema = z.object({
 });
 
 export const verifyEmailSchema = z.object({
-  token: z.string().min(20, 'Verification token is required'),
+  token: z.string().trim().min(20, 'Verification token is required'),
+});
+
+export const resendVerificationSchema = z.object({
+  email: z.string().trim().email('Valid email is required').toLowerCase().optional(),
 });
 
 export const updateProfileSchema = z.object({
@@ -108,13 +117,24 @@ export const selfAssignRolesSchema = z.object({
     .max(USER_ASSIGNABLE_ROLES.length),
 });
 
-export const adminUpdateUserSchema = z.object({
-  fullName: z.string().trim().min(2).max(100).optional(),
-  status: z.enum(['ACTIVE', 'SUSPENDED', 'BLOCKED', 'PENDING_VERIFICATION']).optional(),
-  isVerified: z.boolean().optional(),
-  roles: z.array(allRoleSchema).min(1).optional(),
-  reason: z.string().trim().max(300).optional(),
-});
+export const adminUpdateUserSchema = z
+  .object({
+    fullName: z.string().trim().min(2).max(100).optional(),
+    status: z.enum(['ACTIVE', 'SUSPENDED', 'BLOCKED', 'PENDING_VERIFICATION']).optional(),
+    isVerified: z.boolean().optional(),
+    roles: z.array(allRoleSchema).min(1).optional(),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .refine(
+    (data) =>
+      data.fullName !== undefined ||
+      data.status !== undefined ||
+      data.isVerified !== undefined ||
+      data.roles !== undefined,
+    {
+      message: 'At least one editable field (fullName, status, isVerified, or roles) is required',
+    },
+  );
 
 export const paginationQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -129,6 +149,52 @@ export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 export type SwitchRoleInput = z.infer<typeof switchRoleSchema>;
 export type SelfAssignRolesInput = z.infer<typeof selfAssignRolesSchema>;
 export type AdminUpdateUserInput = z.infer<typeof adminUpdateUserSchema>;
+
+export const roleVerificationEvidenceRefSchema = z
+  .object({
+    id: z.string().trim().min(1).max(80).optional(),
+    fileName: z.string().trim().max(180).optional(),
+    mimeType: z.string().trim().max(120).optional(),
+    sizeBytes: z.number().int().min(0).max(15 * 1024 * 1024).optional(),
+    storageKey: z.string().trim().max(260).optional(),
+    externalUrl: optionalHttpUrlSchema(),
+    note: z.string().trim().max(300).optional(),
+  })
+  .refine((ref) => Boolean(ref.storageKey || ref.externalUrl), {
+    message: 'Each evidence item must provide an uploaded file reference or an external URL',
+  });
+
+export const submitRoleVerificationSchema = z.object({
+  accountRole: userAssignableRoleSchema,
+  evidenceType: z.enum(ROLE_VERIFICATION_EVIDENCE_TYPES),
+  summary: z.string().trim().min(10, 'Provide a clear summary of your verification evidence (at least 10 characters)').max(1200),
+  organizationOrHandle: z.string().trim().min(2).max(160).optional(),
+  evidenceReferences: z.array(roleVerificationEvidenceRefSchema).max(6).default([]),
+  submitForReview: z.boolean().default(true),
+});
+
+export const adminReviewRoleVerificationSchema = z
+  .object({
+    action: z.enum(['MARK_UNDER_REVIEW', 'APPROVE', 'REJECT', 'REQUEST_RESUBMISSION']),
+    reason: z.string().trim().max(600).optional(),
+  })
+  .refine(
+    (data) =>
+      data.action === 'MARK_UNDER_REVIEW' ||
+      data.action === 'APPROVE' ||
+      Boolean(data.reason && data.reason.trim().length >= 5),
+    {
+      message: 'A clear reason (at least 5 characters) is required when rejecting or requesting resubmission',
+    },
+  );
+
+export const adminListRoleVerificationsQuerySchema = paginationQuerySchema.extend({
+  accountRole: userAssignableRoleSchema.optional(),
+  status: z.enum(ROLE_VERIFICATION_STATUSES).optional(),
+});
+
+export type SubmitRoleVerificationInput = z.infer<typeof submitRoleVerificationSchema>;
+export type AdminReviewRoleVerificationInput = z.infer<typeof adminReviewRoleVerificationSchema>;
 
 export * from './phase1India';
 export * from './phase2';

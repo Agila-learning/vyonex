@@ -146,6 +146,7 @@ const notificationSchema = new Schema<NotificationDocument>(
         'REFERRAL',
         'REWARD_EXPERIENCE',
         'LEAD',
+        'ROLE_VERIFICATION',
       ],
     },
     entityId: { type: String, trim: true },

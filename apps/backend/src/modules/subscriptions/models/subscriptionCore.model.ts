@@ -125,6 +125,26 @@ subscriptionSchema.index(
   { providerSubscriptionId: 1 },
   { unique: true, partialFilterExpression: { providerSubscriptionId: { $type: 'string' } } },
 );
+subscriptionSchema.index(
+  { userId: 1, planId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: {
+        $in: [
+          'CREATED',
+          'AUTHENTICATION_PENDING',
+          'TRIALING',
+          'ACTIVE',
+          'CANCEL_PENDING',
+          'PAST_DUE',
+          'PAYMENT_FAILED',
+          'PAUSED',
+        ],
+      },
+    },
+  },
+);
 subscriptionSchema.index({ userId: 1, createdAt: -1 });
 
 export const SubscriptionModel = mongoose.model<UserSubscriptionDocument>(

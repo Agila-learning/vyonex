@@ -13,11 +13,9 @@ import { VyonexApiError } from '@vyonex/api-client';
 import { RADII, SHADOWS, VYONEX_BRAND } from '@vyonex/design-tokens';
 import { loginSchema } from '@vyonex/validation';
 import { UserAuthBackdrop, VFormContainer } from '../components/auth/MobileAuthVisuals';
-import { VButton, VInput, VSuccessBanner, useVToast } from '../components/ui';
+import { VInput, VSuccessBanner } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { getRuntimeApiBaseUrl, setRuntimeApiBaseUrl } from '../lib/api';
-import { socketManager } from '../lib/socket';
 
 interface LoginScreenProps {
   onBack: () => void;
@@ -47,7 +45,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 }) => {
   const { login } = useAuth();
   const { theme } = useTheme();
-  const { showToast } = useVToast();
 
   const [email, setEmail] = useState(() => getWebStorage()?.getItem(REMEMBER_EMAIL_KEY) ?? '');
   const [password, setPassword] = useState('');
@@ -56,18 +53,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | undefined>();
   const [passwordError, setPasswordError] = useState<string | undefined>();
-  const [serverEditorOpen, setServerEditorOpen] = useState(false);
-  const [serverUrlInput, setServerUrlInput] = useState(() => getRuntimeApiBaseUrl());
-
-  const handleSaveServerUrl = async () => {
-    const saved = await setRuntimeApiBaseUrl(serverUrlInput);
-    socketManager.disconnect();
-    setServerUrlInput(saved);
-    setServerEditorOpen(false);
-    setFeedbackMsg(null);
-    setPhase('idle');
-    showToast(`API server updated to ${saved}`, 'success');
-  };
 
   const handleLogin = async () => {
     setFeedbackMsg(null);
@@ -92,7 +77,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     }
 
     setPhase('loading');
-    setFeedbackMsg('Verifying credentials with VYONEX Security...');
+    setFeedbackMsg('Verifying credentials with FIC VYONEX Security...');
     try {
       await login(parsed.data.email, parsed.data.password);
       setPhase('success');
@@ -100,9 +85,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     } catch (err) {
       setPhase('error');
       if (err instanceof VyonexApiError) {
-        setFeedbackMsg(err.message);
+        if (err.status === 408 || err.status === 502 || err.status === 503 || err.code === 'REQUEST_TIMEOUT') {
+          setFeedbackMsg('The server is waking up or temporarily busy. Please wait a few seconds and try again.');
+        } else if (err.status === 0 || err.code === 'NETWORK_ERROR') {
+          setFeedbackMsg('Unable to connect right now. Check your internet connection and try again.');
+        } else {
+          setFeedbackMsg(err.message);
+        }
       } else {
-        setFeedbackMsg(`Cannot reach server (${getRuntimeApiBaseUrl()}). Tap "Server URL" below if your API IP changed.`);
+        setFeedbackMsg('Unable to connect right now. Check your internet connection and try again.');
       }
     }
   };
@@ -244,50 +235,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         </TouchableOpacity>
         <View style={styles.hairline} />
       </View>
-
-      <TouchableOpacity
-        onPress={() => setServerEditorOpen((v) => !v)}
-        style={{ alignSelf: 'center', paddingVertical: 4 }}
-      >
-        <Text style={{ fontSize: 11, fontWeight: '600', color: '#64748B' }}>
-          Server URL: {getRuntimeApiBaseUrl().replace('/api/v1', '')} ·{' '}
-          <Text style={{ color: '#2563EB', fontWeight: '700' }}>
-            {serverEditorOpen ? 'Hide' : 'Configure'}
-          </Text>
-        </Text>
-      </TouchableOpacity>
-
-      {serverEditorOpen && (
-        <View style={{ gap: 8, backgroundColor: '#F8FAFC', padding: 10, borderRadius: 12, borderWidth: 1, borderColor: '#DCE4F2' }}>
-          <VInput
-            label="Backend Server URL (LAN IP or HTTPS URL)"
-            placeholder="http://10.114.250.7:5000/api/v1"
-            autoCapitalize="none"
-            autoCorrect={false}
-            value={serverUrlInput}
-            onChangeText={setServerUrlInput}
-          />
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <VButton
-              title="Reset"
-              variant="outline"
-              onPress={async () => {
-                const reset = await setRuntimeApiBaseUrl('');
-                socketManager.disconnect();
-                setServerUrlInput(reset);
-                setServerEditorOpen(false);
-                showToast(`Reset to ${reset}`, 'info');
-              }}
-              style={{ flex: 1, minHeight: 38 }}
-            />
-            <VButton
-              title="Save Server"
-              onPress={() => void handleSaveServerUrl()}
-              style={{ flex: 1.4, minHeight: 38 }}
-            />
-          </View>
-        </View>
-      )}
     </UserAuthBackdrop>
   );
 };

@@ -276,7 +276,7 @@ export const entitlementService = {
         throw new ForbiddenError('Administrative permission required', 'ADMIN_ONLY_FEATURE');
       }
       throw new AppError({
-        message: entry.reason || 'Active VYONEX Premium subscription or trial required',
+        message: entry.reason || 'Active FIC VYONEX Premium subscription or trial required',
         statusCode: 402,
         code: 'SUBSCRIPTION_ENTITLEMENT_REQUIRED',
       });

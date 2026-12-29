@@ -56,6 +56,8 @@ import {
   buildSrt,
   buildWebVtt,
   cleanupTranscriptSegments,
+  getLanguageDisplayName,
+  normalizeLanguageToCode,
   normalizeSubtitleCues,
   validateSubtitleContent,
 } from './subtitleFormatter';
@@ -170,20 +172,31 @@ async function hydrateTranslationDocs(
 }
 
 async function syncVideoTranslationFlags(videoId: string): Promise<void> {
-  const ready = await VideoTranslationModel.find({
-    videoId,
-    status: 'READY',
-    isDisabledByAdmin: false,
-  }).lean();
+  const [ready, transcript] = await Promise.all([
+    VideoTranslationModel.find({
+      videoId,
+      status: 'READY',
+      isDisabledByAdmin: false,
+    }).lean(),
+    VideoTranscriptModel.findOne({ videoId }).select('originalLanguageCode segments').lean(),
+  ]);
+
+  const hasOriginalSubtitles = Boolean(transcript && (transcript.segments?.length ?? 0) > 0);
+  const subLangs = Array.from(
+    new Set([
+      ...(hasOriginalSubtitles && transcript?.originalLanguageCode
+        ? [transcript.originalLanguageCode]
+        : []),
+      ...ready.filter((r) => r.hasSubtitles).map((r) => r.targetLanguageCode),
+    ]),
+  );
 
   await VideoModel.updateOne(
     { _id: videoId },
     {
       $set: {
-        translationEnabled: ready.length > 0,
-        availableSubtitleLanguages: ready
-          .filter((r) => r.hasSubtitles)
-          .map((r) => r.targetLanguageCode),
+        translationEnabled: ready.length > 0 || hasOriginalSubtitles,
+        availableSubtitleLanguages: subLangs,
         availableAudioLanguages: ready
           .filter((r) => r.hasDubbedAudio)
           .map((r) => r.targetLanguageCode),
@@ -264,10 +277,27 @@ export const videoTranslationService = {
     }
 
     const langMap = new Map(cfg.languages.map((l) => [l.code, l]));
-    const uniqueSubTargets = Array.from(new Set(input.targetSubtitleLanguages));
-    const uniqueAudioTargets = input.generateDubbedAudio
+    const explicitSourceCode = !input.autoDetectLanguage
+      ? input.sourceLanguageCode ?? normalizeLanguageToCode(video.originalLanguage, 'EN')
+      : input.sourceLanguageCode;
+
+    let uniqueSubTargets = Array.from(new Set(input.targetSubtitleLanguages));
+    let uniqueAudioTargets = input.generateDubbedAudio
       ? Array.from(new Set(input.targetAudioLanguages))
       : [];
+
+    if (explicitSourceCode) {
+      uniqueSubTargets = uniqueSubTargets.filter((code) => code !== explicitSourceCode);
+      uniqueAudioTargets = uniqueAudioTargets.filter((code) => code !== explicitSourceCode);
+
+      if (uniqueSubTargets.length === 0 && uniqueAudioTargets.length === 0) {
+        const langName = getLanguageDisplayName(explicitSourceCode);
+        throw new BadRequestError(
+          `${langName} (${explicitSourceCode}) is already the video's original language. Select another target language.`,
+          'SAME_LANGUAGE_TRANSLATION_NOT_REQUIRED',
+        );
+      }
+    }
 
     for (const code of uniqueSubTargets) {
       const meta = langMap.get(code);
@@ -359,6 +389,8 @@ export const videoTranslationService = {
 
     return {
       videoId: video._id.toString(),
+      originalLanguage: video.originalLanguage,
+      originalLanguageCode: normalizeLanguageToCode(video.originalLanguage, 'EN'),
       translationEnabled: Boolean(video.translationEnabled),
       transcript: transcriptDoc ? toTranscriptDTO(transcriptDoc) : null,
       translations: await hydrateTranslationDocs(translationDocs),
@@ -729,6 +761,32 @@ export const videoTranslationService = {
     const { isOwner, isAdmin } = await assertCanAccessVideoAssets(videoId, viewer);
     const tr = await VideoTranslationModel.findOne({ videoId, targetLanguageCode: languageCode });
     if (!tr || (!isOwner && !isAdmin && (tr.status !== 'READY' || tr.isDisabledByAdmin))) {
+      // Serve original-language subtitles directly from the preserved transcript when requested
+      const transcript = await VideoTranscriptModel.findOne({ videoId }).lean();
+      if (
+        transcript &&
+        transcript.segments.length > 0 &&
+        transcript.originalLanguageCode === languageCode
+      ) {
+        const cfg = await ensureDefaultTranslationConfig();
+        const langMeta = cfg.languages.find((l) => l.code === languageCode);
+        const rtl = Boolean(langMeta?.rtl);
+        const cueInput = transcript.segments.map((s) => ({
+          startMs: s.startMs,
+          endMs: s.endMs,
+          text: s.text,
+        }));
+        const built = format === 'SRT' ? buildSrt(cueInput, rtl) : buildWebVtt(cueInput, rtl);
+        return {
+          languageCode,
+          rtl,
+          aiGeneratedLabel: 'Original spoken transcript',
+          provenance: 'AI_GENERATED',
+          format,
+          content: built.content,
+          cues: built.cues,
+        };
+      }
       throw new NotFoundError('Subtitle track unavailable', 'SUBTITLE_NOT_FOUND');
     }
 

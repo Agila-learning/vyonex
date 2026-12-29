@@ -18,6 +18,7 @@ export interface SubscriptionPaymentDocument extends Document {
   providerSubscriptionId?: string;
   amountPaise: number;
   refundedAmountPaise: number;
+  processedRefundIds: string[];
   currency: 'INR';
   status: SubscriptionPaymentStatus;
   paymentMethodCategory: PaymentMethodCategory;
@@ -44,6 +45,7 @@ const subscriptionPaymentSchema = new Schema<SubscriptionPaymentDocument>(
     providerSubscriptionId: { type: String, trim: true, index: true },
     amountPaise: { type: Number, required: true, min: 0 },
     refundedAmountPaise: { type: Number, default: 0, min: 0 },
+    processedRefundIds: { type: [String], default: [] },
     currency: { type: String, enum: ['INR'], default: 'INR' },
     status: { type: String, enum: SUBSCRIPTION_PAYMENT_STATUSES, required: true, index: true },
     paymentMethodCategory: {

@@ -1,10 +1,16 @@
 {
   "expo": {
-    "name": "VYONEX Admin",
+    "name": "FIC VYONEX Admin",
     "slug": "vyonex-admin",
     "version": "0.1.0",
     "orientation": "portrait",
     "scheme": "vyonex-admin",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFFFFF"
+    },
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
@@ -19,7 +25,8 @@
       "package": "com.vyonex.admin",
       "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#14213D"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FFFFFF"
       },
       "permissions": [
         "android.permission.INTERNET"

@@ -135,7 +135,7 @@ export const SubscriptionHubScreen: React.FC<SubscriptionHubScreenProps> = ({
         <VHeader title="Membership" onBack={onBack} />
         <VHeroBanner
           tone="brand"
-          eyebrow="VYONEX PREMIUM MEMBERSHIP"
+          eyebrow="FIC VYONEX PREMIUM MEMBERSHIP"
           title="₹149 / month"
           subtitle="7-day free trial · UPI AutoPay & recurring mandates · Unlock Pro Analytics & AI Audio Dubbing."
           icon="diamond-outline"
@@ -171,10 +171,10 @@ export const SubscriptionHubScreen: React.FC<SubscriptionHubScreenProps> = ({
               <VBadge label="RENEWAL REQUIRED" tone="warning" />
             </View>
             <Text style={{ color: theme.textSecondary, fontSize: 13, lineHeight: 19 }}>
-              Your VYONEX Premium entitlement period has ended. Your existing profile, videos,
+              Your FIC VYONEX Premium entitlement period has ended. Your existing profile, videos,
               projects, and messages remain preserved. Renew at ₹149/month to restore full access.
             </Text>
-            <VButton title="Renew VYONEX Premium (₹149/mo)" onPress={onOpenCheckout} />
+            <VButton title="Renew FIC VYONEX Premium (₹149/mo)" onPress={onOpenCheckout} />
           </VCard>
         )}
 
@@ -208,7 +208,7 @@ export const SubscriptionHubScreen: React.FC<SubscriptionHubScreenProps> = ({
                 ACCOUNT MEMBERSHIP
               </Text>
               <Text style={[styles.heroTitle, { color: theme.textPrimary }]}>
-                {subscription?.planName ?? primaryPlan?.name ?? 'VYONEX Premium'}
+                {subscription?.planName ?? primaryPlan?.name ?? 'FIC VYONEX Premium'}
               </Text>
               <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
                 {formatInrFromPaise(
@@ -340,7 +340,7 @@ export const SubscriptionHubScreen: React.FC<SubscriptionHubScreenProps> = ({
         {/* Configurable Premium Benefits */}
         <VCard style={{ gap: 10 }}>
           <Text style={[styles.title, { color: theme.textPrimary }]}>
-            Included VYONEX Premium Benefits
+            Included FIC VYONEX Premium Benefits
           </Text>
           {benefits.length === 0 ? (
             <VEmptyState

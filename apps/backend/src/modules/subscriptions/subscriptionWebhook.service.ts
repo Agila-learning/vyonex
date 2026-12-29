@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { PaymentMethodCategory } from '@vyonex/shared-types';
-import { BadRequestError } from '../../common/errors/AppError';
+import { BadRequestError, ConflictError } from '../../common/errors/AppError';
 import { logger } from '../../config/logger';
 import { notificationService } from '../notifications/notification.service';
 import { projectPaymentService } from '../projects/services/projectPayment.service';
@@ -18,10 +18,13 @@ import {
   getRazorpayGateway,
   verifyRazorpayWebhookSignature,
 } from './razorpayClient';
+import { verifySubscriptionCustomerOwnership } from './subscriptionCustomer.service';
 import {
+  applyIdempotentPaymentRefund,
   createInvoiceForCapturedPayment,
   getOrCreateSubscriptionConfig,
   recordSubscriptionHistory,
+  revokeSubscriptionEntitlementOnFullRefund,
 } from './subscription.service';
 
 function mapGatewayMethod(method?: string): PaymentMethodCategory {
@@ -58,6 +61,7 @@ interface RazorpayWebhookPayload {
         token_id?: string;
         invoice_id?: string;
         order_id?: string;
+        customer_id?: string;
         error_code?: string;
         error_description?: string;
       };
@@ -67,6 +71,7 @@ interface RazorpayWebhookPayload {
         id: string;
         payment_id: string;
         amount: number;
+        currency?: string;
         status?: string;
       };
     };
@@ -204,6 +209,22 @@ export const subscriptionWebhookService = {
       if (sub) {
         const userId = sub.userId.toString();
         const prevStatus = sub.status;
+        let shouldPersistSubUpdate = true;
+
+        const { verifiedCustomerId } = await verifySubscriptionCustomerOwnership({
+          userId,
+          subscriptionId: sub._id,
+          currentStatus: prevStatus,
+          storedSubCustomerId: sub.providerCustomerId,
+          incomingSubCustomerId: subEntity?.customer_id,
+          incomingPayCustomerId: payEntity?.customer_id,
+          providerSubscriptionId: sub.providerSubscriptionId,
+          source: 'WEBHOOK',
+        });
+
+        if (verifiedCustomerId && sub.providerCustomerId !== verifiedCustomerId) {
+          sub.providerCustomerId = verifiedCustomerId;
+        }
 
         if (eventName === 'subscription.authenticated') {
           if (payEntity?.token_id) {
@@ -258,8 +279,8 @@ export const subscriptionWebhookService = {
           await notificationService.notify({
             recipientId: userId,
             type: 'SUBSCRIPTION_ACTIVATED',
-            title: 'VYONEX Premium Active',
-            message: `Your VYONEX Premium membership is now active through ${sub.currentPeriodEnd.toUTCString()}.`,
+            title: 'FIC VYONEX Premium Active',
+            message: `Your FIC VYONEX Premium membership is now active through ${sub.currentPeriodEnd.toUTCString()}.`,
             entityType: 'SUBSCRIPTION',
             entityId: sub._id.toString(),
             idempotencyKey: `wh_sub_act:${eventId}`,
@@ -396,80 +417,210 @@ export const subscriptionWebhookService = {
             recipientId: userId,
             type: 'SUBSCRIPTION_EXPIRED',
             title: 'Subscription Term Completed',
-            message: 'Your billing term completed. Renew anytime to keep VYONEX Premium benefits.',
+            message: 'Your billing term completed. Renew anytime to keep FIC VYONEX Premium benefits.',
             entityType: 'SUBSCRIPTION',
             entityId: sub._id.toString(),
             idempotencyKey: `wh_completed:${eventId}`,
           });
         } else if (eventName === 'token.cancelled') {
-          sub.mandateStatus = 'REVOKED';
-          await SubscriptionMandateModel.updateMany(
-            { subscriptionId: sub._id },
-            { $set: { status: 'REVOKED', revokedAt: now } },
-          );
-          await notificationService.notify({
-            recipientId: userId,
-            type: 'MANDATE_REVOKED',
-            title: 'Recurring Mandate Revoked',
-            message: 'Your UPI AutoPay / card mandate was cancelled with your bank. Update your payment method to continue renewals.',
-            entityType: 'SUBSCRIPTION_MANDATE',
-            entityId: sub._id.toString(),
-            idempotencyKey: `wh_token_revoked:${eventId}`,
-          });
+          let tokenOwnershipValid = true;
+          if (tokenEntity?.id) {
+            const matchedMandate = await SubscriptionMandateModel.findOne({
+              providerTokenId: tokenEntity.id,
+            }).lean();
+            if (matchedMandate && matchedMandate.subscriptionId.toString() !== sub._id.toString()) {
+              tokenOwnershipValid = false;
+            }
+          }
+          if (
+            subEntity?.customer_id &&
+            sub.providerCustomerId &&
+            subEntity.customer_id !== sub.providerCustomerId
+          ) {
+            tokenOwnershipValid = false;
+          }
+
+          if (!tokenOwnershipValid) {
+            shouldPersistSubUpdate = false;
+          } else {
+            sub.mandateStatus = 'REVOKED';
+            await SubscriptionMandateModel.updateMany(
+              tokenEntity?.id
+                ? { subscriptionId: sub._id, $or: [{ providerTokenId: tokenEntity.id }, { providerTokenId: { $exists: false } }] }
+                : { subscriptionId: sub._id },
+              {
+                $set: {
+                  status: 'REVOKED',
+                  revokedAt: now,
+                  failureReason: 'Mandate revoked at bank/provider',
+                },
+              },
+            );
+
+            // Never leave subscription ACTIVE after recurring authorization is revoked:
+            // keep CANCEL_PENDING with paid entitlement until currentPeriodEnd if already paid, otherwise CANCELLED.
+            if (!['CANCELLED', 'EXPIRED', 'SUSPENDED'].includes(prevStatus)) {
+              if (sub.currentPeriodEnd && sub.currentPeriodEnd > now) {
+                sub.status = 'CANCEL_PENDING';
+                sub.cancelAtCycleEnd = true;
+                sub.cancelledAt = sub.cancelledAt ?? now;
+                sub.entitlementExpiresAt = sub.currentPeriodEnd;
+                sub.gracePeriodEndsAt = undefined;
+                sub.cancellationReason =
+                  sub.cancellationReason || 'Recurring AutoPay mandate revoked at bank/provider';
+              } else {
+                sub.status = 'CANCELLED';
+                sub.cancelledAt = sub.cancelledAt ?? now;
+                sub.entitlementExpiresAt = now;
+                sub.gracePeriodEndsAt = undefined;
+                sub.cancellationReason =
+                  sub.cancellationReason || 'Recurring AutoPay mandate revoked at bank/provider';
+              }
+            }
+
+            await notificationService.notify({
+              recipientId: userId,
+              type: 'MANDATE_REVOKED',
+              title: 'Recurring Mandate Revoked',
+              message:
+                sub.status === 'CANCEL_PENDING'
+                  ? `Your UPI AutoPay / card mandate was revoked. Paid access continues until ${sub.entitlementExpiresAt?.toUTCString()}, after which renewal will stop.`
+                  : 'Your UPI AutoPay / card mandate was cancelled with your bank. Update your payment method to continue renewals.',
+              entityType: 'SUBSCRIPTION_MANDATE',
+              entityId: sub._id.toString(),
+              idempotencyKey: `wh_token_revoked:${eventId}`,
+            });
+          }
         }
 
-        if (!sub.lastWebhookEventAt || eventCreatedAt >= sub.lastWebhookEventAt) {
-          sub.lastWebhookEventAt = eventCreatedAt;
-        }
-        await sub.save();
+        if (shouldPersistSubUpdate) {
+          if (!sub.lastWebhookEventAt || eventCreatedAt >= sub.lastWebhookEventAt) {
+            sub.lastWebhookEventAt = eventCreatedAt;
+          }
+          await sub.save();
 
-        if (prevStatus !== sub.status) {
-          await recordSubscriptionHistory({
-            subscriptionId: sub._id,
-            userId,
-            fromStatus: prevStatus,
-            toStatus: sub.status,
-            reason: `Webhook processed: ${eventName}`,
-            actorType: 'WEBHOOK',
-            metadata: { eventId },
-          });
+          if (prevStatus !== sub.status) {
+            await recordSubscriptionHistory({
+              subscriptionId: sub._id,
+              userId,
+              fromStatus: prevStatus,
+              toStatus: sub.status,
+              reason: `Webhook processed: ${eventName}`,
+              actorType: 'WEBHOOK',
+              metadata: { eventId },
+            });
+          }
         }
       }
 
+      let ignoredDuplicateRefund = false;
       if (eventName === 'refund.processed' && refundEntity) {
-        const payDoc = await SubscriptionPaymentModel.findOne({
-          providerPaymentId: refundEntity.payment_id,
-        });
-        if (payDoc) {
-          const newRefunded = Math.min(
-            payDoc.amountPaise,
-            payDoc.refundedAmountPaise + (refundEntity.amount || 0),
-          );
-          payDoc.refundedAmountPaise = newRefunded;
-          payDoc.status = newRefunded >= payDoc.amountPaise ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
-          await payDoc.save();
+        const refundId = refundEntity.id?.trim();
+        const paymentRefId = refundEntity.payment_id?.trim();
+        const refundStatus = refundEntity.status?.trim().toLowerCase();
+        const refundAmount = refundEntity.amount;
+        const refundCurrency = refundEntity.currency?.trim().toUpperCase();
 
-          await SubscriptionRefundModel.updateOne(
-            { paymentId: payDoc._id, status: { $in: ['REQUESTED', 'APPROVED', 'PROCESSING'] } },
-            {
-              $set: {
-                providerRefundId: refundEntity.id,
-                status: 'PROCESSED',
-                processedAt: now,
-              },
-            },
-          );
+        const validRefundPayload =
+          Boolean(refundId) &&
+          Boolean(paymentRefId) &&
+          Number.isInteger(refundAmount) &&
+          refundAmount > 0 &&
+          (!refundStatus || refundStatus === 'processed');
 
-          await notificationService.notify({
-            recipientId: payDoc.userId.toString(),
-            type: 'REFUND_COMPLETED',
-            title: 'Refund Processed',
-            message: `Refund of INR ${((refundEntity.amount || 0) / 100).toFixed(2)} processed (${refundEntity.id}).`,
-            entityType: 'SUBSCRIPTION_REFUND',
-            entityId: payDoc._id.toString(),
-            idempotencyKey: `wh_refund:${refundEntity.id}`,
+        if (validRefundPayload) {
+          const payDoc = await SubscriptionPaymentModel.findOne({
+            providerPaymentId: paymentRefId,
           });
+          if (
+            payDoc &&
+            (!refundCurrency || refundCurrency === payDoc.currency.toUpperCase())
+          ) {
+            const [subExists, linkedRefundDoc] = await Promise.all([
+              SubscriptionModel.exists({ _id: payDoc.subscriptionId, userId: payDoc.userId }),
+              SubscriptionRefundModel.findOne({ providerRefundId: refundId }).lean(),
+            ]);
+
+            const validAssociation =
+              Boolean(subExists) &&
+              (!linkedRefundDoc ||
+                (linkedRefundDoc.paymentId.toString() === payDoc._id.toString() &&
+                  linkedRefundDoc.userId.toString() === payDoc.userId.toString()));
+
+            if (validAssociation) {
+              const {
+                applied,
+                reason: refundReason,
+                payment: updatedPay,
+              } = await applyIdempotentPaymentRefund({
+                paymentId: payDoc._id,
+                providerRefundId: refundId,
+                amountPaise: refundAmount,
+              });
+
+              if (applied) {
+                if (
+                  updatedPay &&
+                  updatedPay.status === 'REFUNDED' &&
+                  !updatedPay.isAuthorizationCharge
+                ) {
+                  await revokeSubscriptionEntitlementOnFullRefund({
+                    payment: updatedPay,
+                    providerRefundId: refundId,
+                    actorType: 'WEBHOOK',
+                  });
+                }
+
+                const updatedByProviderRef = await SubscriptionRefundModel.findOneAndUpdate(
+                  { providerRefundId: refundId, paymentId: payDoc._id },
+                  { $set: { status: 'PROCESSED', processedAt: now } },
+                  { new: true },
+                );
+                if (!updatedByProviderRef) {
+                  await SubscriptionRefundModel.findOneAndUpdate(
+                    {
+                      paymentId: payDoc._id,
+                      userId: payDoc.userId,
+                      status: { $in: ['REQUESTED', 'APPROVED', 'PROCESSING'] },
+                      $or: [{ providerRefundId: { $exists: false } }, { providerRefundId: null }],
+                    },
+                    {
+                      $set: {
+                        providerRefundId: refundId,
+                        status: 'PROCESSED',
+                        processedAt: now,
+                      },
+                    },
+                    { new: true },
+                  );
+                }
+
+                await notificationService.notify({
+                  recipientId: payDoc.userId.toString(),
+                  type: 'REFUND_COMPLETED',
+                  title: 'Refund Processed',
+                  message: `Refund of INR ${(refundAmount / 100).toFixed(2)} processed (${refundId}).`,
+                  entityType: 'SUBSCRIPTION_REFUND',
+                  entityId: payDoc._id.toString(),
+                  idempotencyKey: `wh_refund:${refundId}`,
+                });
+              } else if (refundReason === 'DUPLICATE_REFUND') {
+                ignoredDuplicateRefund = true;
+              } else if (refundReason === 'OVER_LIMIT') {
+                throw new ConflictError(
+                  'Refund amount exceeds remaining refundable payment balance',
+                  'REFUND_OVER_LIMIT',
+                );
+              }
+            }
+          }
         }
+      }
+
+      if (ignoredDuplicateRefund) {
+        eventDoc.processingStatus = 'IGNORED_DUPLICATE';
+        await eventDoc.save();
+        return { accepted: true, status: 'IGNORED_DUPLICATE', eventId };
       }
 
       eventDoc.processingStatus = 'PROCESSED';

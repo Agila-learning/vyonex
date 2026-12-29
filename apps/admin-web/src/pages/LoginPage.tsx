@@ -70,7 +70,7 @@ export const LoginPage: React.FC = () => {
         }
         setFeedback(err.message);
       } else {
-        setFeedback('Failed to fetch — verify backend API server is running on port 5000.');
+        setFeedback('Unable to connect right now. Check your internet connection and try again.');
       }
     }
   };
@@ -79,7 +79,7 @@ export const LoginPage: React.FC = () => {
     <AdminAuthShell>
       <div className="text-center">
         <h2 className="font-heading text-[24px] font-extrabold tracking-tight text-[#111E3C]">
-          VYONEX Super Admin
+          FIC VYONEX Super Admin
         </h2>
         <p className="mt-1 text-sm font-medium text-[#64748B]">Access your admin dashboard</p>
       </div>

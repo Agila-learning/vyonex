@@ -200,7 +200,7 @@ export const SubscriptionCheckoutScreen: React.FC<{
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.scroll}>
         <VHeader
-          title="Subscribe to VYONEX Premium"
+          title="Subscribe to FIC VYONEX Premium"
           subtitle="₹149/month · Razorpay Recurring Mandate"
           onBack={onBack}
         />
@@ -258,7 +258,7 @@ export const SubscriptionCheckoutScreen: React.FC<{
                   ? `Your 7-day free trial is active until ${new Date(trial.expiresAt).toUTCString()}. If you authorize your mandate now, the first monthly charge of ${formatInrFromPaise(selectedPlan?.amountPaise ?? 14900)} is scheduled after your trial expires.`
                   : trial?.isEligible
                   ? `Eligible accounts receive a ${selectedPlan?.trialDays ?? 7}-day trial before the first ₹149/month recurring debit.`
-                  : `Your account has already used its one-time free trial. Authorizing the mandate schedules your ₹149/month VYONEX Premium subscription immediately.`}
+                  : `Your account has already used its one-time free trial. Authorizing the mandate schedules your ₹149/month FIC VYONEX Premium subscription immediately.`}
               </Text>
               <Text style={{ color: theme.textMuted, fontSize: 12 }}>
                 Authorization steps never activate membership on client callbacks alone—only server-verified Razorpay signatures and webhook events update your entitlement.
@@ -397,12 +397,12 @@ export const SubscriptionCheckoutScreen: React.FC<{
           <VCard style={{ gap: 12, borderColor: '#059669', borderWidth: 1 }}>
             <View style={styles.rowBetween}>
               <Text style={[styles.title, { color: '#059669' }]}>
-                VYONEX Premium Confirmed
+                FIC VYONEX Premium Confirmed
               </Text>
               <VBadge label={existingSub?.status ?? 'ACTIVE'} tone="cyan" />
             </View>
             <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
-              Your mandate and subscription status have been verified by the backend. Enjoy full access to VYONEX Premium features across all your roles.
+              Your mandate and subscription status have been verified by the backend. Enjoy full access to FIC VYONEX Premium features across all your roles.
             </Text>
             <VButton title="Go to Subscription Dashboard" onPress={onCompleted} />
           </VCard>

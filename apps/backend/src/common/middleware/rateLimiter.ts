@@ -50,3 +50,20 @@ export function createAiTranslationRateLimiter() {
     },
   });
 }
+
+export function createVerificationResendRateLimiter() {
+  const windowMs = Number(process.env.VERIFICATION_RESEND_WINDOW_MS ?? 15 * 60 * 1000);
+  const max = Number(process.env.VERIFICATION_RESEND_MAX_REQUESTS ?? 5);
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.auth?.userId ?? req.ip ?? 'anon',
+    message: {
+      success: false,
+      code: 'VERIFICATION_RESEND_RATE_LIMITED',
+      message: 'Too many verification email requests. Please wait before requesting another link.',
+    },
+  });
+}

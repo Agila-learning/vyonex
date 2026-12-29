@@ -1,7 +1,10 @@
+import { ACCOUNT_ROLES } from '@vyonex/shared-types';
 import { BadRequestError, NotFoundError } from '../../common/errors/AppError';
+import { AdminAuditLogModel } from '../admin/adminAuditLog.model';
 import { RefreshTokenModel } from '../auth/refreshToken.model';
 import { NotificationModel } from '../notifications/notification.model';
 import { ProfileModel } from '../profiles/profile.model';
+import { RoleVerificationModel } from '../roleVerifications/roleVerification.model';
 import { ProjectModel } from '../projects/models/project.model';
 import {
   RewardRedemptionModel,
@@ -15,6 +18,7 @@ import {
   SubscriptionPaymentModel,
 } from '../subscriptions/models/billingAndEvents.model';
 import { SubscriptionModel } from '../subscriptions/models/subscriptionCore.model';
+import { cancelUserSubscriptionsForAccountDeletion } from '../subscriptions/subscription.service';
 import { VideoModel } from '../videos/video.model';
 import { UserModel } from './user.model';
 
@@ -33,7 +37,7 @@ export const privacyService = {
       legalReviewNotice:
         'Platform policy drafts align with operational workflows and Indian DPDP principles; obtain formal legal sign-off before public launch.',
       subscriptionTerms:
-        'VYONEX Premium is ₹149/month (14900 paise INR) with an eligible 7-day trial, recurring mandate disclosure, and access retention until paid cycle expiry upon cancellation.',
+        'FIC VYONEX Premium is ₹149/month (14900 paise INR) with an eligible 7-day trial, recurring mandate disclosure, and access retention until paid cycle expiry upon cancellation.',
       aiDisclosure:
         'Uploaded videos may optionally be processed for transcription, multilingual translation, and synthetic AI audio dubbing with explicit creator/user opt-in and visible AI-generated attribution.',
       dataRetention:
@@ -134,17 +138,28 @@ export const privacyService = {
     };
   },
 
-  async requestAccountDeletion(userId: string, reason?: string) {
+  async requestAccountDeletion(userId: string, reason?: string, ipAddress?: string) {
     const user = await UserModel.findById(userId);
     if (!user) throw new NotFoundError('User not found', 'USER_NOT_FOUND');
+
+    if (user.roles.includes(ACCOUNT_ROLES.SUPER_ADMIN)) {
+      throw new BadRequestError(
+        'Super Admin accounts cannot be deleted or blocked through self-service account deletion',
+        'SELF_MODIFICATION_BLOCKED',
+      );
+    }
+
+    // Cancel active provider recurring billing and revoke active trials/mandates before finalizing deletion.
+    // Any gateway failure bubbles up so recurring charges are not silently abandoned and deletion can be retried.
+    await cancelUserSubscriptionsForAccountDeletion(userId);
 
     const now = new Date();
     const scheduledAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
     // Immediately revoke all sessions, anonymize public bio/phone while keeping financial/audit compliance keys
     user.status = 'BLOCKED';
-    user.deletionRequestedAt = now;
-    user.deletionScheduledAt = scheduledAt;
+    user.deletionRequestedAt = user.deletionRequestedAt ?? now;
+    user.deletionScheduledAt = user.deletionScheduledAt ?? scheduledAt;
     user.bio = reason ? `[Account deletion requested]` : '[Account deletion requested]';
     user.website = undefined;
     await user.save();
@@ -153,6 +168,21 @@ export const privacyService = {
       { userId: user._id, revokedAt: { $exists: false } },
       { $set: { revokedAt: now, revokedReason: 'ACCOUNT_DELETION_REQUESTED' } },
     );
+
+    await AdminAuditLogModel.create({
+      actorId: user._id,
+      actorEmail: 'self-service@privacy.vyonex.local',
+      action: 'USER_ACCOUNT_DELETION_REQUESTED',
+      targetType: 'USER',
+      targetId: user._id.toString(),
+      metadata: {
+        reasonProvided: Boolean(reason && reason.trim().length > 0),
+        deletionRequestedAt: user.deletionRequestedAt.toISOString(),
+        deletionScheduledAt: user.deletionScheduledAt.toISOString(),
+        status: user.status,
+      },
+      ...(ipAddress ? { ipAddress } : {}),
+    });
 
     return {
       requested: true,
@@ -176,7 +206,7 @@ export const privacyService = {
     let anonymizedCount = 0;
     for (const u of dueUsers) {
       const uid = u._id.toString();
-      await UserModel.updateOne(
+      const userUpdate = await UserModel.updateOne(
         { _id: u._id, privacyAnonymizedAt: { $exists: false } },
         {
           $set: {
@@ -192,9 +222,13 @@ export const privacyService = {
             avatarUrl: 1,
             website: 1,
             businessName: 1,
+            location: 1,
           },
         },
       );
+      if (userUpdate.modifiedCount === 0) {
+        continue;
+      }
       await ProfileModel.updateOne(
         { userId: u._id },
         {
@@ -210,6 +244,31 @@ export const privacyService = {
           },
         },
       );
+      await RoleVerificationModel.updateMany(
+        { userId: u._id },
+        {
+          $set: {
+            summary: '[Anonymized after DPDP deletion period]',
+            evidenceReferences: [],
+          },
+          $unset: {
+            organizationOrHandle: 1,
+            auditMetadata: 1,
+          },
+        },
+      );
+      await AdminAuditLogModel.create({
+        actorId: u._id,
+        actorEmail: 'dpdp-anonymizer@privacy.vyonex.local',
+        action: 'USER_ACCOUNT_ANONYMIZED',
+        targetType: 'USER',
+        targetId: uid,
+        metadata: {
+          anonymizedAt: now.toISOString(),
+          locationCleared: true,
+          trigger: 'SCHEDULED_DPDP_ANONYMIZATION',
+        },
+      });
       anonymizedCount += 1;
     }
     return anonymizedCount;

@@ -1,31 +1,14 @@
 import React from 'react';
 import { Settings, ShieldCheck, TrendingUp } from 'lucide-react';
 import { VYONEX_BRAND } from '@vyonex/design-tokens';
+import ficLogo from '../../assets/fic-vyonex-logo.png';
 
 export const VyonexVLogoMark: React.FC<{ className?: string }> = ({ className = 'h-10 w-10' }) => (
-  <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
-    <defs>
-      <linearGradient id="vyLogoBlue" x1="8" y1="8" x2="34" y2="56" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#3B8BFF" />
-        <stop offset="100%" stopColor="#1250D2" />
-      </linearGradient>
-      <linearGradient id="vyLogoGold" x1="56" y1="10" x2="28" y2="56" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#FCE085" />
-        <stop offset="55%" stopColor="#F2BC46" />
-        <stop offset="100%" stopColor="#DA9324" />
-      </linearGradient>
-    </defs>
-    {/* Left Royal Blue Wing */}
-    <path
-      d="M11 13.5C10 11 11.8 8.5 14.5 8.5H23.2C25 8.5 26.6 9.6 27.3 11.3L36.2 35.5L31.4 49.5C30.4 52.4 26.3 52.4 25.1 49.6L11 13.5Z"
-      fill="url(#vyLogoBlue)"
-    />
-    {/* Right Warm Gold Wing */}
-    <path
-      d="M40.4 11.3C41.1 9.6 42.7 8.5 44.5 8.5H52.5C55.2 8.5 57 11.2 55.9 13.7L36.8 52.2C35.4 55 31.3 55 29.9 52.2L27.5 47.4L40.4 11.3Z"
-      fill="url(#vyLogoGold)"
-    />
-  </svg>
+  <img
+    src={ficLogo}
+    alt="FIC VYONEX Logo"
+    className={`rounded-xl bg-white object-contain p-0.5 ${className}`}
+  />
 );
 
 const AdminHeroIllustration: React.FC = () => (
@@ -385,7 +368,7 @@ export const AdminAuthShell: React.FC<AdminAuthShellProps> = ({ children }) => {
             {children}
 
             <p className="mt-6 text-center text-[11px] font-semibold tracking-wide text-[#64748B]">
-              VYONEX Admin Portal
+              FIC VYONEX Admin Portal
             </p>
           </div>
         </div>

@@ -15,7 +15,11 @@ import {
   UserProfile,
 } from '@vyonex/shared-types';
 import { NotFoundError } from '../../../common/errors/AppError';
-import { adminService, AuditActor } from '../../admin/admin.service';
+import {
+  adminService,
+  assertNotSelfTargetedPrivilegeChange,
+  AuditActor,
+} from '../../admin/admin.service';
 import { notificationService } from '../../notifications/notification.service';
 import { UserModel } from '../../users/user.model';
 import { toUserProfileDTO } from '../../users/user.types';
@@ -463,6 +467,13 @@ export const sponsorshipAdminService = {
   ): Promise<UserProfile> {
     const user = await UserModel.findById(userId);
     if (!user) throw new NotFoundError('User not found', 'USER_NOT_FOUND');
+
+    assertNotSelfTargetedPrivilegeChange(
+      actor,
+      user._id.toString(),
+      suspended,
+      'campaign publishing privileges',
+    );
 
     user.campaignPublishingSuspended = suspended;
     await user.save();

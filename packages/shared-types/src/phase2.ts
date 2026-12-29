@@ -1,5 +1,9 @@
 import { AccountRole, UserLocation } from './index';
 import type {
+  IdentityVerificationStatus,
+  PublicRoleVerificationSummary,
+} from './stage13Verification';
+import type {
   BusinessCategoryItem,
   BusinessOperatingAddress,
   BusinessProfileType,
@@ -125,6 +129,8 @@ export interface ProfessionalProfile {
   roles: AccountRole[];
   activeRole: AccountRole;
   isVerified: boolean;
+  identityVerificationStatus?: IdentityVerificationStatus;
+  roleVerifications?: PublicRoleVerificationSummary[];
   businessProfileType?: BusinessProfileType;
   businessCategorySlug?: string;
   businessSubcategory?: string;
@@ -467,7 +473,8 @@ export interface NotificationItem {
     | 'REWARD_ACHIEVEMENT'
     | 'REFERRAL'
     | 'REWARD_EXPERIENCE'
-    | 'LEAD';
+    | 'LEAD'
+    | 'ROLE_VERIFICATION';
   entityId?: string;
   isRead: boolean;
   readAt?: string;

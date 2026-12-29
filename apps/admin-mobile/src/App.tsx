@@ -1,34 +1,55 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
-import { NavigationContainer } from '@react-navigation/native';
+import { createNavigationContainerRef, NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
-import { AdminApprovalsScreen } from './screens/AdminApprovalsScreen';
 import {
-  AdminNotificationsScreen,
-  AdminSettingsScreen,
-} from './screens/AdminAuxScreens';
+  AdminNotificationTarget,
+  subscribeAdminNotificationTaps,
+} from './lib/pushNotifications';
 import { AdminDashboardScreen } from './screens/AdminDashboardScreen';
+import {
+  AdminModerationHubScreen,
+  AdminMoreHubScreen,
+} from './screens/AdminHubScreens';
 import { AdminLoginScreen } from './screens/AdminLoginScreen';
-import { AdminMessagesScreen } from './screens/AdminMessagesScreen';
-import { AdminPlatformScreen } from './screens/AdminPlatformScreen';
-import { AdminProjectsScreen } from './screens/AdminProjectsScreen';
-import { AdminLeadsScreen } from './screens/AdminLeadsScreen';
-import { AdminSponsorshipsScreen } from './screens/AdminSponsorshipsScreen';
-import { AdminSubscriptionsScreen } from './screens/AdminSubscriptionsScreen';
-import { AdminTranslationsScreen } from './screens/AdminTranslationsScreen';
-import { AdminRewardsScreen } from './screens/AdminRewardsScreen';
 import { AdminUsersScreen } from './screens/AdminUsersScreen';
 
 const Tab = createBottomTabNavigator();
+const adminNavRef = createNavigationContainerRef<Record<string, unknown>>();
 
 const AdminNavigator: React.FC = () => {
   const { isInitializing, isAuthenticated } = useAdminAuth();
   const { theme, isDark } = useTheme();
+  const [navReady, setNavReady] = useState(false);
+  const pendingTargetRef = useRef<AdminNotificationTarget | null>(null);
+
+  const flushPendingAdminRoute = useCallback(() => {
+    if (!isAuthenticated || !navReady || !adminNavRef.isReady()) return;
+    const nextTarget = pendingTargetRef.current;
+    if (!nextTarget) return;
+    pendingTargetRef.current = null;
+    (adminNavRef.navigate as (routeName: string, params?: Record<string, unknown>) => void)(
+      nextTarget.tab,
+      nextTarget.screen ? { screen: nextTarget.screen } : undefined,
+    );
+  }, [isAuthenticated, navReady]);
+
+  useEffect(() => {
+    const cleanup = subscribeAdminNotificationTaps((target) => {
+      pendingTargetRef.current = target;
+      flushPendingAdminRoute();
+    });
+    return cleanup;
+  }, [flushPendingAdminRoute]);
+
+  useEffect(() => {
+    flushPendingAdminRoute();
+  }, [flushPendingAdminRoute]);
 
   if (isInitializing) {
     return (
@@ -55,16 +76,25 @@ const AdminNavigator: React.FC = () => {
   }
 
   return (
-    <NavigationContainer>
+    <NavigationContainer
+      ref={adminNavRef}
+      onReady={() => {
+        setNavReady(true);
+      }}
+    >
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Tab.Navigator
         screenOptions={{
           headerShown: false,
           tabBarActiveTintColor: theme.secondary,
           tabBarInactiveTintColor: theme.textMuted,
+          tabBarLabelStyle: {
+            fontSize: 12,
+            fontWeight: '700',
+          },
           tabBarStyle: {
-            height: 62,
-            paddingBottom: 6,
+            height: 64,
+            paddingBottom: 8,
             paddingTop: 6,
             backgroundColor: theme.surface,
             borderTopColor: theme.border,
@@ -81,78 +111,6 @@ const AdminNavigator: React.FC = () => {
           }}
         />
         <Tab.Screen
-          name="Approvals"
-          component={AdminApprovalsScreen}
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="checkmark-done-outline" color={color} size={size} />
-            ),
-          }}
-        />
-        <Tab.Screen
-          name="Projects"
-          component={AdminProjectsScreen}
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="briefcase-outline" color={color} size={size} />
-            ),
-          }}
-        />
-        <Tab.Screen
-          name="Leads"
-          component={AdminLeadsScreen}
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="funnel-outline" color={color} size={size} />
-            ),
-          }}
-        />
-        <Tab.Screen
-          name="Sponsors"
-          component={AdminSponsorshipsScreen}
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="megaphone-outline" color={color} size={size} />
-            ),
-          }}
-        />
-        <Tab.Screen
-          name="Messages"
-          component={AdminMessagesScreen}
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="chatbubbles-outline" color={color} size={size} />
-            ),
-          }}
-        />
-        <Tab.Screen
-          name="Billing"
-          component={AdminSubscriptionsScreen}
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="card-outline" color={color} size={size} />
-            ),
-          }}
-        />
-        <Tab.Screen
-          name="Translate"
-          component={AdminTranslationsScreen}
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="language-outline" color={color} size={size} />
-            ),
-          }}
-        />
-        <Tab.Screen
-          name="Rewards"
-          component={AdminRewardsScreen}
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="trophy-outline" color={color} size={size} />
-            ),
-          }}
-        />
-        <Tab.Screen
           name="Users"
           component={AdminUsersScreen}
           options={{
@@ -162,29 +120,20 @@ const AdminNavigator: React.FC = () => {
           }}
         />
         <Tab.Screen
-          name="Platform"
-          component={AdminPlatformScreen}
+          name="Moderation"
+          component={AdminModerationHubScreen}
           options={{
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="business-outline" color={color} size={size} />
+              <Ionicons name="shield-checkmark-outline" color={color} size={size} />
             ),
           }}
         />
         <Tab.Screen
-          name="Alerts"
-          component={AdminNotificationsScreen}
+          name="More"
+          component={AdminMoreHubScreen}
           options={{
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="notifications-outline" color={color} size={size} />
-            ),
-          }}
-        />
-        <Tab.Screen
-          name="Settings"
-          component={AdminSettingsScreen}
-          options={{
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="settings-outline" color={color} size={size} />
+              <Ionicons name="grid-outline" color={color} size={size} />
             ),
           }}
         />

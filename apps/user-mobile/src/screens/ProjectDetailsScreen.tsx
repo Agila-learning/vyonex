@@ -108,7 +108,7 @@ export const ProjectDetailsScreen: React.FC<ProjectDetailsScreenProps> = ({
     setTimeout(() => setFeedback(null), 2000);
     await Share.share({
       title: detail.project.title,
-      message: `${detail.project.title} on VYONEX: ${url}`,
+      message: `${detail.project.title} on FIC VYONEX: ${url}`,
     }).catch(() => {});
   };
 
@@ -272,7 +272,7 @@ export const ProjectDetailsScreen: React.FC<ProjectDetailsScreenProps> = ({
               <VTintedBand tone="navy" style={{ gap: 6 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
-                    VYONEX Commission Disclosure ({disclosure.commissionRatePercent}%)
+                    FIC VYONEX Commission Disclosure ({disclosure.commissionRatePercent}%)
                   </Text>
                   <VBadge
                     label={disclosure.hasActiveAcceptedAgreement ? 'Agreement Accepted' : 'Disclosure Active'}

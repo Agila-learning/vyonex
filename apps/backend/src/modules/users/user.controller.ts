@@ -37,6 +37,7 @@ export const userController = {
     const result = await privacyService.requestAccountDeletion(
       req.auth!.userId,
       typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+      typeof req.ip === 'string' ? req.ip : undefined,
     );
     return sendSuccess(res, result, 'Account deletion request processed');
   }),

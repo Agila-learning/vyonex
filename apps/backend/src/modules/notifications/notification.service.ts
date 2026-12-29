@@ -3,8 +3,10 @@ import {
   NotificationPreferences,
   NotificationType,
   PaginatedResponse,
+  SOCKET_EVENTS,
 } from '@vyonex/shared-types';
 import { NotFoundError } from '../../common/errors/AppError';
+import { emitToUser } from '../messaging/socketBus';
 import { UserModel } from '../users/user.model';
 import { DevicePushTokenModel, PushAppTarget, PushPlatform, PushTokenProvider } from './devicePushToken.model';
 import { getActivePushProvider, PushNotificationProvider } from './fcmPushProvider';
@@ -129,12 +131,16 @@ export const notificationService = {
       throw err;
     }
 
+    const notificationDto = toNotificationDTO(doc);
+    emitToUser(params.recipientId, SOCKET_EVENTS.NOTIFICATION_NEW, notificationDto);
+
     void getActivePushProvider()
       .sendPush({
         recipientId: params.recipientId,
         title: params.title,
         message: params.message,
         data: {
+          notificationId: notificationDto.id,
           type: params.type,
           ...(params.entityType ? { entityType: params.entityType } : {}),
           ...(params.entityId ? { entityId: params.entityId } : {}),
@@ -142,7 +148,7 @@ export const notificationService = {
       })
       .catch(() => {});
 
-    return toNotificationDTO(doc);
+    return notificationDto;
   },
 
   async listForUser(

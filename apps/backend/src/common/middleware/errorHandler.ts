@@ -10,6 +10,24 @@ interface MongoDuplicateError extends Error {
   keyValue?: Record<string, unknown>;
 }
 
+interface BodyParserSyntaxError extends SyntaxError {
+  status?: number;
+  statusCode?: number;
+  type?: string;
+  body?: unknown;
+}
+
+function isMalformedJsonError(err: Error): boolean {
+  if (!(err instanceof SyntaxError)) {
+    return false;
+  }
+  const parserErr = err as BodyParserSyntaxError;
+  if (parserErr.type === 'entity.parse.failed') {
+    return true;
+  }
+  return (parserErr.status === 400 || parserErr.statusCode === 400) && 'body' in parserErr;
+}
+
 export function errorHandler(
   err: Error,
   req: Request,
@@ -22,6 +40,15 @@ export function errorHandler(
       message: err.message,
       code: err.code,
       errors: err.errors,
+    });
+    return;
+  }
+
+  if (isMalformedJsonError(err)) {
+    sendError(res, {
+      statusCode: 400,
+      message: 'Malformed JSON request body.',
+      code: 'BAD_REQUEST',
     });
     return;
   }

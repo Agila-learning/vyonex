@@ -4,6 +4,8 @@ import {
   AccountStatus,
   AdminAuditLogEntry,
   AdminDashboardSummary,
+  AdminVisualAnalyticsResponse,
+  AdminAnalyticsRange,
   AdminLeadAnalyticsSummary,
   AdminLeadSummaryItem,
   AdminMessagingAnalyticsSummary,
@@ -145,6 +147,12 @@ import {
   RewardTransaction,
   RewardWallet,
   RoleDefinition,
+  RoleVerificationEvidenceRef,
+  RoleVerificationEvidenceType,
+  RoleVerificationPolicy,
+  RoleVerificationRecordItem,
+  RoleVerificationReviewAction,
+  RoleVerificationStatus,
   SocialPlatform,
   SponsorshipCampaignItem,
   SponsorshipPlatformConfigItem,
@@ -423,7 +431,7 @@ export class VyonexApiClient {
 
   constructor(config: VyonexClientConfig) {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
-    this.timeoutMs = config.timeoutMs ?? 15000;
+    this.timeoutMs = config.timeoutMs ?? 25000;
     this.tokenStorage = config.tokenStorage ?? new MemoryTokenStorage();
     this.onAuthFailure = config.onAuthFailure;
   }
@@ -721,6 +729,14 @@ export class VyonexApiClient {
         body: { token },
         auth: false,
       }),
+    resendVerification: (email?: string) =>
+      this.request<{ accepted: boolean; alreadyVerified: boolean; cooldownActive?: boolean }>(
+        '/auth/resend-verification',
+        {
+          method: 'POST',
+          body: email ? { email } : {},
+        },
+      ),
   };
 
   public readonly users = {
@@ -1074,6 +1090,20 @@ export class VyonexApiClient {
       return res;
     },
     getDashboard: () => this.request<AdminDashboardSummary>('/admin/dashboard'),
+    getAnalyticsOverview: (params: {
+      range?: AdminAnalyticsRange;
+      startDate?: string;
+      endDate?: string;
+    } = {}) => {
+      const qs = new URLSearchParams();
+      if (params.range) qs.set('range', params.range);
+      if (params.startDate) qs.set('startDate', params.startDate);
+      if (params.endDate) qs.set('endDate', params.endDate);
+      const query = qs.toString();
+      return this.request<AdminVisualAnalyticsResponse>(
+        `/admin/analytics/overview${query ? `?${query}` : ''}`,
+      );
+    },
     listUsers: (query: AdminUserQuery = {}) => {
       const params = new URLSearchParams();
       if (query.page) params.set('page', String(query.page));
@@ -1871,6 +1901,44 @@ export class VyonexApiClient {
         method: 'POST',
         body: { code },
       }),
+    listRoleVerifications: (
+      query: {
+        page?: number;
+        limit?: number;
+        accountRole?: AccountRole;
+        status?: RoleVerificationStatus;
+        search?: string;
+      } = {},
+    ) => {
+      const params = new URLSearchParams();
+      if (query.page) params.set('page', String(query.page));
+      if (query.limit) params.set('limit', String(query.limit));
+      if (query.accountRole) params.set('accountRole', query.accountRole);
+      if (query.status) params.set('status', query.status);
+      if (query.search) params.set('search', query.search);
+      const qs = params.toString();
+      return this.request<PaginatedResponse<RoleVerificationRecordItem>>(
+        `/admin/role-verifications${qs ? `?${qs}` : ''}`,
+      );
+    },
+    getRoleVerificationById: (verificationId: string) =>
+      this.request<RoleVerificationRecordItem>(`/admin/role-verifications/${verificationId}`),
+    reviewRoleVerification: (
+      verificationId: string,
+      payload: { action: RoleVerificationReviewAction; reason?: string },
+    ) =>
+      this.request<RoleVerificationRecordItem>(
+        `/admin/role-verifications/${verificationId}/review`,
+        {
+          method: 'POST',
+          body: payload,
+        },
+      ),
+    getRoleVerificationEvidenceLinks: (verificationId: string) =>
+      this.request<Array<{ id: string; fileName?: string; downloadUrl: string; expiresAt?: string }>>(
+        `/admin/role-verifications/${verificationId}/evidence-links`,
+        { method: 'POST' },
+      ),
     getOperationsHealth: () =>
       this.request<AdminOperationsHealthResponse>('/admin/operations/health'),
   };
@@ -3127,5 +3195,61 @@ export class VyonexApiClient {
         method: 'POST',
         body: payload,
       }),
+  };
+
+  public readonly roleVerifications = {
+    getPolicies: () =>
+      this.request<RoleVerificationPolicy[]>('/role-verifications/policies'),
+    listMine: () =>
+      this.request<{
+        identityVerificationStatus: string;
+        records: RoleVerificationRecordItem[];
+      }>('/role-verifications/me'),
+    submitOrUpdate: (payload: {
+      accountRole: AccountRole;
+      evidenceType: RoleVerificationEvidenceType;
+      summary: string;
+      organizationOrHandle?: string;
+      evidenceReferences: Array<{
+        id?: string;
+        fileName?: string;
+        mimeType?: string;
+        sizeBytes?: number;
+        storageKey?: string;
+        externalUrl?: string;
+        note?: string;
+      }>;
+      submitForReview?: boolean;
+    }) =>
+      this.request<RoleVerificationRecordItem>('/role-verifications', {
+        method: 'POST',
+        body: payload,
+      }),
+    uploadEvidence: async (filePayload: {
+      uri?: string;
+      file?: Blob | File;
+      name: string;
+      mimeType: string;
+    }) => {
+      const formData = new FormData();
+      if (filePayload.file) {
+        formData.append('file', filePayload.file, filePayload.name);
+      } else if (filePayload.uri) {
+        formData.append('file', {
+          uri: filePayload.uri,
+          name: filePayload.name,
+          type: filePayload.mimeType,
+        } as unknown as Blob);
+      }
+      return this.request<RoleVerificationEvidenceRef>('/role-verifications/evidence/upload', {
+        method: 'POST',
+        body: formData,
+      });
+    },
+    getMyEvidenceLinks: (verificationId: string) =>
+      this.request<Array<{ id: string; fileName?: string; downloadUrl: string; expiresAt?: string }>>(
+        `/role-verifications/${verificationId}/evidence-links`,
+        { method: 'POST' },
+      ),
   };
 }

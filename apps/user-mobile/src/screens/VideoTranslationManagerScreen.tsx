@@ -59,12 +59,13 @@ export const VideoTranslationManagerScreen: React.FC<{
 
   // Add translation modal
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [videoOriginalLanguage, setVideoOriginalLanguage] = useState<string>('Tamil');
   const [reqSubLangs, setReqSubLangs] = useState<TranslationLanguageCode[]>(['EN', 'HI']);
   const [reqAudioEnabled, setReqAudioEnabled] = useState(false);
   const [reqAudioLangs, setReqAudioLangs] = useState<TranslationLanguageCode[]>([]);
   const [reqStyle, setReqStyle] = useState<TranslationStyle>('PROFESSIONAL_BUSINESS');
-  const [reqAutoDetect, setReqAutoDetect] = useState(true);
-  const [reqSourceCode, setReqSourceCode] = useState<TranslationLanguageCode>('EN');
+  const [reqAutoDetect, setReqAutoDetect] = useState(false);
+  const [reqSourceCode, setReqSourceCode] = useState<TranslationLanguageCode>('TA');
 
   // Preview / Edit modals
   const [previewText, setPreviewText] = useState<{ title: string; body: string; rtl?: boolean } | null>(null);
@@ -113,6 +114,17 @@ export const VideoTranslationManagerScreen: React.FC<{
         setTranslations(ovRes.data.translations);
         setJobs(ovRes.data.jobs);
         if (verRes) setVersions(verRes.data);
+        if (ovRes.data.originalLanguage) {
+          setVideoOriginalLanguage(ovRes.data.originalLanguage);
+        }
+        const resolvedSource =
+          ovRes.data.originalLanguageCode ?? ovRes.data.transcript?.originalLanguageCode;
+        if (resolvedSource) {
+          setReqSourceCode(resolvedSource);
+          setReqAutoDetect(false);
+          setReqSubLangs((prev) => prev.filter((c) => c !== resolvedSource));
+          setReqAudioLangs((prev) => prev.filter((c) => c !== resolvedSource));
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load translation manager');
@@ -127,8 +139,19 @@ export const VideoTranslationManagerScreen: React.FC<{
 
   const handleRequestTranslation = async () => {
     if (!videoId) return;
-    if (reqSubLangs.length === 0) {
-      setError('Select at least one target language.');
+    const filteredSub = reqAutoDetect
+      ? reqSubLangs
+      : reqSubLangs.filter((c) => c !== reqSourceCode);
+    const filteredAudio = reqAutoDetect
+      ? reqAudioLangs
+      : reqAudioLangs.filter((c) => c !== reqSourceCode);
+
+    if (filteredSub.length === 0) {
+      setError(
+        reqSubLangs.includes(reqSourceCode)
+          ? `${reqSourceCode} is already the video's original language (${videoOriginalLanguage}). Select another target language.`
+          : 'Select at least one target language different from the original language.',
+      );
       return;
     }
     setBusy(true);
@@ -136,10 +159,10 @@ export const VideoTranslationManagerScreen: React.FC<{
     try {
       await userApi.videoTranslations.requestTranslation(videoId, {
         autoDetectLanguage: reqAutoDetect,
-        sourceLanguageCode: reqAutoDetect ? undefined : reqSourceCode,
-        targetSubtitleLanguages: reqSubLangs,
-        generateDubbedAudio: reqAudioEnabled,
-        targetAudioLanguages: reqAudioEnabled ? reqAudioLangs : [],
+        ...(reqAutoDetect ? {} : { sourceLanguageCode: reqSourceCode }),
+        targetSubtitleLanguages: filteredSub,
+        generateDubbedAudio: reqAudioEnabled && filteredAudio.length > 0,
+        targetAudioLanguages: reqAudioEnabled ? filteredAudio : [],
         style: reqStyle,
         confirmQuotaEstimate: true,
       });
@@ -435,8 +458,10 @@ export const VideoTranslationManagerScreen: React.FC<{
                 <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
                   {job.currentStepLabel} · Attempts: {job.attempts}/{job.maxAttempts}
                 </Text>
-                {job.errorMessage && (
-                  <Text style={{ color: '#DC2626', fontSize: 12 }}>{job.errorMessage}</Text>
+                {(job.errorCode || job.errorMessage) && (
+                  <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '600' }}>
+                    {job.errorCode ? `[${job.errorCode}] ` : ''}{job.errorMessage}
+                  </Text>
                 )}
                 <View style={styles.btnWrap}>
                   {['FAILED', 'PARTIALLY_COMPLETED', 'CANCELLED'].includes(job.status) && (
@@ -597,7 +622,7 @@ export const VideoTranslationManagerScreen: React.FC<{
               Max Target Languages per Video: {usage.subtitleLanguagesLimit}
             </Text>
             <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
-              AI Dubbing Eligible: {usage.dubbingEnabledForTier ? 'Yes' : 'Upgrade to VYONEX Premium'}
+              AI Dubbing Eligible: {usage.dubbingEnabledForTier ? 'Yes' : 'Upgrade to FIC VYONEX Premium'}
             </Text>
             <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
               Translated Characters: {usage.translationCharactersUsed} · TTS Characters:{' '}
@@ -615,6 +640,9 @@ export const VideoTranslationManagerScreen: React.FC<{
               <Text style={{ color: theme.textPrimary, fontSize: 16, fontWeight: '800' }}>
                 Request AI Video Translation
               </Text>
+              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                Original Audio Language: {videoOriginalLanguage} ({reqSourceCode})
+              </Text>
               <View style={styles.rowBetween}>
                 <Text style={{ color: theme.textPrimary, fontSize: 13 }}>Auto-detect language</Text>
                 <Switch value={reqAutoDetect} onValueChange={setReqAutoDetect} />
@@ -622,7 +650,14 @@ export const VideoTranslationManagerScreen: React.FC<{
               {!reqAutoDetect && (
                 <View style={styles.chipWrap}>
                   {languages.map((l) => (
-                    <TouchableOpacity key={l.code} onPress={() => setReqSourceCode(l.code)}>
+                    <TouchableOpacity
+                      key={l.code}
+                      onPress={() => {
+                        setReqSourceCode(l.code);
+                        setReqSubLangs((prev) => prev.filter((c) => c !== l.code));
+                        setReqAudioLangs((prev) => prev.filter((c) => c !== l.code));
+                      }}
+                    >
                       <VBadge
                         label={`${l.code} (${l.name})`}
                         tone={reqSourceCode === l.code ? 'blue' : 'violet'}
@@ -636,7 +671,7 @@ export const VideoTranslationManagerScreen: React.FC<{
                 Target Subtitle Languages
               </Text>
               <View style={styles.chipWrap}>
-                {languages.filter((l) => l.isEnabled).map((l) => (
+                {languages.filter((l) => l.isEnabled && (reqAutoDetect || l.code !== reqSourceCode)).map((l) => (
                   <TouchableOpacity
                     key={l.code}
                     onPress={() => setReqSubLangs((prev) => toggleCodeInList(prev, l.code))}
@@ -659,7 +694,7 @@ export const VideoTranslationManagerScreen: React.FC<{
               {reqAudioEnabled && (
                 <View style={styles.chipWrap}>
                   {languages
-                    .filter((l) => l.isEnabled && l.ttsSupported)
+                    .filter((l) => l.isEnabled && l.ttsSupported && (reqAutoDetect || l.code !== reqSourceCode))
                     .map((l) => (
                       <TouchableOpacity
                         key={l.code}

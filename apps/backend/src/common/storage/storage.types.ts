@@ -30,6 +30,7 @@ export type StorageFolder =
   | 'projects'
   | 'campaigns'
   | 'messages'
+  | 'role-verifications'
   | 'subtitles'
   | 'dubbed-audio';
 

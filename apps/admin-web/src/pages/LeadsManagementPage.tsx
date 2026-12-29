@@ -393,7 +393,7 @@ export const LeadsManagementPage: React.FC = () => {
               emptyState={
                 <EmptyState
                   title="No matching enquiries"
-                  description="Adjust your filters to inspect enquiries across VYONEX businesses."
+                  description="Adjust your filters to inspect enquiries across FIC VYONEX businesses."
                 />
               }
             />

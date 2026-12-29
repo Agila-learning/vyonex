@@ -38,7 +38,7 @@ interface EnquiryFormModalProps {
 }
 
 const CONTACT_METHOD_LABELS: Record<LeadContactMethod, string> = {
-  VYONEX_CHAT: 'VYONEX Chat',
+  VYONEX_CHAT: 'FIC VYONEX Chat',
   PHONE: 'Phone Call',
   EMAIL: 'Email',
   WHATSAPP: 'WhatsApp',

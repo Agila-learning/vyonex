@@ -1,5 +1,7 @@
 import path from 'path';
 import dotenv from 'dotenv';
+import { NoopEmailProvider } from '../src/common/email/brevoEmailProvider';
+import { setEmailProviderOverride } from '../src/common/email/email.service';
 import { connectDatabase, disconnectDatabase } from '../src/config/database';
 import { resetEnvCache } from '../src/config/env';
 import { roleService } from '../src/modules/roles/role.service';
@@ -33,6 +35,8 @@ export async function setupAtlasTestEnvironment(): Promise<string> {
   process.env.LOCAL_STORAGE_DIR = path.resolve(process.cwd(), '.test-uploads');
 
   resetEnvCache();
+  // Ensure synthetic integration tests never invoke Brevo or dispatch real outbound emails
+  setEmailProviderOverride(new NoopEmailProvider());
 
   let lastError: unknown;
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -49,5 +53,6 @@ export async function setupAtlasTestEnvironment(): Promise<string> {
 }
 
 export async function teardownAtlasTestEnvironment(): Promise<void> {
+  setEmailProviderOverride(null);
   await disconnectDatabase();
 }

@@ -140,9 +140,20 @@ describe('VYONEX Stage 9: Comprehensive End-to-End & Cross-Module Regression Sui
     string,
     { id: string; order_id?: string; amount: number; currency: string; status: string; method?: string }
   >();
+  const mockCustomers = new Map<string, { id: string; name?: string; email?: string; contact?: string; notes?: Record<string, string | number> }>();
+  const mockSubCustomers = new Map<string, string>();
   let seq = 1;
 
   const mockGateway: IRazorpayGateway = {
+    async createCustomer({ name, email, contact, notes }) {
+      const id = `cust_s9_${seq++}`;
+      const cust = { id, name, email, contact, notes };
+      mockCustomers.set(id, cust);
+      return cust;
+    },
+    async fetchCustomer(customerId) {
+      return mockCustomers.get(customerId) ?? { id: customerId };
+    },
     async createOrder({ amountPaise, currency, receipt }) {
       const id = `order_s9_${seq++}`;
       const ord = { id, amount: amountPaise, currency, receipt, status: 'created' };
@@ -152,12 +163,13 @@ describe('VYONEX Stage 9: Comprehensive End-to-End & Cross-Module Regression Sui
     async fetchOrder(orderId) {
       return mockOrders.get(orderId) ?? { id: orderId, amount: 0, currency: 'INR', status: 'created' };
     },
-    async createSubscription() {
+    async createSubscription(params) {
       const id = `sub_s9_${seq++}`;
-      return { id, status: 'created', short_url: `https://rzp.io/i/${id}` };
+      mockSubCustomers.set(id, params.customerId);
+      return { id, plan_id: params.planId, status: 'created', short_url: `https://rzp.io/i/${id}`, customer_id: params.customerId };
     },
     async fetchSubscription(subscriptionId) {
-      return { id: subscriptionId, status: 'active' };
+      return { id: subscriptionId, plan_id: 'plan_test_s9_monthly', status: 'active', customer_id: mockSubCustomers.get(subscriptionId) };
     },
     async cancelSubscription(subscriptionId) {
       return { id: subscriptionId, status: 'cancelled' };

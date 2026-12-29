@@ -396,6 +396,8 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
     const readySubtitleLangs: TranslationLanguageCode[] = [];
     const readyAudioLangs: TranslationLanguageCode[] = [];
     let failedTargets = 0;
+    let lastTargetErrorCode: string | undefined;
+    let lastTargetErrorMessage: string | undefined;
 
     const targetList = job.targetSubtitleLanguages;
     for (let idx = 0; idx < targetList.length; idx++) {
@@ -404,6 +406,8 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
       const langMeta = languageCfgMap.get(targetCode);
       if (!langMeta || !langMeta.isEnabled || !langMeta.translationSupported) {
         failedTargets += 1;
+        lastTargetErrorCode = 'UNSUPPORTED_TRANSLATION_LANGUAGE';
+        lastTargetErrorMessage = `Target language ${targetCode} is currently disabled or unsupported`;
         continue;
       }
 
@@ -707,6 +711,10 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
           throw targetErr;
         }
         failedTargets += 1;
+        lastTargetErrorCode =
+          targetErr instanceof AppError ? targetErr.code : 'TRANSLATION_PIPELINE_ERROR';
+        lastTargetErrorMessage =
+          targetErr instanceof Error ? targetErr.message : 'Translation failed for target';
         await VideoTranslationModel.findOneAndUpdate(
           { videoId: video._id, targetLanguageCode: targetCode },
           {
@@ -716,8 +724,7 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
               sourceLanguageCode: sourceLangCode,
               targetLanguageCode: targetCode,
               status: 'FAILED',
-              errorMessage:
-                targetErr instanceof Error ? targetErr.message : 'Translation failed for target',
+              errorMessage: lastTargetErrorMessage,
             },
           },
           { upsert: true },
@@ -729,12 +736,19 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
       return;
     }
 
-    // Aggregate all currently ready tracks on video (never modifies video.status moderation state!)
+    // Aggregate all currently ready tracks + preserved original transcript (never modifies video.status or video.originalLanguage!)
     const allReady = await VideoTranslationModel.find({
       videoId: video._id,
       status: 'READY',
       isDisabledByAdmin: false,
     }).lean();
+
+    const availableSubtitleLanguages = Array.from(
+      new Set([
+        ...(transcriptDoc.segments.length > 0 ? [sourceLangCode] : []),
+        ...allReady.filter((t) => t.hasSubtitles).map((t) => t.targetLanguageCode),
+      ]),
+    );
 
     await VideoModel.updateOne(
       { _id: video._id },
@@ -742,9 +756,7 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
         $set: {
           translationEnabled: true,
           detectedLanguageCode: detectedLanguageCode ?? sourceLangCode,
-          availableSubtitleLanguages: allReady
-            .filter((t) => t.hasSubtitles)
-            .map((t) => t.targetLanguageCode),
+          availableSubtitleLanguages,
           availableAudioLanguages: allReady
             .filter((t) => t.hasDubbedAudio)
             .map((t) => t.targetLanguageCode),
@@ -759,6 +771,10 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
         ? 'PARTIALLY_COMPLETED'
         : 'COMPLETED';
 
+    const detailedFailureMessage = lastTargetErrorMessage
+      ? `${lastTargetErrorMessage}${lastTargetErrorCode ? ` (${lastTargetErrorCode})` : ''}`
+      : 'Translation could not complete';
+
     await VideoTranslationJobModel.updateOne(
       { _id: job._id, status: { $ne: 'CANCELLED' } },
       {
@@ -770,7 +786,13 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
               ? 'All requested translations ready'
               : finalStatus === 'PARTIALLY_COMPLETED'
               ? 'Partially completed (some languages failed)'
-              : 'Translation failed',
+              : detailedFailureMessage,
+          ...(finalStatus === 'FAILED'
+            ? {
+                errorCode: lastTargetErrorCode ?? 'TRANSLATION_PIPELINE_ERROR',
+                errorMessage: detailedFailureMessage,
+              }
+            : {}),
           completedAt: new Date(),
           lockUntil: undefined,
         },
@@ -787,7 +809,7 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
           : 'Video Translations Ready',
       message:
         finalStatus === 'FAILED'
-          ? `Translation for "${video.title}" could not complete. Open Translation Manager to retry.`
+          ? `Translation failed for "${video.title}": ${detailedFailureMessage}. Open Translation Manager to retry.`
           : `Subtitles (${readySubtitleLangs.join(', ')}) are ready for "${video.title}".`,
       entityType: 'VIDEO_TRANSLATION',
       entityId: video._id.toString(),
@@ -852,7 +874,7 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
         actorName: 'VYONEX Translation',
         type: 'TRANSLATION_JOB_FAILED',
         title: 'Video Translation Failed',
-        message: `Translation failed: ${errMsg}`,
+        message: `Translation failed: ${errMsg} (${errCode})`,
         entityType: 'TRANSLATION_JOB',
         entityId: freshJob._id.toString(),
         idempotencyKey: `tr-job-FAILED:${freshJob._id.toString()}`,

@@ -438,7 +438,7 @@ export const interactionService = {
       actorAvatarUrl: follower.avatarUrl,
       type: 'NEW_FOLLOWER',
       title: 'New Follower',
-      message: `${follower.fullName} started following you on VYONEX`,
+      message: `${follower.fullName} started following you on FIC VYONEX`,
       entityType: 'PROFILE',
       entityId: followerId,
     });

@@ -4,6 +4,7 @@ export interface VideoViewSessionDocument extends Document {
   videoId: mongoose.Types.ObjectId;
   viewerKey: string;
   sessionKey: string;
+  impressionCounted: boolean;
   qualifiedCounted: boolean;
   completedCounted: boolean;
   maxWatchSeconds: number;
@@ -17,6 +18,7 @@ const videoViewSessionSchema = new Schema<VideoViewSessionDocument>(
     videoId: { type: Schema.Types.ObjectId, ref: 'Video', required: true, index: true },
     viewerKey: { type: String, required: true },
     sessionKey: { type: String, required: true },
+    impressionCounted: { type: Boolean, default: false },
     qualifiedCounted: { type: Boolean, default: false },
     completedCounted: { type: Boolean, default: false },
     maxWatchSeconds: { type: Number, default: 0, min: 0 },

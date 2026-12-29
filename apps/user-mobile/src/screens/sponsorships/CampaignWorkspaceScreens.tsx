@@ -429,7 +429,7 @@ export const ContentSubmissionScreen: React.FC<{
             </View>
             <VButton title="Pick Video / Image from Device" variant="outline" loading={uploading} onPress={() => void handlePickAndUpload()} />
             <VInput label="Or Paste Content / Preview URL *" value={mediaUrl} onChangeText={setMediaUrl} placeholder="https://..." />
-            <VInput label="Linked VYONEX Video ID (required for public feed release)" value={linkedVideoId} onChangeText={setLinkedVideoId} placeholder="24-char Video ID (optional)" />
+            <VInput label="Linked FIC VYONEX Video ID (required for public feed release)" value={linkedVideoId} onChangeText={setLinkedVideoId} placeholder="24-char Video ID (optional)" />
             <VInput label="Caption / Notes" value={caption} onChangeText={setCaption} multiline />
             <VButton title="Submit Content for Brand Approval" onPress={() => void handleSubmitContent()} />
           </VCard>
@@ -452,7 +452,7 @@ export const ContentSubmissionScreen: React.FC<{
             <Text style={{ fontSize: 12, color: theme.secondary }}>{s.mediaUrl}</Text>
             {s.linkedVideoId && (
               <Text style={{ fontSize: 11, color: theme.textSecondary }}>
-                VYONEX Video: {s.linkedVideoId} · Moderation Status: {s.linkedVideoStatus || 'PENDING'}
+                FIC VYONEX Video: {s.linkedVideoId} · Moderation Status: {s.linkedVideoStatus || 'PENDING'}
               </Text>
             )}
             {s.adminModerationStatus && s.adminModerationStatus !== 'PENDING' && (

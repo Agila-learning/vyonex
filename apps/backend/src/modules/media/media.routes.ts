@@ -15,6 +15,7 @@ import {
 import { SponsorshipCampaignModel } from '../sponsorships/models/campaign.model';
 import { messagingService } from '../messaging/messaging.service';
 import { MessageModel } from '../messaging/models/message.model';
+import { RoleVerificationModel } from '../roleVerifications/roleVerification.model';
 import { VideoModel } from '../videos/video.model';
 import {
   VideoDubbedAudioAssetModel,
@@ -49,6 +50,7 @@ const VALID_FOLDERS = new Set([
   'projects',
   'campaigns',
   'messages',
+  'role-verifications',
   'subtitles',
   'dubbed-audio',
 ]);
@@ -62,7 +64,8 @@ function isAdminAuthorized(req: Request): boolean {
     req.auth &&
       req.auth.scope === 'ADMIN' &&
       (req.auth.permissions.includes(PERMISSIONS.VIDEO_MODERATE) ||
-        req.auth.permissions.includes(PERMISSIONS.ADMIN_USER_READ)),
+        req.auth.permissions.includes(PERMISSIONS.ADMIN_USER_READ) ||
+        req.auth.permissions.includes(PERMISSIONS.ADMIN_USER_VERIFY)),
   );
 }
 
@@ -324,6 +327,44 @@ async function authorizeMediaAccess(
         message: 'Access denied: only active conversation participants may view attachments',
       };
     }
+  }
+
+  // Stage 13 Phase D: Role verification evidence (strict applicant-owner or authorized admin only)
+  if (folder === 'role-verifications') {
+    const doc = await RoleVerificationModel.findOne({
+      'evidenceReferences.storageKey': key,
+    })
+      .select('userId')
+      .lean();
+
+    if (!doc) {
+      return {
+        allowed: false,
+        statusCode: 404,
+        code: 'MEDIA_NOT_FOUND',
+        message: 'Role verification evidence not found',
+      };
+    }
+
+    if (!callerUserId) {
+      return {
+        allowed: false,
+        statusCode: 401,
+        code: 'MEDIA_UNAUTHORIZED',
+        message: 'Authentication or signed token required for verification evidence',
+      };
+    }
+
+    if (callerIsAdmin || doc.userId.toString() === callerUserId) {
+      return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
+    }
+
+    return {
+      allowed: false,
+      statusCode: 403,
+      code: 'MEDIA_FORBIDDEN',
+      message: 'Access denied: verification evidence belongs exclusively to the applicant and authorized reviewers',
+    };
   }
 
   return {

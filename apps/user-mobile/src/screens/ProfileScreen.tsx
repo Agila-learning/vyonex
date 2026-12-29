@@ -44,12 +44,14 @@ interface ProfileScreenProps {
   onOpenSavedVideos: () => void;
   onOpenNotifications: () => void;
   onOpenMessages: () => void;
+  onOpenVerifyEmail?: () => void;
   onOpenCreatorHub?: () => void;
   onOpenBrandProfile?: () => void;
   onOpenSubscription?: () => void;
   onOpenRewards?: () => void;
   onOpenBusinessLeads?: () => void;
   onOpenMyEnquiries?: () => void;
+  onOpenRoleVerification?: (initialRole?: string) => void;
   onOpenPublicProfile?: (userId: string) => void;
 }
 
@@ -60,12 +62,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onOpenSavedVideos,
   onOpenNotifications,
   onOpenMessages,
+  onOpenVerifyEmail,
   onOpenCreatorHub,
   onOpenBrandProfile,
   onOpenSubscription,
   onOpenRewards,
   onOpenBusinessLeads,
   onOpenMyEnquiries,
+  onOpenRoleVerification,
   onOpenPublicProfile,
 }) => {
   const { user, switchRole } = useAuth();
@@ -129,6 +133,25 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </View>
         </View>
 
+        {!user.isEmailVerified && onOpenVerifyEmail && (
+          <VTintedBand tone="navy" style={{ gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                Verify Your Business Email
+              </Text>
+              <VBadge label="Pending" tone="warning" />
+            </View>
+            <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+              Open the link sent to {user.email} or enter your verification token to confirm your account.
+            </Text>
+            <VButton
+              title="Verify Email Address"
+              onPress={onOpenVerifyEmail}
+              leftIcon={<Ionicons name="mail-unread-outline" size={16} color="#FFFFFF" />}
+            />
+          </VTintedBand>
+        )}
+
         <VCard style={styles.profileCard}>
           {profile?.coverImageUrl ? (
             <Image source={{ uri: profile.coverImageUrl }} style={styles.coverImg} />
@@ -148,7 +171,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 imageUrl={profile?.avatarUrl ?? user.avatarUrl}
                 size="xl"
                 storyRing
-                verified={user.isVerified}
               />
             </View>
             <View style={{ flex: 1 }}>
@@ -169,11 +191,17 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 {formatLocation(profile?.location ?? user.location)}
               </Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                {(profile?.roleVerifications ?? user.roleVerifications ?? [])
+                  .filter((rv) => rv.verificationStatus === 'VERIFIED')
+                  .map((rv) => (
+                    <VBadge
+                      key={rv.accountRole}
+                      label={`Verified ${getRoleLabel(rv.accountRole)}`}
+                      tone="success"
+                    />
+                  ))}
                 {profile?.businessVerificationStatus === 'VERIFIED' && (
                   <VBadge label="Verified Indian Business" tone="success" />
-                )}
-                {profile?.businessVerificationStatus === 'PENDING' && (
-                  <VBadge label="Verification Pending" tone="warning" />
                 )}
                 {(profile?.indiaEligibilityStatus === 'ELIGIBLE' ||
                   user.indiaEligibilityStatus === 'ELIGIBLE') && (
@@ -291,19 +319,36 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
             <VCard style={{ gap: 10 }}>
               <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                Switch Active Business Role
+                Switch Active Account Role
+              </Text>
+              <Text style={{ color: theme.textSecondary, fontSize: 12, lineHeight: 16 }}>
+                Account-level professional roles are separate from project participation roles assigned per project and do not grant admin permissions. Each role has independent verification status.
               </Text>
               <View style={styles.tagWrap}>
-                {user.roles.map((role) => (
-                  <TouchableOpacity key={role} onPress={() => void switchRole(role)}>
-                    <VBadge
-                      label={`${getRoleLabel(role)}${role === user.activeRole ? ' (Active)' : ''}`}
-                      dot
-                      tone={role === user.activeRole ? 'blue' : 'cyan'}
-                    />
-                  </TouchableOpacity>
-                ))}
+                {user.roles.map((role) => {
+                  const rv = (profile?.roleVerifications ?? user.roleVerifications ?? []).find(
+                    (item) => item.accountRole === role,
+                  );
+                  const isRoleVerified = rv?.verificationStatus === 'VERIFIED';
+                  return (
+                    <TouchableOpacity key={role} onPress={() => void switchRole(role)}>
+                      <VBadge
+                        label={`${getRoleLabel(role)}${role === user.activeRole ? ' (Active)' : ''}${isRoleVerified ? ' ✓' : ''}`}
+                        dot
+                        tone={isRoleVerified ? 'success' : role === user.activeRole ? 'blue' : 'cyan'}
+                      />
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
+              {onOpenRoleVerification && (
+                <VButton
+                  title="Manage Role Verifications"
+                  variant="outline"
+                  onPress={() => onOpenRoleVerification(user.activeRole)}
+                  leftIcon={<Ionicons name="shield-checkmark-outline" size={16} color={theme.secondary} />}
+                />
+              )}
             </VCard>
           </>
         )}
@@ -366,7 +411,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </Text>
             {onOpenSubscription && (
               <VButton
-                title="VYONEX Premium & UPI AutoPay"
+                title="FIC VYONEX Premium & UPI AutoPay"
                 onPress={onOpenSubscription}
                 leftIcon={<Ionicons name="card-outline" size={16} color="#FFFFFF" />}
               />

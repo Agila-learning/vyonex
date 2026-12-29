@@ -108,7 +108,7 @@ export const BusinessLeadsDashboardScreen: React.FC<BusinessLeadsDashboardScreen
         <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
           <VHeroBanner
             tone="navy"
-            eyebrow="VYONEX PREMIUM"
+            eyebrow="FIC VYONEX PREMIUM"
             title="Unlock Client Lead CRM"
             subtitle="Incoming visitor enquiries are safely captured for your business. Activate ₹149/month Premium to view contacts, manage follow-ups, and track conversions."
             icon="lock-closed-outline"

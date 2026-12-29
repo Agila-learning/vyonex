@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { AVPlaybackStatus, Audio, ResizeMode, Video } from 'expo-av';
 import * as Clipboard from 'expo-clipboard';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { MOTION, SHADOWS } from '@vyonex/design-tokens';
 import {
@@ -21,6 +22,7 @@ import {
   TRANSLATION_LANGUAGE_CODES,
   TranslationLanguageCode,
   VideoItem,
+  toTranslationLanguageCode,
 } from '@vyonex/shared-types';
 import { formatCompactCount, getRoleLabel } from '@vyonex/shared-utils';
 import { RewardBadge } from './RewardBadge';
@@ -45,6 +47,10 @@ async function loadViewerPrefsCached(): Promise<LanguagePreferenceItem | null> {
 interface VideoFeedCardProps {
   video: VideoItem;
   isActive: boolean;
+  mode?: 'card' | 'reel';
+  reelHeight?: number;
+  isMuted?: boolean;
+  onToggleMute?: () => void;
   onOpenComments: (video: VideoItem) => void;
   onOpenCreator: (userId: string) => void;
   onVideoUpdated: (updated: VideoItem) => void;
@@ -55,6 +61,10 @@ interface VideoFeedCardProps {
 export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
   video,
   isActive,
+  mode = 'card',
+  reelHeight,
+  isMuted: controlledMuted,
+  onToggleMute,
   onOpenComments,
   onOpenCreator,
   onVideoUpdated,
@@ -77,8 +87,14 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
     ]).start();
   };
   const videoRef = useRef<Video>(null);
-  const [muted, setMuted] = useState(false);
+  const [localMuted, setLocalMuted] = useState(false);
+  const muted = controlledMuted ?? localMuted;
+  const handleToggleMute = () => {
+    if (onToggleMute) onToggleMute();
+    else setLocalMuted((m) => !m);
+  };
   const [pausedByUser, setPausedByUser] = useState(false);
+  const [captionExpanded, setCaptionExpanded] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [videoError, setVideoError] = useState(false);
   const resolvedVideoUrl = resolveMediaUrl(video.videoUrl);
@@ -87,6 +103,31 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
   useEffect(() => {
     setVideoError(false);
   }, [resolvedVideoUrl]);
+
+  // Reset per-video track state when list cells recycle across videos
+  useEffect(() => {
+    setActiveSubLang('OFF');
+    setActiveAudioLang('ORIGINAL');
+    setSubCues([]);
+    setSubRtl(false);
+    setSubAiLabel(null);
+    setCurrentPosMs(0);
+    setProgress(0);
+    setPausedByUser(false);
+    setCaptionExpanded(false);
+    setLangStatusMsg(null);
+    userOverrodeLangRef.current = false;
+    lastPosRef.current = 0;
+    recordedStartRef.current = false;
+    recordedQualifiedRef.current = false;
+    recordedCompleteRef.current = false;
+    sessionKeyRef.current = `${video.id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    if (dubbedSoundRef.current) {
+      void dubbedSoundRef.current.stopAsync().catch(() => {});
+      void dubbedSoundRef.current.unloadAsync().catch(() => {});
+      dubbedSoundRef.current = null;
+    }
+  }, [video.id]);
   const [progress, setProgress] = useState(0);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [fullScreenOpen, setFullScreenOpen] = useState(false);
@@ -122,14 +163,20 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
           watchDurationSeconds: 0,
         })
         .catch(() => {});
-    } else if (dubbedSoundRef.current) {
-      void dubbedSoundRef.current.pauseAsync().catch(() => {});
+    } else {
+      setFullScreenOpen(false);
+      void videoRef.current?.pauseAsync().catch(() => {});
+      void dubbedSoundRef.current?.pauseAsync().catch(() => {});
     }
   }, [isActive, video.id]);
 
   useEffect(() => {
+    const playerRef = videoRef;
     return () => {
+      void playerRef.current?.stopAsync().catch(() => {});
+      void playerRef.current?.unloadAsync().catch(() => {});
       if (dubbedSoundRef.current) {
+        void dubbedSoundRef.current.stopAsync().catch(() => {});
         void dubbedSoundRef.current.unloadAsync().catch(() => {});
         dubbedSoundRef.current = null;
       }
@@ -146,13 +193,16 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
       return;
     }
     const available = video.availableSubtitleLanguages ?? [];
-    if (choice === 'ORIGINAL' && available.length === 0) {
+    const origCode = toTranslationLanguageCode(video.originalLanguage, 'EN');
+    const code = choice === 'ORIGINAL'
+      ? (available.includes(origCode) ? origCode : available[0])
+      : choice;
+    if (!code) {
       setSubCues([]);
-      setLangStatusMsg(`Showing original ${video.originalLanguage} video without extra subtitles.`);
+      setActiveSubLang('OFF');
+      setLangStatusMsg(`No subtitle cues available for ${video.originalLanguage} yet.`);
       return;
     }
-    const code = choice === 'ORIGINAL' ? available[0] : choice;
-    if (!code) return;
     setLangBusy(true);
     try {
       const res = await userApi.videoTranslations.getSubtitles(
@@ -230,21 +280,39 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
     }
   };
 
-  // Auto-apply viewer language preference if user has not manually chosen a track
+  // Enable valid subtitles by default and apply viewer language preferences unless overridden
   useEffect(() => {
     if (!isActive || userOverrodeLangRef.current) return;
-    const availSubs = video.availableSubtitleLanguages ?? [];
-    const availAudio = video.availableAudioLanguages ?? [];
+    const availSubs = (video.availableSubtitleLanguages ?? []) as TranslationLanguageCode[];
+    const availAudio = (video.availableAudioLanguages ?? []) as TranslationLanguageCode[];
+    const origCode = toTranslationLanguageCode(video.originalLanguage, 'EN');
     if (availSubs.length === 0 && availAudio.length === 0) return;
+
+    const defaultSubLang =
+      availSubs.length > 0
+        ? availSubs.includes(origCode)
+          ? origCode
+          : availSubs[0]
+        : null;
+
+    if (defaultSubLang) {
+      void selectSubtitleLanguage(defaultSubLang);
+    }
 
     void loadViewerPrefsCached().then((prefs) => {
       if (!prefs || userOverrodeLangRef.current) return;
-      if (prefs.autoEnableSubtitles && prefs.preferredSubtitleLanguage !== 'OFF') {
-        const wanted = prefs.preferredSubtitleLanguage;
-        if (wanted !== 'ORIGINAL' && availSubs.includes(wanted)) {
-          void selectSubtitleLanguage(wanted);
-        } else if (availSubs.includes(prefs.fallbackLanguage)) {
-          void selectSubtitleLanguage(prefs.fallbackLanguage);
+      if (availSubs.length > 0) {
+        if (!prefs.autoEnableSubtitles || prefs.preferredSubtitleLanguage === 'OFF') {
+          void selectSubtitleLanguage('OFF');
+        } else {
+          const wanted = prefs.preferredSubtitleLanguage;
+          if (wanted === 'ORIGINAL' && availSubs.includes(origCode)) {
+            if (defaultSubLang !== origCode) void selectSubtitleLanguage(origCode);
+          } else if (wanted !== 'ORIGINAL' && availSubs.includes(wanted)) {
+            if (defaultSubLang !== wanted) void selectSubtitleLanguage(wanted);
+          } else if (availSubs.includes(prefs.fallbackLanguage) && defaultSubLang !== prefs.fallbackLanguage) {
+            void selectSubtitleLanguage(prefs.fallbackLanguage);
+          }
         }
       }
       if (
@@ -256,6 +324,39 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
       }
     });
   }, [isActive, video.id]);
+
+  const renderSubtitleOverlay = (fullscreen = false, reelLayout = false) => {
+    const activeCue =
+      activeSubLang !== 'OFF'
+        ? subCues.find((c) => currentPosMs >= c.startMs && currentPosMs <= c.endMs)
+        : undefined;
+    if (!activeCue) return null;
+    const originalCode = toTranslationLanguageCode(video.originalLanguage, 'EN');
+    return (
+      <View
+        style={[
+          styles.subtitleOverlay,
+          reelLayout ? { bottom: captionExpanded ? 196 : 146, right: 78 } : null,
+          fullscreen ? { bottom: 92 } : null,
+        ]}
+        pointerEvents="none"
+      >
+        <Text
+          style={[
+            styles.subtitleText,
+            { writingDirection: subRtl ? 'rtl' : 'ltr' },
+          ]}
+        >
+          {activeCue.text}
+        </Text>
+        <Text style={styles.subtitleBadge}>
+          {activeSubLang === originalCode
+            ? `${activeSubLang} · Original Subtitle`
+            : `${activeSubLang} · ${subAiLabel ? 'AI Subtitle' : 'Subtitle'}`}
+        </Text>
+      </View>
+    );
+  };
 
   const handleStatusUpdate = (status: AVPlaybackStatus) => {
     if (!status.isLoaded) {
@@ -370,7 +471,7 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
       setTimeout(() => setShareFeedback(null), 2000);
       await Share.share({
         title: video.title,
-        message: `${video.title} on VYONEX: ${res.data.shareUrl}`,
+        message: `${video.title} on FIC VYONEX: ${res.data.shareUrl}`,
         url: res.data.shareUrl,
       }).catch(() => {});
     } catch {
@@ -378,275 +479,466 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
     }
   };
 
-  return (
-    <View style={[styles.card, SHADOWS.sm, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-      {/* Creator Header */}
-      <View style={styles.creatorRow}>
+  const renderPlayerViewport = (isReelMode: boolean) => (
+    <View
+      style={
+        isReelMode
+          ? [styles.reelViewport, { height: reelHeight ?? Math.max(480, windowHeight - 170) }]
+          : [styles.playerBox, { height: playerHeight }]
+      }
+    >
+      {resolvedVideoUrl && !videoError ? (
         <TouchableOpacity
-          style={styles.creatorLeft}
-          onPress={() => onOpenCreator(video.creatorId)}
+          activeOpacity={0.96}
+          style={styles.playerTouchable}
+          onPress={() => setPausedByUser((p) => !p)}
         >
-          <VAvatar
-            name={video.creator.fullName}
-            imageUrl={video.creator.avatarUrl}
-            size="md"
-            storyRing
-            verified={video.creator.isVerified}
+          <Video
+            ref={videoRef}
+            source={{ uri: resolvedVideoUrl }}
+            posterSource={resolvedThumbnailUrl ? { uri: resolvedThumbnailUrl } : undefined}
+            usePoster={Boolean(resolvedThumbnailUrl)}
+            resizeMode={ResizeMode.COVER}
+            isLooping
+            shouldPlay={isActive && !pausedByUser && !fullScreenOpen}
+            isMuted={muted || activeAudioLang !== 'ORIGINAL'}
+            onPlaybackStatusUpdate={handleStatusUpdate}
+            onError={() => setVideoError(true)}
+            style={styles.video}
           />
-          <View style={{ flex: 1 }}>
-            <View style={styles.nameRow}>
-              <Text style={[styles.creatorName, { color: theme.textPrimary }]} numberOfLines={1}>
-                {video.creator.fullName}
-              </Text>
-              {video.creator.rewardLevel && video.creator.rewardBadgeVisible !== false && (
-                <RewardBadge level={video.creator.rewardLevel} compact />
-              )}
+          {buffering && (
+            <View style={styles.overlayCenter}>
+              <ActivityIndicator color="#FFFFFF" size="large" />
             </View>
-            <Text style={[styles.creatorSub, { color: theme.textSecondary }]} numberOfLines={1}>
-              @{video.creator.username} · {getRoleLabel(video.creator.activeRole)}
-            </Text>
-          </View>
+          )}
+          {pausedByUser && !buffering && (
+            <View style={styles.overlayCenter}>
+              <View style={styles.playCircle}>
+                <Ionicons name="play" size={28} color="#FFFFFF" />
+              </View>
+            </View>
+          )}
         </TouchableOpacity>
-
-        {!isOwnVideo && (
-          <TouchableOpacity
-            onPress={() => void toggleFollow()}
-            style={[
-              styles.followBtn,
-              {
-                backgroundColor: video.isFollowingCreator ? theme.background : theme.secondary,
-                borderColor: theme.secondary,
-              },
-            ]}
-          >
-            <Text
+      ) : (
+        <View style={styles.errorBox}>
+          <Ionicons name="videocam-off-outline" size={32} color="#94A3B8" />
+          <Text style={styles.errorText}>Video stream unavailable</Text>
+          {resolvedVideoUrl && (
+            <TouchableOpacity
+              onPress={() => setVideoError(false)}
               style={{
-                fontSize: 12,
-                fontWeight: '700',
-                color: video.isFollowingCreator ? theme.secondary : '#FFFFFF',
+                marginTop: 4,
+                paddingHorizontal: 14,
+                paddingVertical: 7,
+                borderRadius: 999,
+                backgroundColor: 'rgba(53, 109, 243, 0.22)',
+                borderWidth: 1,
+                borderColor: 'rgba(96, 165, 250, 0.5)',
               }}
             >
-              {video.isFollowingCreator ? 'Following' : 'Follow'}
-            </Text>
-          </TouchableOpacity>
-        )}
+              <Text style={{ color: '#93C5FD', fontSize: 12, fontWeight: '700' }}>
+                Retry Stream
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+
+      {isReelMode && (
+        <>
+          <LinearGradient
+            colors={['rgba(11,18,32,0.58)', 'rgba(11,18,32,0)']}
+            style={styles.reelTopScrim}
+            pointerEvents="none"
+          />
+          <LinearGradient
+            colors={['rgba(11,18,32,0)', 'rgba(11,18,32,0.86)']}
+            style={styles.reelBottomScrim}
+            pointerEvents="none"
+          />
+        </>
+      )}
+
+      {/* Top Badges */}
+      <View style={styles.topOverlay}>
+        <View style={styles.pillDark}>
+          <Text style={styles.pillText}>{video.category}</Text>
+        </View>
+        <View style={styles.pillDark}>
+          <Text style={styles.pillText}>{video.originalLanguage}</Text>
+        </View>
       </View>
 
-      {/* Video Player Viewport */}
-      <View style={[styles.playerBox, { height: playerHeight }]}>
-        {resolvedVideoUrl && !videoError ? (
+      {isReelMode && (
+        <View style={styles.reelTopRightControls}>
           <TouchableOpacity
-            activeOpacity={0.95}
-            style={styles.playerTouchable}
-            onPress={() => setPausedByUser((p) => !p)}
+            onPress={() => setLangModalOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Subtitles and Audio Language"
+            style={styles.ctrlBtn}
           >
-            <Video
-              ref={videoRef}
-              source={{ uri: resolvedVideoUrl }}
-              posterSource={resolvedThumbnailUrl ? { uri: resolvedThumbnailUrl } : undefined}
-              usePoster={Boolean(resolvedThumbnailUrl)}
-              resizeMode={ResizeMode.COVER}
-              isLooping
-              shouldPlay={isActive && !pausedByUser}
-              isMuted={muted || activeAudioLang !== 'ORIGINAL'}
-              onPlaybackStatusUpdate={handleStatusUpdate}
-              onError={() => setVideoError(true)}
-              style={styles.video}
-            />
-            {buffering && (
-              <View style={styles.overlayCenter}>
-                <ActivityIndicator color="#FFFFFF" size="large" />
-              </View>
-            )}
-            {pausedByUser && !buffering && (
-              <View style={styles.overlayCenter}>
-                <View style={styles.playCircle}>
-                  <Ionicons name="play" size={28} color="#FFFFFF" />
-                </View>
-              </View>
-            )}
+            <Ionicons name="language-outline" size={18} color="#FFFFFF" />
           </TouchableOpacity>
-        ) : (
-          <View style={styles.errorBox}>
-            <Ionicons name="videocam-off-outline" size={32} color="#94A3B8" />
-            <Text style={styles.errorText}>Video stream unavailable</Text>
-            {resolvedVideoUrl && (
-              <TouchableOpacity
-                onPress={() => setVideoError(false)}
-                style={{
-                  marginTop: 4,
-                  paddingHorizontal: 14,
-                  paddingVertical: 7,
-                  borderRadius: 999,
-                  backgroundColor: 'rgba(53, 109, 243, 0.22)',
-                  borderWidth: 1,
-                  borderColor: 'rgba(96, 165, 250, 0.5)',
-                }}
-              >
-                <Text style={{ color: '#93C5FD', fontSize: 12, fontWeight: '700' }}>
-                  Retry Stream
-                </Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
-
-        {/* Top Badges */}
-        <View style={styles.topOverlay}>
-          <View style={styles.pillDark}>
-            <Text style={styles.pillText}>{video.category}</Text>
-          </View>
-          <View style={styles.pillDark}>
-            <Text style={styles.pillText}>{video.originalLanguage}</Text>
-          </View>
+          <TouchableOpacity
+            onPress={handleToggleMute}
+            accessibilityRole="button"
+            accessibilityLabel={muted ? 'Unmute video' : 'Mute video'}
+            style={styles.ctrlBtn}
+          >
+            <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={18} color="#FFFFFF" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setFullScreenOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Fullscreen playback"
+            style={styles.ctrlBtn}
+          >
+            <Ionicons name="expand-outline" size={18} color="#FFFFFF" />
+          </TouchableOpacity>
         </View>
+      )}
 
-        {/* Active Translated Subtitle Overlay (no video restart) */}
-        {(() => {
-          const activeCue =
-            activeSubLang !== 'OFF'
-              ? subCues.find((c) => currentPosMs >= c.startMs && currentPosMs <= c.endMs)
-              : undefined;
-          if (!activeCue) return null;
-          return (
-            <View style={styles.subtitleOverlay} pointerEvents="none">
-              <Text
-                style={[
-                  styles.subtitleText,
-                  { writingDirection: subRtl ? 'rtl' : 'ltr' },
-                ]}
-              >
-                {activeCue.text}
-              </Text>
-              {subAiLabel && (
-                <Text style={styles.subtitleBadge}>
-                  {activeSubLang} · AI Subtitle
-                </Text>
-              )}
-            </View>
-          );
-        })()}
+      {/* Active Subtitle Overlay */}
+      {renderSubtitleOverlay(false, isReelMode)}
 
-        {/* Bottom Player Controls */}
+      {!isReelMode && (
         <View style={styles.bottomControls}>
           <TouchableOpacity onPress={() => setLangModalOpen(true)} style={styles.ctrlBtn}>
             <Ionicons name="language-outline" size={18} color="#FFFFFF" />
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setMuted((m) => !m)} style={styles.ctrlBtn}>
-            <Ionicons
-              name={muted ? 'volume-mute' : 'volume-high'}
-              size={18}
-              color="#FFFFFF"
-            />
+          <TouchableOpacity onPress={handleToggleMute} style={styles.ctrlBtn}>
+            <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={18} color="#FFFFFF" />
           </TouchableOpacity>
           <TouchableOpacity onPress={() => setFullScreenOpen(true)} style={styles.ctrlBtn}>
             <Ionicons name="expand-outline" size={18} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
+      )}
 
-        <View style={styles.progressTrack}>
-          <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
-        </View>
+      {isReelMode && (
+        <>
+          <View style={styles.reelRightRail}>
+            <TouchableOpacity
+              style={styles.reelRailBtn}
+              accessibilityRole="button"
+              accessibilityLabel={video.isLiked ? 'Unlike video' : 'Like video'}
+              onPress={() => void toggleLike()}
+            >
+              <Animated.View style={{ transform: [{ scale: likeScale }] }}>
+                <Ionicons
+                  name={video.isLiked ? 'heart' : 'heart-outline'}
+                  size={25}
+                  color={video.isLiked ? '#F87171' : '#FFFFFF'}
+                />
+              </Animated.View>
+              <Text style={styles.reelRailLabel}>{formatCompactCount(video.likesCount)}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.reelRailBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Open comments"
+              onPress={() => onOpenComments(video)}
+            >
+              <Ionicons name="chatbubble-outline" size={23} color="#FFFFFF" />
+              <Text style={styles.reelRailLabel}>{formatCompactCount(video.commentsCount)}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.reelRailBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Share video"
+              onPress={() => void handleShare()}
+            >
+              <Ionicons name="share-social-outline" size={23} color="#FFFFFF" />
+              <Text style={styles.reelRailLabel}>
+                {shareFeedback ?? formatCompactCount(video.sharesCount)}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.reelRailBtn}
+              accessibilityRole="button"
+              accessibilityLabel={video.isSaved ? 'Remove bookmark' : 'Save video'}
+              onPress={() => void toggleSave()}
+            >
+              <Animated.View style={{ transform: [{ scale: saveScale }] }}>
+                <Ionicons
+                  name={video.isSaved ? 'bookmark' : 'bookmark-outline'}
+                  size={23}
+                  color={video.isSaved ? '#35C9D0' : '#FFFFFF'}
+                />
+              </Animated.View>
+              <Text style={styles.reelRailLabel}>{formatCompactCount(video.savesCount)}</Text>
+            </TouchableOpacity>
+
+            {!isOwnVideo && video.enquiriesEnabled !== false && (
+              <TouchableOpacity
+                style={styles.reelRailBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Send Business Enquiry"
+                onPress={() => setEnquiryOpen(true)}
+              >
+                <Ionicons name="briefcase-outline" size={22} color="#35C9D0" />
+                <Text style={[styles.reelRailLabel, { color: '#35C9D0' }]}>Enquire</Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={styles.reelRailBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Report video"
+              onPress={() => onReportVideo(video)}
+            >
+              <Ionicons name="flag-outline" size={20} color="#CBD5E1" />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.reelBottomMeta}>
+            <View style={styles.reelCreatorLine}>
+              <TouchableOpacity
+                onPress={() => onOpenCreator(video.creatorId)}
+                style={styles.reelCreatorTap}
+                activeOpacity={0.85}
+              >
+                <VAvatar
+                  name={video.creator.fullName}
+                  imageUrl={video.creator.avatarUrl}
+                  size="sm"
+                  verified={video.creator.isVerified}
+                />
+                <View style={{ flex: 1 }}>
+                  <View style={styles.nameRow}>
+                    <Text style={styles.reelCreatorName} numberOfLines={1}>
+                      {video.creator.fullName}
+                    </Text>
+                    {video.creator.rewardLevel && video.creator.rewardBadgeVisible !== false && (
+                      <RewardBadge level={video.creator.rewardLevel} compact />
+                    )}
+                  </View>
+                  <Text style={styles.reelCreatorSub} numberOfLines={1}>
+                    @{video.creator.username} · {getRoleLabel(video.creator.activeRole)}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+
+              {!isOwnVideo && (
+                <TouchableOpacity
+                  onPress={() => void toggleFollow()}
+                  style={[
+                    styles.reelFollowBtn,
+                    {
+                      backgroundColor: video.isFollowingCreator
+                        ? 'rgba(255,255,255,0.16)'
+                        : '#356DF3',
+                      borderColor: video.isFollowingCreator
+                        ? 'rgba(255,255,255,0.5)'
+                        : '#356DF3',
+                    },
+                  ]}
+                >
+                  <Text style={styles.reelFollowText}>
+                    {video.isFollowingCreator ? 'Following' : 'Follow'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <TouchableOpacity
+              activeOpacity={0.9}
+              onPress={() => setCaptionExpanded((prev) => !prev)}
+            >
+              <Text style={styles.reelTitle} numberOfLines={captionExpanded ? 3 : 1}>
+                {video.title}
+              </Text>
+              {Boolean(video.description) && (
+                <Text style={styles.reelDesc} numberOfLines={captionExpanded ? 6 : 2}>
+                  {video.description}
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            {video.hashtags.length > 0 && (
+              <Text style={styles.reelHashtags} numberOfLines={1}>
+                {video.hashtags.map((h) => `#${h}`).join('  ')}
+              </Text>
+            )}
+          </View>
+        </>
+      )}
+
+      <View style={styles.progressTrack}>
+        <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
       </View>
+    </View>
+  );
 
-      {/* Metadata & Description */}
-      <View style={styles.metaBlock}>
-        <Text style={[styles.title, { color: theme.textPrimary }]}>{video.title}</Text>
-        <Text style={[styles.desc, { color: theme.textSecondary }]} numberOfLines={3}>
-          {video.description}
-        </Text>
-        {video.hashtags.length > 0 && (
-          <Text style={[styles.hashtags, { color: theme.secondary }]} numberOfLines={1}>
-            {video.hashtags.map((h) => `#${h}`).join('  ')}
-          </Text>
-        )}
-      </View>
+  return (
+    <View
+      style={
+        mode === 'reel'
+          ? { width: '100%', backgroundColor: '#0B1220' }
+          : [styles.card, SHADOWS.sm, { backgroundColor: theme.surface, borderColor: theme.border }]
+      }
+    >
+      {mode === 'reel' ? (
+        renderPlayerViewport(true)
+      ) : (
+        <>
+          {/* Creator Header */}
+          <View style={styles.creatorRow}>
+            <TouchableOpacity
+              style={styles.creatorLeft}
+              onPress={() => onOpenCreator(video.creatorId)}
+            >
+              <VAvatar
+                name={video.creator.fullName}
+                imageUrl={video.creator.avatarUrl}
+                size="md"
+                storyRing
+                verified={video.creator.isVerified}
+              />
+              <View style={{ flex: 1 }}>
+                <View style={styles.nameRow}>
+                  <Text style={[styles.creatorName, { color: theme.textPrimary }]} numberOfLines={1}>
+                    {video.creator.fullName}
+                  </Text>
+                  {video.creator.rewardLevel && video.creator.rewardBadgeVisible !== false && (
+                    <RewardBadge level={video.creator.rewardLevel} compact />
+                  )}
+                </View>
+                <Text style={[styles.creatorSub, { color: theme.textSecondary }]} numberOfLines={1}>
+                  @{video.creator.username} · {getRoleLabel(video.creator.activeRole)}
+                </Text>
+              </View>
+            </TouchableOpacity>
 
-      {/* Action Rail */}
-      <View style={[styles.actionRail, { borderTopColor: theme.border }]}>
-        <TouchableOpacity
-          style={styles.actionBtn}
-          accessibilityRole="button"
-          accessibilityLabel={video.isLiked ? 'Unlike video' : 'Like video'}
-          onPress={() => void toggleLike()}
-        >
-          <Animated.View style={{ transform: [{ scale: likeScale }] }}>
-            <Ionicons
-              name={video.isLiked ? 'heart' : 'heart-outline'}
-              size={20}
-              color={video.isLiked ? theme.danger : theme.textSecondary}
-            />
-          </Animated.View>
-          <Text style={[styles.actionCount, { color: theme.textSecondary }]}>
-            {formatCompactCount(video.likesCount)}
-          </Text>
-        </TouchableOpacity>
+            {!isOwnVideo && (
+              <TouchableOpacity
+                onPress={() => void toggleFollow()}
+                style={[
+                  styles.followBtn,
+                  {
+                    backgroundColor: video.isFollowingCreator ? theme.background : theme.secondary,
+                    borderColor: theme.secondary,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '700',
+                    color: video.isFollowingCreator ? theme.secondary : '#FFFFFF',
+                  }}
+                >
+                  {video.isFollowingCreator ? 'Following' : 'Follow'}
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
 
-        <TouchableOpacity
-          style={styles.actionBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Open comments"
-          onPress={() => onOpenComments(video)}
-        >
-          <Ionicons name="chatbubble-outline" size={19} color={theme.textSecondary} />
-          <Text style={[styles.actionCount, { color: theme.textSecondary }]}>
-            {formatCompactCount(video.commentsCount)}
-          </Text>
-        </TouchableOpacity>
+          {renderPlayerViewport(false)}
 
-        <TouchableOpacity
-          style={styles.actionBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Share video"
-          onPress={() => void handleShare()}
-        >
-          <Ionicons name="share-social-outline" size={19} color={theme.textSecondary} />
-          <Text style={[styles.actionCount, { color: theme.textSecondary }]}>
-            {shareFeedback ?? formatCompactCount(video.sharesCount)}
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.actionBtn}
-          accessibilityRole="button"
-          accessibilityLabel={video.isSaved ? 'Remove bookmark' : 'Save video'}
-          onPress={() => void toggleSave()}
-        >
-          <Animated.View style={{ transform: [{ scale: saveScale }] }}>
-            <Ionicons
-              name={video.isSaved ? 'bookmark' : 'bookmark-outline'}
-              size={19}
-              color={video.isSaved ? theme.secondary : theme.textSecondary}
-            />
-          </Animated.View>
-          <Text style={[styles.actionCount, { color: theme.textSecondary }]}>
-            {formatCompactCount(video.savesCount)}
-          </Text>
-        </TouchableOpacity>
-
-        {!isOwnVideo && video.enquiriesEnabled !== false && (
-          <TouchableOpacity
-            style={styles.actionBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Send Business Enquiry"
-            onPress={() => setEnquiryOpen(true)}
-          >
-            <Ionicons name="briefcase-outline" size={18} color={theme.secondary} />
-            <Text style={[styles.actionCount, { color: theme.secondary }]}>
-              Enquire
+          {/* Metadata & Description */}
+          <View style={styles.metaBlock}>
+            <Text style={[styles.title, { color: theme.textPrimary }]}>{video.title}</Text>
+            <Text style={[styles.desc, { color: theme.textSecondary }]} numberOfLines={3}>
+              {video.description}
             </Text>
-          </TouchableOpacity>
-        )}
+            {video.hashtags.length > 0 && (
+              <Text style={[styles.hashtags, { color: theme.secondary }]} numberOfLines={1}>
+                {video.hashtags.map((h) => `#${h}`).join('  ')}
+              </Text>
+            )}
+          </View>
 
-        <TouchableOpacity
-          style={styles.actionBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Report video"
-          onPress={() => onReportVideo(video)}
-        >
-          <Ionicons name="flag-outline" size={18} color={theme.textMuted} />
-        </TouchableOpacity>
-      </View>
+          {/* Action Rail */}
+          <View style={[styles.actionRail, { borderTopColor: theme.border }]}>
+            <TouchableOpacity
+              style={styles.actionBtn}
+              accessibilityRole="button"
+              accessibilityLabel={video.isLiked ? 'Unlike video' : 'Like video'}
+              onPress={() => void toggleLike()}
+            >
+              <Animated.View style={{ transform: [{ scale: likeScale }] }}>
+                <Ionicons
+                  name={video.isLiked ? 'heart' : 'heart-outline'}
+                  size={20}
+                  color={video.isLiked ? theme.danger : theme.textSecondary}
+                />
+              </Animated.View>
+              <Text style={[styles.actionCount, { color: theme.textSecondary }]}>
+                {formatCompactCount(video.likesCount)}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.actionBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Open comments"
+              onPress={() => onOpenComments(video)}
+            >
+              <Ionicons name="chatbubble-outline" size={19} color={theme.textSecondary} />
+              <Text style={[styles.actionCount, { color: theme.textSecondary }]}>
+                {formatCompactCount(video.commentsCount)}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.actionBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Share video"
+              onPress={() => void handleShare()}
+            >
+              <Ionicons name="share-social-outline" size={19} color={theme.textSecondary} />
+              <Text style={[styles.actionCount, { color: theme.textSecondary }]}>
+                {shareFeedback ?? formatCompactCount(video.sharesCount)}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.actionBtn}
+              accessibilityRole="button"
+              accessibilityLabel={video.isSaved ? 'Remove bookmark' : 'Save video'}
+              onPress={() => void toggleSave()}
+            >
+              <Animated.View style={{ transform: [{ scale: saveScale }] }}>
+                <Ionicons
+                  name={video.isSaved ? 'bookmark' : 'bookmark-outline'}
+                  size={19}
+                  color={video.isSaved ? theme.secondary : theme.textSecondary}
+                />
+              </Animated.View>
+              <Text style={[styles.actionCount, { color: theme.textSecondary }]}>
+                {formatCompactCount(video.savesCount)}
+              </Text>
+            </TouchableOpacity>
+
+            {!isOwnVideo && video.enquiriesEnabled !== false && (
+              <TouchableOpacity
+                style={styles.actionBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Send Business Enquiry"
+                onPress={() => setEnquiryOpen(true)}
+              >
+                <Ionicons name="briefcase-outline" size={18} color={theme.secondary} />
+                <Text style={[styles.actionCount, { color: theme.secondary }]}>
+                  Enquire
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={styles.actionBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Report video"
+              onPress={() => onReportVideo(video)}
+            >
+              <Ionicons name="flag-outline" size={18} color={theme.textMuted} />
+            </TouchableOpacity>
+          </View>
+        </>
+      )}
 
       {/* Language Selection Modal (Subtitles & Audio Tracks) */}
       <Modal
@@ -667,35 +959,42 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
             </View>
 
             <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textSecondary, marginTop: 10 }}>
-              Video Subtitles {(video.availableSubtitleLanguages ?? []).length === 0 ? '(None generated yet)' : '(Switches live)'}
+              Video Subtitles
             </Text>
-            <View style={styles.langChipWrap}>
-              {(['OFF', ...((video.availableSubtitleLanguages ?? []) as TranslationLanguageCode[])] as const).map(
-                (opt) => {
-                  const selected = activeSubLang === opt;
-                  return (
-                    <TouchableOpacity
-                      key={opt}
-                      onPress={() => {
-                        userOverrodeLangRef.current = true;
-                        void selectSubtitleLanguage(opt);
-                      }}
-                      style={[
-                        styles.langChip,
-                        {
-                          backgroundColor: selected ? theme.secondary : theme.background,
-                          borderColor: selected ? theme.secondary : theme.border,
-                        },
-                      ]}
-                    >
-                      <Text style={{ fontSize: 12, fontWeight: '700', color: selected ? '#FFF' : theme.textPrimary }}>
-                        {opt === 'OFF' ? 'Off' : opt}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                },
-              )}
-            </View>
+            {(video.availableSubtitleLanguages ?? []).length > 0 ? (
+              <View style={styles.langChipWrap}>
+                {(['OFF', ...((video.availableSubtitleLanguages ?? []) as TranslationLanguageCode[])] as const).map(
+                  (opt) => {
+                    const selected = activeSubLang === opt;
+                    const originalCode = toTranslationLanguageCode(video.originalLanguage, 'EN');
+                    return (
+                      <TouchableOpacity
+                        key={opt}
+                        onPress={() => {
+                          userOverrodeLangRef.current = true;
+                          void selectSubtitleLanguage(opt);
+                        }}
+                        style={[
+                          styles.langChip,
+                          {
+                            backgroundColor: selected ? theme.secondary : theme.background,
+                            borderColor: selected ? theme.secondary : theme.border,
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: selected ? '#FFF' : theme.textPrimary }}>
+                          {opt === 'OFF' ? 'Off' : opt === originalCode ? `${opt} (Original)` : opt}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  },
+                )}
+              </View>
+            ) : (
+              <Text style={{ fontSize: 12, color: theme.textMuted, marginTop: 4 }}>
+                No subtitle track generated for this video yet (Audio: {video.originalLanguage}).
+              </Text>
+            )}
 
             <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textSecondary, marginTop: 12 }}>
               Preferred Viewing Language (All 11 Languages)
@@ -793,7 +1092,7 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
 
       {/* Fullscreen Playback Modal */}
       <Modal
-        visible={fullScreenOpen}
+        visible={isActive && fullScreenOpen}
         animationType={Platform.OS === 'web' ? 'none' : 'fade'}
         onRequestClose={() => setFullScreenOpen(false)}
       >
@@ -808,11 +1107,15 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
             <Video
               source={{ uri: resolvedVideoUrl }}
               useNativeControls
-              shouldPlay
+              shouldPlay={isActive && fullScreenOpen}
+              isMuted={muted || activeAudioLang !== 'ORIGINAL'}
+              progressUpdateIntervalMillis={250}
+              onPlaybackStatusUpdate={handleStatusUpdate}
               resizeMode={ResizeMode.CONTAIN}
               style={{ width: '100%', height: '82%' }}
             />
           )}
+          {renderSubtitleOverlay(true)}
         </View>
       </Modal>
 
@@ -872,6 +1175,104 @@ const styles = StyleSheet.create({
     height: 360,
     backgroundColor: '#0B1220',
     position: 'relative',
+  },
+  reelViewport: {
+    width: '100%',
+    backgroundColor: '#0B1220',
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  reelTopScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 92,
+  },
+  reelBottomScrim: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 220,
+  },
+  reelTopRightControls: {
+    position: 'absolute',
+    top: 10,
+    right: 12,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  reelRightRail: {
+    position: 'absolute',
+    right: 10,
+    bottom: 24,
+    alignItems: 'center',
+    gap: 14,
+  },
+  reelRailBtn: {
+    alignItems: 'center',
+    gap: 2,
+    minWidth: 44,
+  },
+  reelRailLabel: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  reelBottomMeta: {
+    position: 'absolute',
+    left: 14,
+    right: 76,
+    bottom: 20,
+    gap: 6,
+  },
+  reelCreatorLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  reelCreatorTap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  reelCreatorName: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  reelCreatorSub: {
+    color: '#CBD5E1',
+    fontSize: 11,
+  },
+  reelFollowBtn: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  reelFollowText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  reelTitle: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  reelDesc: {
+    color: '#E2E8F0',
+    fontSize: 12.5,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  reelHashtags: {
+    color: '#93C5FD',
+    fontSize: 12,
+    fontWeight: '600',
   },
   playerTouchable: { flex: 1 },
   video: { width: '100%', height: '100%' },

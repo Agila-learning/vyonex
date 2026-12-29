@@ -70,8 +70,8 @@ export function verifyTotpCode(secret: string, candidateCode: string): boolean {
 }
 
 export function buildOtpAuthUri(email: string, secret: string): string {
-  const issuer = encodeURIComponent('VYONEX Super Admin');
-  const label = encodeURIComponent(`VYONEX Super Admin:${email}`);
+  const issuer = encodeURIComponent('FIC VYONEX Super Admin');
+  const label = encodeURIComponent(`FIC VYONEX Super Admin:${email}`);
   return `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30`;
 }
 
