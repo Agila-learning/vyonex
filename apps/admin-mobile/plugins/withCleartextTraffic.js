@@ -1,4 +1,4 @@
-const { AndroidConfig, withAndroidManifest, withGradleProperties } = require('@expo/config-plugins');
+const { AndroidConfig, withBaseMod, withGradleProperties } = require('@expo/config-plugins');
 
 const NON_DEV_PROFILES = new Set(['staging', 'preview', 'production']);
 
@@ -46,24 +46,33 @@ function resolveCleartextTrafficPolicy(config = {}, props = {}, env = process.en
 function withAndroidBuildAndNetworkConfig(config, props = {}) {
   const { allowCleartext } = resolveCleartextTrafficPolicy(config, props, process.env);
 
-  let updated = withAndroidManifest(config, (mod) => {
-    mod.modResults.manifest.$ = mod.modResults.manifest.$ || {};
-    if (!mod.modResults.manifest.$['xmlns:tools']) {
-      mod.modResults.manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
-    }
-    const application = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
-    application.$['android:usesCleartextTraffic'] = allowCleartext ? 'true' : 'false';
-
-    const metaList = Array.isArray(application['meta-data']) ? application['meta-data'] : [];
-    for (const meta of metaList) {
-      const name = meta && meta.$ && meta.$['android:name'];
-      if (name === 'com.google.firebase.messaging.default_notification_channel_id') {
-        meta.$['tools:replace'] = 'android:value';
-      } else if (name === 'com.google.firebase.messaging.default_notification_color') {
-        meta.$['tools:replace'] = 'android:resource';
+  let updated = withBaseMod(config, {
+    platform: 'android',
+    mod: 'manifest',
+    isProvider: false,
+    async action(rawMod) {
+      const mod =
+        rawMod.modRequest && typeof rawMod.modRequest.nextMod === 'function'
+          ? await rawMod.modRequest.nextMod(rawMod)
+          : rawMod;
+      mod.modResults.manifest.$ = mod.modResults.manifest.$ || {};
+      if (!mod.modResults.manifest.$['xmlns:tools']) {
+        mod.modResults.manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
       }
-    }
-    return mod;
+      const application = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
+      application.$['android:usesCleartextTraffic'] = allowCleartext ? 'true' : 'false';
+
+      const metaList = Array.isArray(application['meta-data']) ? application['meta-data'] : [];
+      for (const meta of metaList) {
+        const name = meta && meta.$ && meta.$['android:name'];
+        if (name === 'com.google.firebase.messaging.default_notification_channel_id') {
+          meta.$['tools:replace'] = 'android:value';
+        } else if (name === 'com.google.firebase.messaging.default_notification_color') {
+          meta.$['tools:replace'] = 'android:resource';
+        }
+      }
+      return mod;
+    },
   });
 
   updated = withGradleProperties(updated, (mod) => {
