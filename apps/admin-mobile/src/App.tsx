@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,6 +7,7 @@ import { createNavigationContainerRef, NavigationContainer } from '@react-naviga
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
+import { adminMobileApi } from './lib/api';
 import {
   AdminNotificationTarget,
   ensureAdminNotificationChannel,
@@ -28,7 +29,27 @@ const AdminNavigator: React.FC = () => {
   const { isInitializing, isAuthenticated } = useAdminAuth();
   const { theme, isDark } = useTheme();
   const [navReady, setNavReady] = useState(false);
+  const [unreadAlertsCount, setUnreadAlertsCount] = useState(0);
   const pendingTargetRef = useRef<AdminNotificationTarget | null>(null);
+
+  const refreshUnreadCount = useCallback(async () => {
+    if (!isAuthenticated) {
+      setUnreadAlertsCount(0);
+      return;
+    }
+    const res = await adminMobileApi.notifications.unreadCount().catch(() => null);
+    if (res) {
+      setUnreadAlertsCount(res.data.unreadCount);
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    void refreshUnreadCount();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshUnreadCount();
+    });
+    return () => sub.remove();
+  }, [refreshUnreadCount]);
 
   const flushPendingAdminRoute = useCallback(() => {
     if (!isAuthenticated || !navReady || !adminNavRef.isReady()) return;
@@ -139,6 +160,7 @@ const AdminNavigator: React.FC = () => {
           name="More"
           component={AdminMoreHubScreen}
           options={{
+            tabBarBadge: unreadAlertsCount > 0 ? (unreadAlertsCount > 9 ? '9+' : unreadAlertsCount) : undefined,
             tabBarIcon: ({ color, size }) => (
               <Ionicons name="grid-outline" color={color} size={size} />
             ),

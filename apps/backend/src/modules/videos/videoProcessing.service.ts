@@ -15,6 +15,7 @@ import {
 } from '../../common/storage/storage.factory';
 import { verifySafeMediaMagicBytes } from '../../common/utils/fileValidation';
 import { getEnv } from '../../config/env';
+import { notificationService } from '../notifications/notification.service';
 import { FfmpegAudioProcessingProvider } from '../videoTranslations/providers/ffmpegAudioProvider';
 import { ModerationHistoryModel } from './moderationHistory.model';
 import { VideoDocument, VideoModel } from './video.model';
@@ -163,6 +164,19 @@ export const videoProcessingService = {
           action: 'SUBMIT',
           notes: `FFmpeg clipped video (${claimed.trimStartSeconds ?? 0}s - ${claimed.trimEndSeconds ?? clipped.durationSeconds}s) and submitted for moderation`,
         });
+
+        await notificationService
+          .notifySuperAdmins({
+            actorId: claimed.creatorId.toString(),
+            actorName: params.creatorEmail,
+            type: 'ADMIN_MODERATION',
+            title: 'Trimmed Video Pending Review',
+            message: `"${claimed.title}" finished processing and needs moderation approval.`,
+            entityType: 'VIDEO',
+            entityId: claimed._id.toString(),
+            idempotencyKey: `admin-video-trim:${claimed._id.toString()}:${claimed.updatedAt.getTime()}`,
+          })
+          .catch(() => {});
       } else {
         claimed.status = 'DRAFT';
         await claimed.save();

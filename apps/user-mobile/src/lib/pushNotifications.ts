@@ -4,12 +4,13 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { userApi } from './api';
 import {
+  parseResetPasswordDeepLink,
   parseVerificationDeepLink,
   resolveUserNotificationRoute,
   type UserNotificationRouteTarget,
 } from './notificationRouting';
 
-export { parseVerificationDeepLink, resolveUserNotificationRoute };
+export { parseResetPasswordDeepLink, parseVerificationDeepLink, resolveUserNotificationRoute };
 export type { UserNotificationRouteTarget };
 
 const PUSH_TOKEN_STORE_KEY = 'vyonex_user_registered_fcm_token';

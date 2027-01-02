@@ -31,7 +31,7 @@ import {
 } from '@vyonex/shared-types';
 import { getRoleLabel } from '@vyonex/shared-utils';
 import { CommentsModal } from '../components/CommentsModal';
-import { HamburgerDrawer } from '../components/HamburgerDrawer';
+import { DrawerSection, HamburgerDrawer } from '../components/HamburgerDrawer';
 import { StoryBar } from '../components/StoryBar';
 import { StoryViewerModal } from '../components/StoryViewerModal';
 import {
@@ -66,6 +66,9 @@ interface HomeScreenProps {
   onOpenDiscover?: () => void;
   onOpenOpportunities?: () => void;
   onOpenOwnProfile?: () => void;
+  onOpenEditProfile?: () => void;
+  onOpenSponsorships?: () => void;
+  onOpenCreatorHub?: () => void;
   onOpenSubscription?: () => void;
   onOpenUploadStory?: () => void;
   onOpenAnalytics?: () => void;
@@ -74,7 +77,7 @@ interface HomeScreenProps {
   onOpenBusinessLeads?: () => void;
   onOpenSavedVideos?: () => void;
   onOpenSettings?: () => void;
-  onOpenNetworkHub?: () => void;
+  onOpenNetworkHub?: (initialTab?: 'connections' | 'requests' | 'followers' | 'following') => void;
   onOpenProfileViews?: () => void;
   onOpenJobsHub?: () => void;
   onOpenFeedPosts?: () => void;
@@ -88,6 +91,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenDiscover,
   onOpenOpportunities,
   onOpenOwnProfile,
+  onOpenEditProfile,
+  onOpenSponsorships,
+  onOpenCreatorHub,
   onOpenSubscription,
   onOpenUploadStory,
   onOpenAnalytics,
@@ -101,7 +107,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenJobsHub,
   onOpenFeedPosts,
 }) => {
-  const { user, switchRole } = useAuth();
+  const { user, switchRole, logout } = useAuth();
   const { theme } = useTheme();
   const isScreenFocused = useIsFocused();
   const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
@@ -118,6 +124,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [reelViewportHeight, setReelViewportHeight] = useState(0);
   const [feedMuted, setFeedMuted] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [trialBannerDismissed, setTrialBannerDismissed] = useState(false);
   const [trialState, setTrialState] = useState<SubscriptionTrialItem | null>(null);
   const [subState, setSubState] = useState<UserSubscriptionItem | null>(null);
 
@@ -279,110 +286,149 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
-      {/* Top Bar */}
-      <View style={[styles.topBar, { borderBottomColor: theme.border, backgroundColor: theme.surface }]}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <TouchableOpacity
-            onPress={() => setDrawerOpen(true)}
-            accessibilityLabel="Open navigation menu"
-            style={styles.bellBtn}
-          >
-            <Ionicons name="menu-outline" size={24} color={theme.textPrimary} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={onOpenOwnProfile}
-            activeOpacity={0.85}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
-          >
-            <VAvatar
-              name={user?.fullName ?? 'VY'}
-              imageUrl={user?.avatarUrl}
-              size="sm"
-              storyRing
-              verified={user?.isVerified}
-            />
-            <View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <Text style={[styles.brand, { color: theme.primary }]}>{VYONEX_BRAND.name}</Text>
-                <LinearGradient
-                  colors={['#356DF3', '#8055E8']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6 }}
-                >
-                  <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '700' }}>PRO</Text>
-                </LinearGradient>
+      {/* Clean 2-Row Responsive Header (Zero horizontal clipping on narrow screens) */}
+      <View style={[styles.headerShell, { borderBottomColor: theme.border, backgroundColor: theme.surface }]}>
+        <View style={styles.topBar}>
+          <View style={styles.topLeft}>
+            <TouchableOpacity
+              onPress={() => setDrawerOpen(true)}
+              accessibilityLabel="Open navigation menu"
+              style={styles.headerIconBtn}
+            >
+              <Ionicons name="menu-outline" size={23} color={theme.textPrimary} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={onOpenOwnProfile}
+              activeOpacity={0.85}
+              style={styles.brandTouch}
+            >
+              <VAvatar
+                name={user?.fullName ?? 'VY'}
+                imageUrl={user?.avatarUrl}
+                size="sm"
+                storyRing
+                verified={user?.isVerified}
+              />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <View style={styles.brandRow}>
+                  <Text style={[styles.brand, { color: theme.primary }]} numberOfLines={1}>
+                    {VYONEX_BRAND.name}
+                  </Text>
+                  <LinearGradient
+                    colors={['#356DF3', '#8055E8']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.proPill}
+                  >
+                    <Text style={styles.proPillText}>PRO</Text>
+                  </LinearGradient>
+                </View>
+                <Text style={[styles.roleText, { color: theme.secondary }]} numberOfLines={1}>
+                  {getRoleLabel(user?.activeRole ?? 'FREELANCER')}
+                </Text>
               </View>
-              <Text style={[styles.roleText, { color: theme.secondary }]}>
-                {getRoleLabel(user?.activeRole ?? 'FREELANCER')}
-              </Text>
-            </View>
-          </TouchableOpacity>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.topRight}>
+            {onOpenDiscover && (
+              <TouchableOpacity
+                onPress={onOpenDiscover}
+                accessibilityLabel="Search FIC VYONEX"
+                style={styles.headerIconBtn}
+              >
+                <Ionicons name="search-outline" size={20} color={theme.textPrimary} />
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              onPress={onOpenMessages}
+              accessibilityLabel="Messages"
+              style={styles.headerIconBtn}
+            >
+              <Ionicons name="chatbubbles-outline" size={20} color={theme.textPrimary} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={onOpenNotifications}
+              accessibilityLabel="Notifications"
+              style={styles.headerIconBtn}
+            >
+              <Ionicons name="notifications-outline" size={20} color={theme.textPrimary} />
+              {unreadCount > 0 && (
+                <View style={styles.badgeDot}>
+                  <Text style={styles.badgeDotText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          </View>
         </View>
 
-        <View style={styles.topRight}>
-          {onOpenDiscover && (
+        {/* Secondary Utility Row: Language Selector, Role Switch, Quick Deals/Posts */}
+        <View style={[styles.secondaryRow, { borderTopColor: theme.divider }]}>
+          <View style={styles.secondaryLeft}>
             <TouchableOpacity
-              onPress={onOpenDiscover}
-              accessibilityLabel="Search FIC VYONEX"
-              style={styles.bellBtn}
+              onPress={() => setLangPickerOpen(true)}
+              accessibilityLabel="Select feed language"
+              style={[
+                styles.utilityPill,
+                { backgroundColor: theme.surfaceSubtle, borderColor: theme.border },
+              ]}
             >
-              <Ionicons name="search-outline" size={21} color={theme.textPrimary} />
+              <Ionicons name="globe-outline" size={13} color={theme.secondary} />
+              <Text style={[styles.utilityPillText, { color: theme.textPrimary }]} numberOfLines={1}>
+                {selectedLang ?? 'All Languages'}
+              </Text>
+              <Ionicons name="chevron-down" size={12} color={theme.textMuted} />
             </TouchableOpacity>
-          )}
-          <TouchableOpacity
-            onPress={() => setLangPickerOpen(true)}
-            style={[styles.switchPill, { backgroundColor: theme.surfaceSubtle, borderWidth: 1, borderColor: theme.border }]}
-          >
-            <Ionicons name="globe-outline" size={14} color={theme.secondary} />
-            <Text style={{ fontSize: 11, fontWeight: '700', color: theme.textPrimary }}>
-              {selectedLang ?? 'All'}
-            </Text>
-          </TouchableOpacity>
-          {(user?.roles ?? []).length > 1 && (
-            <TouchableOpacity
-              onPress={() => {
-                const roles = user!.roles;
-                const next = roles[(roles.indexOf(user!.activeRole) + 1) % roles.length];
-                void switchRole(next);
-              }}
-              style={[styles.switchPill, { backgroundColor: theme.infoSoft }]}
-            >
-              <Ionicons name="swap-horizontal" size={14} color={theme.secondary} />
-            </TouchableOpacity>
-          )}
-          <TouchableOpacity
-            onPress={onOpenMessages}
-            accessibilityLabel="Messages"
-            style={styles.bellBtn}
-          >
-            <Ionicons name="chatbubbles-outline" size={21} color={theme.textPrimary} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={onOpenNotifications}
-            accessibilityLabel="Notifications"
-            style={styles.bellBtn}
-          >
-            <Ionicons name="notifications-outline" size={21} color={theme.textPrimary} />
-            {unreadCount > 0 && (
-              <View style={styles.badgeDot}>
-                <Text style={styles.badgeDotText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
-              </View>
+
+            {(user?.roles ?? []).length > 1 && (
+              <TouchableOpacity
+                onPress={() => {
+                  const roles = user!.roles;
+                  const next = roles[(roles.indexOf(user!.activeRole) + 1) % roles.length];
+                  void switchRole(next);
+                }}
+                accessibilityLabel="Switch active role"
+                style={[
+                  styles.utilityPill,
+                  { backgroundColor: theme.infoSoft, borderColor: 'transparent' },
+                ]}
+              >
+                <Ionicons name="swap-horizontal" size={13} color={theme.secondary} />
+                <Text style={[styles.utilityPillText, { color: theme.secondary }]} numberOfLines={1}>
+                  Switch Role
+                </Text>
+              </TouchableOpacity>
             )}
-          </TouchableOpacity>
+          </View>
+
+          {onOpenFeedPosts && (
+            <TouchableOpacity
+              onPress={onOpenFeedPosts}
+              accessibilityLabel="Open professional posts"
+              style={[
+                styles.utilityPill,
+                { backgroundColor: theme.surfaceSubtle, borderColor: theme.border },
+              ]}
+            >
+              <Ionicons name="newspaper-outline" size={13} color={theme.textSecondary} />
+              <Text style={[styles.utilityPillText, { color: theme.textSecondary }]}>Posts</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
-      {/* Stories Bar */}
-      <StoryBar
-        refreshSignal={storyRefreshSignal}
-        onAddStory={() => onOpenUploadStory?.()}
-        onOpenStoryGroup={(groups, idx) => {
-          setStoryGroups(groups);
-          setStoryGroupIdx(idx);
-          setStoryViewerOpen(true);
-        }}
-      />
+      {/* Stories Strip (Visually separated above feed filters) */}
+      <View style={styles.storiesSection}>
+        <StoryBar
+          refreshSignal={storyRefreshSignal}
+          onAddStory={() => onOpenUploadStory?.()}
+          onOpenStoryGroup={(groups, idx) => {
+            setStoryGroups(groups);
+            setStoryGroupIdx(idx);
+            setStoryViewerOpen(true);
+          }}
+        />
+      </View>
 
       {/* Feed Tabs */}
       <View style={{ backgroundColor: theme.surface, borderBottomWidth: 1, borderBottomColor: theme.border }}>
@@ -428,58 +474,77 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
       )}
 
-      {onOpenOpportunities && (
-        <TouchableOpacity
-          activeOpacity={0.9}
-          onPress={onOpenOpportunities}
-          style={[styles.dealsBanner, { backgroundColor: theme.surfaceSubtle, borderBottomColor: theme.border }]}
-        >
-          <Ionicons name="briefcase-outline" size={16} color={theme.secondary} />
-          <Text style={[styles.dealsBannerText, { color: theme.textPrimary }]} numberOfLines={1}>
-            Active Business &amp; Sponsorship Deals
-          </Text>
-          <Ionicons name="chevron-forward" size={16} color={theme.secondary} />
-        </TouchableOpacity>
-      )}
-
-      {trialState &&
-        !['ACTIVE', 'CANCEL_PENDING'].includes(subState?.status ?? '') &&
-        (trialState.status === 'ACTIVE' || trialState.status === 'EXPIRED') && (
-          <TouchableOpacity
-            activeOpacity={0.9}
-            onPress={onOpenSubscription ?? onOpenOwnProfile}
-            style={[
-              styles.dealsBanner,
-              {
-                backgroundColor:
-                  trialState.status === 'ACTIVE' ? theme.infoSoft : '#FEF3C7',
-                borderBottomColor: theme.border,
-              },
-            ]}
-          >
-            <Ionicons
-              name={trialState.status === 'ACTIVE' ? 'time-outline' : 'alert-circle-outline'}
-              size={15}
-              color={trialState.status === 'ACTIVE' ? theme.secondary : '#D97706'}
-            />
-            <Text
-              style={[
-                styles.dealsBannerText,
-                { color: trialState.status === 'ACTIVE' ? theme.secondary : '#92400E' },
-              ]}
-              numberOfLines={1}
+      {/* Compact Ecosystem & Dismissible Trial Banner Strip */}
+      {(onOpenOpportunities ||
+        (!trialBannerDismissed &&
+          trialState &&
+          !['ACTIVE', 'CANCEL_PENDING'].includes(subState?.status ?? '') &&
+          (trialState.status === 'ACTIVE' || trialState.status === 'EXPIRED'))) && (
+        <View style={[styles.compactStrip, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
+          {onOpenOpportunities && (
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={onOpenOpportunities}
+              style={[styles.stripChip, { backgroundColor: theme.surfaceSubtle, borderColor: theme.border }]}
             >
-              {trialState.status === 'ACTIVE'
-                ? `7-Day Free Trial · ${trialState.remainingDays} ${trialState.remainingDays === 1 ? 'day' : 'days'} pending · Manage AutoPay`
-                : 'Free Trial Expired · Subscribe ₹149/mo'}
-            </Text>
-            <Ionicons
-              name="chevron-forward"
-              size={15}
-              color={trialState.status === 'ACTIVE' ? theme.secondary : '#D97706'}
-            />
-          </TouchableOpacity>
-        )}
+              <Ionicons name="briefcase-outline" size={14} color={theme.secondary} />
+              <Text style={[styles.stripChipText, { color: theme.textPrimary }]} numberOfLines={1}>
+                Deals &amp; Opportunities
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {!trialBannerDismissed &&
+            trialState &&
+            !['ACTIVE', 'CANCEL_PENDING'].includes(subState?.status ?? '') &&
+            (trialState.status === 'ACTIVE' || trialState.status === 'EXPIRED') && (
+              <View
+                style={[
+                  styles.stripChip,
+                  {
+                    flex: 1,
+                    backgroundColor: trialState.status === 'ACTIVE' ? theme.infoSoft : '#FEF3C7',
+                    borderColor: 'transparent',
+                  },
+                ]}
+              >
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={onOpenSubscription ?? onOpenOwnProfile}
+                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}
+                >
+                  <Ionicons
+                    name={trialState.status === 'ACTIVE' ? 'time-outline' : 'alert-circle-outline'}
+                    size={13}
+                    color={trialState.status === 'ACTIVE' ? theme.secondary : '#D97706'}
+                  />
+                  <Text
+                    style={[
+                      styles.stripChipText,
+                      { color: trialState.status === 'ACTIVE' ? theme.secondary : '#92400E', flex: 1 },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {trialState.status === 'ACTIVE'
+                      ? `${trialState.remainingDays}d Free Trial · AutoPay`
+                      : 'Trial Expired · ₹149/mo'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setTrialBannerDismissed(true)}
+                  accessibilityLabel="Dismiss trial banner"
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                >
+                  <Ionicons
+                    name="close"
+                    size={14}
+                    color={trialState.status === 'ACTIVE' ? theme.secondary : '#92400E'}
+                  />
+                </TouchableOpacity>
+              </View>
+            )}
+        </View>
+      )}
 
       {/* Full-Screen Vertical Reels Video Feed */}
       <View
@@ -692,158 +757,295 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <HamburgerDrawer
         visible={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        items={[
-          ...(onOpenSubscription
-            ? [
+        onLogout={() => void logout()}
+        sections={(
+          [
+            {
+              title: 'My Workspace',
+              items: [
+                ...(onOpenOwnProfile
+                  ? [
+                      {
+                        key: 'my-profile',
+                        label: 'My Profile',
+                        subtitle: 'Bio, roles & public showcase',
+                        icon: 'person-outline' as const,
+                        onPress: onOpenOwnProfile,
+                      },
+                    ]
+                  : []),
+                ...(onOpenEditProfile
+                  ? [
+                      {
+                        key: 'edit-profile',
+                        label: 'Edit Profile',
+                        subtitle: 'Skills, company & location details',
+                        icon: 'create-outline' as const,
+                        onPress: onOpenEditProfile,
+                      },
+                    ]
+                  : []),
+                ...(onOpenAnalytics
+                  ? [
+                      {
+                        key: 'analytics',
+                        label: 'My Analytics',
+                        subtitle: 'Video reach, views & audience insights',
+                        icon: 'bar-chart-outline' as const,
+                        onPress: onOpenAnalytics,
+                      },
+                    ]
+                  : []),
+                ...(onOpenProfileViews
+                  ? [
+                      {
+                        key: 'views',
+                        label: 'Profile Views',
+                        subtitle: 'Who visited your profile',
+                        icon: 'eye-outline' as const,
+                        onPress: onOpenProfileViews,
+                      },
+                    ]
+                  : []),
+              ],
+            },
+            {
+              title: 'Professional Network',
+              items: [
+                ...(onOpenNetworkHub
+                  ? [
+                      {
+                        key: 'connections',
+                        label: 'Connections',
+                        subtitle: 'Mutual connections & pending requests',
+                        icon: 'git-network-outline' as const,
+                        onPress: () => onOpenNetworkHub('connections'),
+                      },
+                      {
+                        key: 'followers',
+                        label: 'Followers',
+                        subtitle: 'People following your updates',
+                        icon: 'people-outline' as const,
+                        onPress: () => onOpenNetworkHub('followers'),
+                      },
+                      {
+                        key: 'following',
+                        label: 'Following',
+                        subtitle: 'Creators & businesses you follow',
+                        icon: 'person-add-outline' as const,
+                        onPress: () => onOpenNetworkHub('following'),
+                      },
+                    ]
+                  : []),
                 {
-                  key: 'membership',
-                  label: 'Membership & Billing',
-                  subtitle:
-                    trialState?.status === 'ACTIVE'
-                      ? `${trialState.remainingDays}d Free Trial Active`
-                      : '₹149/mo · UPI AutoPay & Invoices',
-                  icon: 'card-outline' as const,
-                  badge:
-                    trialState?.status === 'ACTIVE'
-                      ? `${trialState.remainingDays}d`
-                      : undefined,
-                  onPress: onOpenSubscription,
+                  key: 'messages',
+                  label: 'Messages',
+                  subtitle: 'Direct chats, voice notes & project rooms',
+                  icon: 'chatbubbles-outline' as const,
+                  onPress: onOpenMessages,
                 },
-              ]
-            : []),
-          ...(onOpenNetworkHub
-            ? [
+              ],
+            },
+            {
+              title: 'Business & Opportunities',
+              items: [
+                ...(onOpenJobsHub
+                  ? [
+                      {
+                        key: 'jobs',
+                        label: 'Jobs',
+                        subtitle: 'Browse openings & applications',
+                        icon: 'briefcase-outline' as const,
+                        onPress: onOpenJobsHub,
+                      },
+                    ]
+                  : []),
+                ...(onOpenOpportunities
+                  ? [
+                      {
+                        key: 'projects',
+                        label: 'Projects',
+                        subtitle: 'Collaboration & milestone workspaces',
+                        icon: 'layers-outline' as const,
+                        onPress: onOpenOpportunities,
+                      },
+                    ]
+                  : []),
+                ...(onOpenSponsorships
+                  ? [
+                      {
+                        key: 'business-opportunities',
+                        label: 'Business Opportunities',
+                        subtitle: 'Brand campaigns & partnerships',
+                        icon: 'sparkles-outline' as const,
+                        onPress: onOpenSponsorships,
+                      },
+                    ]
+                  : []),
+                ...(onOpenCreatorHub
+                  ? [
+                      {
+                        key: 'sponsorships',
+                        label: 'Sponsorships',
+                        subtitle: 'Creator hub, rates & deliverables',
+                        icon: 'megaphone-outline' as const,
+                        onPress: onOpenCreatorHub,
+                      },
+                    ]
+                  : []),
+                ...(onOpenBusinessLeads
+                  ? [
+                      {
+                        key: 'leads',
+                        label: 'Business Leads',
+                        subtitle: 'Track incoming enquiries & CRM',
+                        icon: 'funnel-outline' as const,
+                        onPress: onOpenBusinessLeads,
+                      },
+                    ]
+                  : []),
+              ],
+            },
+            {
+              title: 'Creator Tools',
+              items: [
+                ...(onOpenOwnProfile
+                  ? [
+                      {
+                        key: 'my-videos',
+                        label: 'My Videos',
+                        subtitle: 'Uploaded pitches & translation tracks',
+                        icon: 'videocam-outline' as const,
+                        onPress: onOpenOwnProfile,
+                      },
+                    ]
+                  : []),
+                ...(onOpenSavedVideos
+                  ? [
+                      {
+                        key: 'saved',
+                        label: 'Saved Videos',
+                        subtitle: 'Bookmarked business reels',
+                        icon: 'bookmark-outline' as const,
+                        onPress: onOpenSavedVideos,
+                      },
+                    ]
+                  : []),
+                ...(onOpenUploadStory
+                  ? [
+                      {
+                        key: 'story',
+                        label: 'Stories & Highlights',
+                        subtitle: 'Share 24h photos, clips & highlights',
+                        icon: 'aperture-outline' as const,
+                        onPress: onOpenUploadStory,
+                      },
+                    ]
+                  : []),
+                ...(onOpenFeedPosts
+                  ? [
+                      {
+                        key: 'posts',
+                        label: 'Feed Posts',
+                        subtitle: 'Text, article & business updates',
+                        icon: 'newspaper-outline' as const,
+                        onPress: onOpenFeedPosts,
+                      },
+                    ]
+                  : []),
+                ...(onOpenLanguagePrefs
+                  ? [
+                      {
+                        key: 'lang',
+                        label: 'Video Translation',
+                        subtitle: '11-language dubbing & subtitles',
+                        icon: 'language-outline' as const,
+                        onPress: onOpenLanguagePrefs,
+                      },
+                    ]
+                  : []),
+              ],
+            },
+            {
+              title: 'Account & Settings',
+              items: [
+                ...(onOpenSubscription
+                  ? [
+                      {
+                        key: 'membership',
+                        label: 'Subscription',
+                        subtitle:
+                          trialState?.status === 'ACTIVE'
+                            ? `${trialState.remainingDays}d Free Trial Active`
+                            : '₹149/mo · UPI AutoPay & Invoices',
+                        icon: 'card-outline' as const,
+                        badge:
+                          trialState?.status === 'ACTIVE'
+                            ? `${trialState.remainingDays}d`
+                            : undefined,
+                        onPress: onOpenSubscription,
+                      },
+                    ]
+                  : []),
+                ...(onOpenRewards
+                  ? [
+                      {
+                        key: 'rewards',
+                        label: 'Rewards',
+                        subtitle: 'Scratch cards, referrals & prize store',
+                        icon: 'gift-outline' as const,
+                        onPress: onOpenRewards,
+                      },
+                    ]
+                  : []),
+                ...(onOpenRoleVerification
+                  ? [
+                      {
+                        key: 'verify',
+                        label: 'Role Verification',
+                        subtitle: 'Submit credentials for your roles',
+                        icon: 'shield-checkmark-outline' as const,
+                        onPress: onOpenRoleVerification,
+                      },
+                    ]
+                  : []),
                 {
-                  key: 'network',
-                  label: 'Professional Network',
-                  subtitle: 'Connections, requests, followers & following',
-                  icon: 'people-outline' as const,
-                  onPress: onOpenNetworkHub,
+                  key: 'notifications',
+                  label: 'Notifications',
+                  subtitle: 'Alerts, billing notices & preferences',
+                  icon: 'notifications-outline' as const,
+                  badge: unreadCount > 0 ? String(unreadCount) : undefined,
+                  onPress: onOpenNotifications,
                 },
-              ]
-            : []),
-          ...(onOpenProfileViews
-            ? [
-                {
-                  key: 'views',
-                  label: 'Profile Views',
-                  subtitle: 'Who viewed your profile & privacy mode',
-                  icon: 'eye-outline' as const,
-                  onPress: onOpenProfileViews,
-                },
-              ]
-            : []),
-          ...(onOpenJobsHub
-            ? [
-                {
-                  key: 'jobs',
-                  label: 'Jobs & Career Opportunities',
-                  subtitle: 'Browse openings, apply & manage listings',
-                  icon: 'briefcase-outline' as const,
-                  onPress: onOpenJobsHub,
-                },
-              ]
-            : []),
-          ...(onOpenFeedPosts
-            ? [
-                {
-                  key: 'posts',
-                  label: 'Professional Feed Posts',
-                  subtitle: 'Share text & media updates without leaving Reels',
-                  icon: 'newspaper-outline' as const,
-                  onPress: onOpenFeedPosts,
-                },
-              ]
-            : []),
-          ...(onOpenAnalytics
-            ? [
-                {
-                  key: 'analytics',
-                  label: 'Performance Analytics',
-                  subtitle: 'Animated views, stories & engagement charts',
-                  icon: 'bar-chart-outline' as const,
-                  onPress: onOpenAnalytics,
-                },
-              ]
-            : []),
-          ...(onOpenUploadStory
-            ? [
-                {
-                  key: 'story',
-                  label: 'Share a 24h Story',
-                  subtitle: 'Photos, clips & profile highlights',
-                  icon: 'sparkles-outline' as const,
-                  onPress: onOpenUploadStory,
-                },
-              ]
-            : []),
-          ...(onOpenRewards
-            ? [
-                {
-                  key: 'rewards',
-                  label: 'Rewards & Scratch Cards',
-                  subtitle: 'Scratch cards, referrals & prize store',
-                  icon: 'gift-outline' as const,
-                  onPress: onOpenRewards,
-                },
-              ]
-            : []),
-          ...(onOpenRoleVerification
-            ? [
-                {
-                  key: 'verify',
-                  label: 'Professional Role Verification',
-                  subtitle: 'Submit credentials for your active roles',
-                  icon: 'shield-checkmark-outline' as const,
-                  onPress: onOpenRoleVerification,
-                },
-              ]
-            : []),
-          ...(onOpenBusinessLeads
-            ? [
-                {
-                  key: 'leads',
-                  label: 'Business Lead CRM',
-                  subtitle: 'Track enquiries & client pipeline',
-                  icon: 'funnel-outline' as const,
-                  onPress: onOpenBusinessLeads,
-                },
-              ]
-            : []),
-          ...(onOpenLanguagePrefs
-            ? [
-                {
-                  key: 'lang',
-                  label: 'Translation & Subtitles',
-                  subtitle: '11-language dubbing & captions',
-                  icon: 'language-outline' as const,
-                  onPress: onOpenLanguagePrefs,
-                },
-              ]
-            : []),
-          ...(onOpenSavedVideos
-            ? [
-                {
-                  key: 'saved',
-                  label: 'Saved Videos',
-                  subtitle: 'Your bookmarked business ideas',
-                  icon: 'bookmark-outline' as const,
-                  onPress: onOpenSavedVideos,
-                },
-              ]
-            : []),
-          ...(onOpenSettings
-            ? [
-                {
-                  key: 'settings',
-                  label: 'App Settings',
-                  subtitle: 'Account, notifications & privacy',
-                  icon: 'settings-outline' as const,
-                  onPress: onOpenSettings,
-                },
-              ]
-            : []),
-        ]}
+                ...(onOpenSettings
+                  ? [
+                      {
+                        key: 'privacy-security',
+                        label: 'Privacy & Security',
+                        subtitle: 'DM controls, sessions & DPDP compliance',
+                        icon: 'lock-closed-outline' as const,
+                        onPress: onOpenSettings,
+                      },
+                      {
+                        key: 'settings',
+                        label: 'Settings',
+                        subtitle: 'Theme, language & account preferences',
+                        icon: 'settings-outline' as const,
+                        onPress: onOpenSettings,
+                      },
+                      {
+                        key: 'help',
+                        label: 'Help & Support',
+                        subtitle: 'API connectivity & support details',
+                        icon: 'help-circle-outline' as const,
+                        onPress: onOpenSettings,
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          ] as DrawerSection[]
+        )}
       />
     </SafeAreaView>
   );
@@ -851,30 +1053,89 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  headerShell: {
+    borderBottomWidth: 1,
+  },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 8,
   },
-  brand: { fontSize: 18, fontWeight: '900', letterSpacing: 1 },
-  roleText: { fontSize: 11, fontWeight: '700' },
-  topRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  switchPill: {
+  topLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  brandTouch: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
   },
-  bellBtn: { position: 'relative', padding: 4 },
+  brand: { fontSize: 15.5, fontWeight: '900', letterSpacing: 0.6, flexShrink: 1 },
+  proPill: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 5 },
+  proPillText: { color: '#FFFFFF', fontSize: 8.5, fontWeight: '800' },
+  roleText: { fontSize: 11, fontWeight: '700' },
+  topRight: {
+    flexShrink: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  headerIconBtn: {
+    position: 'relative',
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+  },
+  secondaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderTopWidth: 1,
+    gap: 8,
+  },
+  secondaryLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  utilityPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4.5,
+    borderRadius: 999,
+    borderWidth: 1,
+    flexShrink: 1,
+  },
+  utilityPillText: { fontSize: 11, fontWeight: '700' },
+  storiesSection: {
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(148,163,184,0.16)',
+  },
   badgeDot: {
     position: 'absolute',
-    top: 0,
-    right: 0,
+    top: 2,
+    right: 2,
     minWidth: 16,
     height: 16,
     borderRadius: 8,
@@ -884,23 +1145,31 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
   },
   badgeDotText: { color: '#FFFFFF', fontSize: 9, fontWeight: '800' },
-  tabsRow: { paddingHorizontal: 14, paddingVertical: 10, gap: 8 },
-  dealsBanner: {
+  tabsRow: { paddingHorizontal: 12, paddingVertical: 8, gap: 8 },
+  compactStrip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderBottomWidth: 1,
   },
-  dealsBannerText: {
-    flex: 1,
-    fontSize: 12,
+  stripChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  stripChipText: {
+    fontSize: 11.5,
     fontWeight: '700',
   },
   tabChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: 13,
+    paddingVertical: 6.5,
     borderRadius: 999,
     borderWidth: 1,
   },

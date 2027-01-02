@@ -30,13 +30,13 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
   const [resending, setResending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [resendMsg, setResendMsg] = useState<string | null>(null);
+  const [resendInfo, setResendInfo] = useState<{ title: string; text: string } | null>(null);
   const autoSubmittedTokenRef = useRef<string | null>(null);
 
   const handleRequestOtp = async () => {
     if (!isAuthenticated || otpSending) return;
     setError(null);
-    setResendMsg(null);
+    setResendInfo(null);
     setOtpSending(true);
     try {
       const res = await userApi.auth.requestEmailOtp();
@@ -44,9 +44,15 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
         await refreshSession().catch(() => {});
         setSuccessMsg('Your email address is already verified.');
       } else if (res.data.cooldownActive) {
-        setResendMsg('An OTP was just sent. Check your inbox or wait 60 seconds to resend.');
+        setResendInfo({
+          title: 'OTP Cooldown Active',
+          text: 'An OTP was just sent. Check your inbox/spam or wait 60 seconds before requesting another.',
+        });
       } else {
-        setResendMsg('A 6-digit verification OTP has been sent to your email.');
+        setResendInfo({
+          title: 'OTP Sent',
+          text: 'A 6-digit verification OTP has been sent to your email.',
+        });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to send email OTP right now.');
@@ -127,7 +133,7 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
   const handleResend = async () => {
     if (!isAuthenticated || resending) return;
     setError(null);
-    setResendMsg(null);
+    setResendInfo(null);
     setResending(true);
     try {
       const res = await userApi.auth.resendVerification();
@@ -135,13 +141,15 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
         await refreshSession().catch(() => {});
         setSuccessMsg('Your email address is already verified.');
       } else if (res.data.cooldownActive) {
-        setResendMsg(
-          'A verification email was recently generated. Check your inbox or wait a minute before requesting another.',
-        );
+        setResendInfo({
+          title: 'Please Wait 60 Seconds',
+          text: 'A verification link was sent recently. Check your inbox/spam or wait 60 seconds before requesting another.',
+        });
       } else {
-        setResendMsg(
-          'Verification instructions have been sent. Check your inbox for the deep link or token.',
-        );
+        setResendInfo({
+          title: 'Verification Email Sent',
+          text: 'Check your inbox for the verification link or copy the token below.',
+        });
       }
     } catch (err) {
       if (err instanceof VyonexApiError) {
@@ -262,7 +270,7 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
                 />
 
                 {successMsg && <VSuccessBanner title="Verified" subtitle={successMsg} />}
-                {resendMsg && <VSuccessBanner title="Email Dispatched" subtitle={resendMsg} />}
+                {resendInfo && <VSuccessBanner title={resendInfo.title} subtitle={resendInfo.text} />}
 
                 <VButton
                   title="Verify Email Token"

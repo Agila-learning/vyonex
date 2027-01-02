@@ -56,6 +56,7 @@ import {
 } from './models/subscriptionCore.model';
 import {
   getRazorpayGateway,
+  hasConfiguredRazorpayCredentials,
   verifySubscriptionCheckoutSignature,
 } from './razorpayClient';
 import {
@@ -655,7 +656,20 @@ export const subscriptionService = {
       getOrCreateSubscriptionConfig(),
     ]);
 
-    const subDoc = await SubscriptionModel.findOne({ userId }).sort({ createdAt: -1 });
+    let subDoc = await SubscriptionModel.findOne({ userId }).sort({ createdAt: -1 });
+    if (
+      subDoc &&
+      ['CREATED', 'AUTHENTICATION_PENDING'].includes(subDoc.status) &&
+      subDoc.providerSubscriptionId &&
+      hasConfiguredRazorpayCredentials()
+    ) {
+      const { subscriptionWebhookService } = await import('./subscriptionWebhook.service');
+      await subscriptionWebhookService.reconcileFromGateway(subDoc._id.toString()).catch(() => null);
+      const refreshed = await SubscriptionModel.findById(subDoc._id);
+      if (refreshed) {
+        subDoc = refreshed;
+      }
+    }
     if (subDoc) {
       const now = new Date();
       // Transition expired grace period / cancel-pending automatically on read
@@ -824,17 +838,20 @@ export const subscriptionService = {
       reason: string,
     ): Promise<void> => {
       const prevStatus = staleSub.status;
-      if (staleSub.providerSubscriptionId) {
-        await getRazorpayGateway()
-          .cancelSubscription(staleSub.providerSubscriptionId, false)
-          .catch(() => {});
-      }
+      // Persist CANCELLED locally BEFORE invoking Razorpay cancel so asynchronous webhook callbacks
+      // never race and emit a contradictory SUBSCRIPTION_CANCELLED push for a superseded checkout.
       staleSub.status = 'CANCELLED';
       staleSub.cancelledAt = new Date();
       staleSub.cancelAtCycleEnd = false;
       staleSub.cancellationReason = reason;
       staleSub.lastFailureReason = reason;
       await staleSub.save();
+
+      if (staleSub.providerSubscriptionId) {
+        await getRazorpayGateway()
+          .cancelSubscription(staleSub.providerSubscriptionId, false)
+          .catch(() => {});
+      }
 
       await SubscriptionMandateModel.updateMany(
         {

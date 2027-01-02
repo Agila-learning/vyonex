@@ -20,9 +20,13 @@ import {
   BUSINESS_PROFILE_TYPES,
   BusinessProfileType,
   DiscoverResponse,
+  FeedPostItem,
+  JobPostingItem,
   NetworkUserItem,
+  ProjectItem,
   RecommendationDismissTarget,
   RecommendationOverviewResponse,
+  SponsorshipCampaignItem,
   SUPPORTED_LANGUAGES,
   USER_ASSIGNABLE_ROLES,
   VIDEO_CATEGORIES,
@@ -53,15 +57,33 @@ import { resolveMediaUrl, userApi } from '../lib/api';
 
 interface DiscoverScreenProps {
   onOpenProfile: (userId: string) => void;
+  onOpenJob?: (jobId: string) => void;
+  onOpenJobsHub?: () => void;
+  onOpenProject?: (projectId: string) => void;
+  onOpenOpportunities?: () => void;
+  onOpenCampaign?: (campaignId: string) => void;
+  onOpenSponsorships?: () => void;
+  onOpenFeedPosts?: () => void;
 }
 
-export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onOpenProfile }) => {
+export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
+  onOpenProfile,
+  onOpenJob,
+  onOpenJobsHub,
+  onOpenProject,
+  onOpenOpportunities,
+  onOpenCampaign,
+  onOpenSponsorships,
+  onOpenFeedPosts,
+}) => {
   const { theme } = useTheme();
   const { user } = useAuth();
   const { showToast } = useVToast();
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [discoverSegment, setDiscoverSegment] = useState<'all' | 'videos' | 'creators' | 'businesses'>('all');
+  const [discoverSegment, setDiscoverSegment] = useState<
+    'all' | 'videos' | 'creators' | 'opportunities' | 'businesses'
+  >('all');
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [resultLimit, setResultLimit] = useState(12);
   const [previewVideo, setPreviewVideo] = useState<VideoItem | null>(null);
@@ -83,6 +105,11 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onOpenProfile })
   const [productFilter, setProductFilter] = useState('');
   const [indiaOnly, setIndiaOnly] = useState(true);
   const [data, setData] = useState<DiscoverResponse | null>(null);
+  const [matchedJobs, setMatchedJobs] = useState<JobPostingItem[]>([]);
+  const [collaboratorProjects, setCollaboratorProjects] = useState<ProjectItem[]>([]);
+  const [sponsorshipDeals, setSponsorshipDeals] = useState<SponsorshipCampaignItem[]>([]);
+  const [recPosts, setRecPosts] = useState<FeedPostItem[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [recSection, setRecSection] = useState<'professionals' | 'business_ideas' | 'reels'>(
@@ -111,25 +138,40 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onOpenProfile })
   const runSearch = useCallback(async () => {
     const reqSeq = ++searchSeqRef.current;
     setLoading(true);
+    setSearchError(null);
+    const qVal = debouncedQuery.trim() || undefined;
     try {
-      const res = await userApi.discover.search({
-        q: debouncedQuery.trim() || undefined,
-        category: selectedCategory,
-        businessCategory: businessCategoryFilter,
-        businessProfileType: businessTypeFilter,
-        productOrService: productFilter.trim() || undefined,
-        role: selectedRole,
-        language: selectedLanguage,
-        location: locationFilter.trim() || undefined,
-        state: stateFilter,
-        district: districtFilter,
-        city: cityFilter,
-        pinCode: pinCodeFilter,
-        indiaOnly,
-        limit: resultLimit,
-      });
+      const [res, jobsRes, projectsRes, campaignsRes, postsRes] = await Promise.all([
+        userApi.discover.search({
+          q: qVal,
+          category: selectedCategory,
+          businessCategory: businessCategoryFilter,
+          businessProfileType: businessTypeFilter,
+          productOrService: productFilter.trim() || undefined,
+          role: selectedRole,
+          language: selectedLanguage,
+          location: locationFilter.trim() || undefined,
+          state: stateFilter,
+          district: districtFilter,
+          city: cityFilter,
+          pinCode: pinCodeFilter,
+          indiaOnly,
+          limit: resultLimit,
+        }),
+        userApi.jobs.list({ q: qVal, limit: 5 }).catch(() => null),
+        userApi.projects.discover({ q: qVal, limit: 5 }).catch(() => null),
+        userApi.sponsorships.discoverCampaigns({ q: qVal, limit: 5 }).catch(() => null),
+        userApi.posts.getFeed({ tab: 'for_you', q: qVal, limit: 5 }).catch(() => null),
+      ]);
       if (reqSeq !== searchSeqRef.current) return;
       setData(res.data);
+      if (jobsRes) setMatchedJobs(jobsRes.data.items);
+      if (projectsRes) setCollaboratorProjects(projectsRes.data.items);
+      if (campaignsRes) setSponsorshipDeals(campaignsRes.data.items);
+      if (postsRes) setRecPosts(postsRes.data.items);
+    } catch (err) {
+      if (reqSeq !== searchSeqRef.current) return;
+      setSearchError(err instanceof Error ? err.message : 'Unable to load Discover feed');
     } finally {
       if (reqSeq === searchSeqRef.current) {
         setLoading(false);
@@ -537,6 +579,15 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onOpenProfile })
           </View>
         )}
 
+        {searchError && (
+          <VCard style={{ gap: 8, borderColor: theme.danger, borderWidth: 1 }}>
+            <Text style={{ fontSize: 13, fontWeight: '700', color: theme.danger }}>
+              {searchError}
+            </Text>
+            <VButton title="Retry Discover" variant="outline" onPress={() => void runSearch()} />
+          </VCard>
+        )}
+
         {/* Trending Hashtags */}
         {data && data.trendingHashtags.length > 0 && (
           <View style={styles.section}>
@@ -734,8 +785,9 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onOpenProfile })
           options={[
             { key: 'all', label: 'All' },
             { key: 'videos', label: 'Reels' },
-            { key: 'creators', label: 'Creators' },
-            { key: 'businesses', label: 'Businesses' },
+            { key: 'creators', label: 'People' },
+            { key: 'opportunities', label: 'Work' },
+            { key: 'businesses', label: 'India Biz' },
           ]}
           selectedKey={discoverSegment}
           onSelect={(val) => setDiscoverSegment(val as typeof discoverSegment)}
@@ -838,6 +890,222 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onOpenProfile })
                 ))}
               </ScrollView>
             )}
+          </View>
+        )}
+
+        {/* Structured Business Ecosystem Carousels: Jobs, Projects, Sponsorships & Recommended Posts */}
+        {(discoverSegment === 'all' || discoverSegment === 'opportunities') && (
+          <>
+            {/* Jobs Matching You */}
+            <View style={styles.section}>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                  Jobs Matching You
+                </Text>
+                {onOpenJobsHub && (
+                  <TouchableOpacity onPress={onOpenJobsHub}>
+                    <Text style={[styles.seeAllText, { color: theme.secondary }]}>View all</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              {matchedJobs.length === 0 ? (
+                <VEmptyState
+                  icon="briefcase-outline"
+                  title="No matching job openings"
+                  description="New roles tailored to your professional skills will appear here."
+                />
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.carouselRow}
+                >
+                  {matchedJobs.map((job) => (
+                    <TouchableOpacity
+                      key={job.id}
+                      activeOpacity={0.85}
+                      onPress={() => onOpenJob?.(job.id)}
+                    >
+                      <VCard style={styles.ecosystemCard}>
+                        <View style={styles.cardBadgeRow}>
+                          <VBadge label={job.workMode} tone="blue" />
+                          <VBadge label={job.employmentType} tone="cyan" />
+                        </View>
+                        <Text
+                          numberOfLines={2}
+                          style={[styles.ecosystemCardTitle, { color: theme.textPrimary }]}
+                        >
+                          {job.title}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={{ color: theme.secondary, fontSize: 12, fontWeight: '700' }}
+                        >
+                          {job.companyName}
+                        </Text>
+                        <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11 }}>
+                          {formatLocation(job.location) || 'India'}
+                        </Text>
+                      </VCard>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+            </View>
+
+            {/* Projects Seeking Collaborators */}
+            <View style={styles.section}>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                  Projects Seeking Collaborators
+                </Text>
+                {onOpenOpportunities && (
+                  <TouchableOpacity onPress={onOpenOpportunities}>
+                    <Text style={[styles.seeAllText, { color: theme.secondary }]}>Explore</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              {collaboratorProjects.length === 0 ? (
+                <VEmptyState
+                  icon="layers-outline"
+                  title="No open projects right now"
+                  description="Founder and freelance project collaborations appear here."
+                />
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.carouselRow}
+                >
+                  {collaboratorProjects.map((proj) => (
+                    <TouchableOpacity
+                      key={proj.id}
+                      activeOpacity={0.85}
+                      onPress={() => onOpenProject?.(proj.id)}
+                    >
+                      <VCard style={styles.ecosystemCard}>
+                        <View style={styles.cardBadgeRow}>
+                          <VBadge label={proj.category} tone="violet" />
+                        </View>
+                        <Text
+                          numberOfLines={2}
+                          style={[styles.ecosystemCardTitle, { color: theme.textPrimary }]}
+                        >
+                          {proj.title}
+                        </Text>
+                        <Text numberOfLines={2} style={{ color: theme.textSecondary, fontSize: 11.5, lineHeight: 16 }}>
+                          {proj.shortDescription}
+                        </Text>
+                        <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11 }}>
+                          By {proj.owner.fullName}
+                        </Text>
+                      </VCard>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+            </View>
+
+            {/* Sponsorship Opportunities */}
+            <View style={styles.section}>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                  Sponsorship Opportunities
+                </Text>
+                {onOpenSponsorships && (
+                  <TouchableOpacity onPress={onOpenSponsorships}>
+                    <Text style={[styles.seeAllText, { color: theme.secondary }]}>Campaigns</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              {sponsorshipDeals.length === 0 ? (
+                <VEmptyState
+                  icon="megaphone-outline"
+                  title="No active sponsorship deals"
+                  description="Brand campaigns seeking creators and influencers will appear here."
+                />
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.carouselRow}
+                >
+                  {sponsorshipDeals.map((camp) => (
+                    <TouchableOpacity
+                      key={camp.id}
+                      activeOpacity={0.85}
+                      onPress={() => onOpenCampaign?.(camp.id)}
+                    >
+                      <VCard style={styles.ecosystemCard}>
+                        <View style={styles.cardBadgeRow}>
+                          <VBadge label={camp.compensationType} tone="success" />
+                        </View>
+                        <Text
+                          numberOfLines={2}
+                          style={[styles.ecosystemCardTitle, { color: theme.textPrimary }]}
+                        >
+                          {camp.title}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={{ color: theme.secondary, fontSize: 12, fontWeight: '700' }}
+                        >
+                          {camp.brand.companyName}
+                        </Text>
+                        <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11 }}>
+                          ₹{camp.budgetAmount?.toLocaleString('en-IN') ?? '0'} · {camp.currency}
+                        </Text>
+                      </VCard>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+            </View>
+          </>
+        )}
+
+        {/* Recommended Professional Posts */}
+        {(discoverSegment === 'all' || discoverSegment === 'creators') && recPosts.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                Recommended Posts
+              </Text>
+              {onOpenFeedPosts && (
+                <TouchableOpacity onPress={onOpenFeedPosts}>
+                  <Text style={[styles.seeAllText, { color: theme.secondary }]}>All Posts</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.carouselRow}
+            >
+              {recPosts.map((post) => (
+                <TouchableOpacity
+                  key={post.id}
+                  activeOpacity={0.85}
+                  onPress={() => onOpenFeedPosts?.()}
+                >
+                  <VCard style={styles.ecosystemCard}>
+                    <VBadge label={post.format} tone="navy" />
+                    <Text
+                      numberOfLines={2}
+                      style={[styles.ecosystemCardTitle, { color: theme.textPrimary }]}
+                    >
+                      {post.title || post.content}
+                    </Text>
+                    <Text numberOfLines={2} style={{ color: theme.textSecondary, fontSize: 11.5, lineHeight: 16 }}>
+                      {post.content}
+                    </Text>
+                    <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11 }}>
+                      By {post.author.fullName} · {formatCompactCount(post.likesCount)} likes
+                    </Text>
+                  </VCard>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
           </View>
         )}
 
@@ -1112,13 +1380,30 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ onOpenProfile })
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  scroll: { padding: 16, gap: 12 },
+  scroll: { padding: 14, gap: 14, paddingBottom: 28 },
   heading: { fontSize: 22, fontWeight: '800' },
   sub: { fontSize: 13, marginTop: -6 },
   chipsRow: { gap: 8, paddingVertical: 2 },
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1 },
-  section: { gap: 10, marginTop: 6 },
-  sectionTitle: { fontSize: 16, fontWeight: '700' },
+  section: { gap: 10, marginTop: 4 },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  sectionTitle: { fontSize: 16, fontWeight: '800', flexShrink: 1 },
+  seeAllText: { fontSize: 12.5, fontWeight: '700' },
+  carouselRow: { gap: 10, paddingVertical: 2 },
+  cardBadgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  ecosystemCard: {
+    width: 244,
+    minHeight: 142,
+    padding: 13,
+    gap: 6,
+    justifyContent: 'space-between',
+  },
+  ecosystemCardTitle: { fontSize: 14, fontWeight: '700', lineHeight: 19 },
   wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   creatorCard: {
     flexDirection: 'row',
@@ -1126,7 +1411,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
-  creatorLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  creatorLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 },
   avatar: {
     width: 42,
     height: 42,
@@ -1144,8 +1429,9 @@ const styles = StyleSheet.create({
   },
   videoTitle: { fontSize: 14, fontWeight: '700' },
   creatorSpotCard: {
-    width: 158,
-    padding: 14,
+    width: 156,
+    minHeight: 186,
+    padding: 13,
     gap: 10,
     justifyContent: 'space-between',
   },
@@ -1161,6 +1447,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     overflow: 'hidden',
     position: 'relative',
+    flexShrink: 0,
   },
   videoThumbImg: {
     width: '100%',

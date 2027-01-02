@@ -19,6 +19,20 @@ function containsPlaceholderSecret(value: string): boolean {
   return PLACEHOLDER_PATTERNS.some((p) => lower.includes(p));
 }
 
+export function normalizeFirebaseEnvString(rawValue?: string): string | undefined {
+  if (!rawValue) return undefined;
+  let trimmed = rawValue.trim();
+  if (!trimmed) return undefined;
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed || undefined;
+}
+
 export function normalizeFirebasePrivateKey(rawKey?: string): string | undefined {
   if (!rawKey) return undefined;
   const trimmed = rawKey.trim().replace(/^"(.*)"$/s, '$1').replace(/^'(.*)'$/s, '$1');
@@ -30,10 +44,16 @@ export function validateFirebaseCredentials(input: {
   projectId?: string;
   clientEmail?: string;
   privateKey?: string;
-}): { valid: boolean; errors: string[]; normalizedPrivateKey?: string } {
+}): {
+  valid: boolean;
+  errors: string[];
+  normalizedProjectId?: string;
+  normalizedClientEmail?: string;
+  normalizedPrivateKey?: string;
+} {
   const errors: string[] = [];
-  const projectId = input.projectId?.trim() ?? '';
-  const clientEmail = input.clientEmail?.trim() ?? '';
+  const projectId = normalizeFirebaseEnvString(input.projectId) ?? '';
+  const clientEmail = normalizeFirebaseEnvString(input.clientEmail) ?? '';
   const normalizedPrivateKey = normalizeFirebasePrivateKey(input.privateKey);
 
   if (!projectId) {
@@ -70,6 +90,8 @@ export function validateFirebaseCredentials(input: {
   return {
     valid: errors.length === 0,
     errors,
+    normalizedProjectId: projectId || undefined,
+    normalizedClientEmail: clientEmail || undefined,
     normalizedPrivateKey,
   };
 }
@@ -403,8 +425,8 @@ export function getEnv(): AppEnv {
     BREVO_API_KEY: data.BREVO_API_KEY,
     EMAIL_FROM_ADDRESS: data.EMAIL_FROM_ADDRESS,
     EMAIL_FROM_NAME: data.EMAIL_FROM_NAME,
-    FIREBASE_PROJECT_ID: data.FIREBASE_PROJECT_ID?.trim() || undefined,
-    FIREBASE_CLIENT_EMAIL: data.FIREBASE_CLIENT_EMAIL?.trim() || undefined,
+    FIREBASE_PROJECT_ID: normalizeFirebaseEnvString(data.FIREBASE_PROJECT_ID),
+    FIREBASE_CLIENT_EMAIL: normalizeFirebaseEnvString(data.FIREBASE_CLIENT_EMAIL),
     FIREBASE_PRIVATE_KEY: normalizeFirebasePrivateKey(data.FIREBASE_PRIVATE_KEY),
     INSTANCE_ID,
   };

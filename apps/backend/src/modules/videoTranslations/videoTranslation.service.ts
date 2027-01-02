@@ -305,9 +305,20 @@ export const videoTranslationService = {
       );
     }
 
+    const activeJobStatuses = [
+      'QUEUED',
+      'AUDIO_EXTRACTING',
+      'LANGUAGE_DETECTING',
+      'TRANSCRIBING',
+      'TRANSLATING',
+      'GENERATING_SUBTITLES',
+      'GENERATING_AUDIO',
+      'VALIDATING',
+    ];
+
     const activeUserJobs = await VideoTranslationJobModel.countDocuments({
       userId,
-      status: { $in: ['QUEUED', 'AUDIO_EXTRACTING', 'TRANSCRIBING', 'TRANSLATING', 'DUBBING'] },
+      status: { $in: activeJobStatuses },
     });
     if (activeUserJobs >= 3) {
       throw new AppError({
@@ -359,6 +370,24 @@ export const videoTranslationService = {
       }
     }
 
+    // Subset idempotency: reuse matching active job if it already covers all requested targets
+    const existingCoveringJob = await VideoTranslationJobModel.findOne({
+      videoId: video._id,
+      status: { $in: activeJobStatuses },
+      targetSubtitleLanguages: { $all: uniqueSubTargets },
+      ...(input.generateDubbedAudio && uniqueAudioTargets.length > 0
+        ? {
+            generateDubbedAudio: true,
+            targetAudioLanguages: { $all: uniqueAudioTargets },
+          }
+        : {}),
+    }).sort({ createdAt: -1 });
+
+    if (existingCoveringJob) {
+      triggerImmediateQueueTick();
+      return toJobDTO(existingCoveringJob);
+    }
+
     const estMins = Math.max(1, Math.ceil((video.durationSeconds || 60) / 60));
     await assertQuotaForTranslationRequest({
       userId,
@@ -390,7 +419,7 @@ export const videoTranslationService = {
         voiceProfile: input.voiceProfile,
         dedupSignature,
         attempts: 0,
-        maxAttempts: 3,
+        maxAttempts: 5,
       });
 
       await VideoModel.updateOne({ _id: video._id }, { $set: { translationEnabled: true } });
@@ -584,7 +613,7 @@ export const videoTranslationService = {
         voiceProfile: 'PROFESSIONAL',
         dedupSignature,
         attempts: 0,
-        maxAttempts: 3,
+        maxAttempts: 5,
       });
 
       await VideoModel.updateOne({ _id: video._id }, { $set: { translationEnabled: true } });
@@ -658,13 +687,29 @@ export const videoTranslationService = {
 
     job.status = 'QUEUED';
     job.deadLettered = false;
+    job.attempts = 0;
+    job.maxAttempts = Math.max(5, job.maxAttempts || 5);
     job.nextRetryAt = new Date();
     job.lockUntil = undefined;
     job.errorCode = undefined;
     job.errorMessage = undefined;
+    job.completedAt = undefined;
     job.progressPercent = 0;
     job.currentStepLabel = 'Re-queued for retry';
     await job.save();
+
+    // Clear stale FAILED errors on target tracks so UI reflects active retry honestly
+    await VideoTranslationModel.updateMany(
+      {
+        videoId: job.videoId,
+        targetLanguageCode: { $in: job.targetSubtitleLanguages },
+        status: 'FAILED',
+      },
+      {
+        $set: { status: 'PENDING' },
+        $unset: { errorMessage: '' },
+      },
+    );
 
     triggerImmediateQueueTick();
     return toJobDTO(job);

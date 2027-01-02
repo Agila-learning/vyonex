@@ -21,6 +21,55 @@ import {
   TtsSynthesisResult,
 } from './providerInterfaces';
 
+function extractRetryAfterMs(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const anyErr = err as {
+    headers?: Record<string, unknown> | { get?: (name: string) => string | null };
+  };
+  const headers = anyErr.headers;
+  if (!headers) return undefined;
+
+  const readHeader = (name: string): string | undefined => {
+    if (typeof (headers as { get?: unknown }).get === 'function') {
+      const val = (headers as { get: (k: string) => string | null }).get(name);
+      return val ?? undefined;
+    }
+    const rec = headers as Record<string, unknown>;
+    const direct = rec[name] ?? rec[name.toLowerCase()];
+    return typeof direct === 'string' ? direct : undefined;
+  };
+
+  const retryMsRaw = readHeader('retry-after-ms');
+  if (retryMsRaw) {
+    const ms = Number(retryMsRaw);
+    if (Number.isFinite(ms) && ms > 0) return Math.round(ms);
+  }
+
+  const retrySecRaw = readHeader('retry-after');
+  if (retrySecRaw) {
+    const sec = Number(retrySecRaw);
+    if (Number.isFinite(sec) && sec > 0) return Math.round(sec * 1000);
+  }
+
+  const resetReqRaw = readHeader('x-ratelimit-reset-requests');
+  if (resetReqRaw) {
+    const secMatch = resetReqRaw.match(/(\d+(?:\.\d+)?)s/i);
+    const msMatch = resetReqRaw.match(/(\d+(?:\.\d+)?)ms/i);
+    if (msMatch) return Math.round(Number(msMatch[1]));
+    if (secMatch) return Math.round(Number(secMatch[1]) * 1000);
+  }
+  return undefined;
+}
+
+export function sanitizeProviderErrorMessage(rawMessage?: string): string {
+  const fallback = 'AI translation provider encountered an error';
+  if (!rawMessage) return fallback;
+  return rawMessage
+    .replace(/sk-[a-zA-Z0-9_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+[a-zA-Z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .slice(0, 400);
+}
+
 function createOpenAiClient(timeoutMs = 90_000): OpenAI {
   const env = getEnv();
   if (!env.OPENAI_API_KEY) {
@@ -33,7 +82,7 @@ function createOpenAiClient(timeoutMs = 90_000): OpenAI {
   return new OpenAI({
     apiKey: env.OPENAI_API_KEY,
     timeout: timeoutMs,
-    maxRetries: 1,
+    maxRetries: 0,
   });
 }
 
@@ -41,10 +90,14 @@ function wrapProviderError(err: unknown, providerOp: string): never {
   if (err instanceof AppError) throw err;
   const anyErr = err as { status?: number; code?: string; message?: string };
   if (anyErr?.status === 429) {
+    const retryAfterMs = extractRetryAfterMs(err);
     throw new AppError({
       message: `OpenAI ${providerOp} rate limit exceeded; scheduled for retry`,
       statusCode: 429,
       code: 'PROVIDER_RATE_LIMITED',
+      ...(retryAfterMs
+        ? { errors: [{ field: 'retryAfterMs', message: String(retryAfterMs) }] }
+        : {}),
     });
   }
   if (anyErr?.code === 'ETIMEDOUT' || anyErr?.message?.toLowerCase().includes('timeout')) {
@@ -55,7 +108,7 @@ function wrapProviderError(err: unknown, providerOp: string): never {
     });
   }
   throw new AppError({
-    message: anyErr?.message || `OpenAI ${providerOp} failed`,
+    message: sanitizeProviderErrorMessage(anyErr?.message) || `OpenAI ${providerOp} failed`,
     statusCode: 502,
     code: 'PROVIDER_ERROR',
   });

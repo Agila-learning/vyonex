@@ -96,7 +96,7 @@ export function resolveUserNotificationRoute(
   return { screen: 'Notifications' };
 }
 
-export function parseVerificationDeepLink(url: string | null | undefined): string | null {
+export function parseDeepLinkToken(url: string | null | undefined, routeName: 'verify-email' | 'reset-password'): string | null {
   if (!url || typeof url !== 'string') return null;
   const trimmed = url.trim();
   if (!trimmed) return null;
@@ -112,10 +112,10 @@ export function parseVerificationDeepLink(url: string | null | undefined): strin
 
     const host = parsed.hostname.toLowerCase();
     const pathname = parsed.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
-    const isVerifyRoute =
-      (isVyonexScheme && (host === 'verify-email' || pathname === 'verify-email')) ||
-      (isHttpScheme && pathname === 'verify-email');
-    if (!isVerifyRoute) {
+    const isMatchingRoute =
+      (isVyonexScheme && (host === routeName || pathname === routeName)) ||
+      (isHttpScheme && pathname === routeName);
+    if (!isMatchingRoute) {
       return null;
     }
 
@@ -127,4 +127,12 @@ export function parseVerificationDeepLink(url: string | null | undefined): strin
   } catch {
     return null;
   }
+}
+
+export function parseVerificationDeepLink(url: string | null | undefined): string | null {
+  return parseDeepLinkToken(url, 'verify-email');
+}
+
+export function parseResetPasswordDeepLink(url: string | null | undefined): string | null {
+  return parseDeepLinkToken(url, 'reset-password');
 }

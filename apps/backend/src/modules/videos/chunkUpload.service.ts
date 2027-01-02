@@ -15,6 +15,7 @@ import {
 } from '../../common/errors/AppError';
 import { getStorageAdapter } from '../../common/storage/storage.factory';
 import { verifySafeMediaMagicBytes } from '../../common/utils/fileValidation';
+import { notificationService } from '../notifications/notification.service';
 import { ChunkUploadSessionModel } from './chunkUploadSession.model';
 import { ModerationHistoryModel } from './moderationHistory.model';
 import { VideoModel } from './video.model';
@@ -410,6 +411,19 @@ export const chunkUploadService = {
         action: 'SUBMIT',
         notes: 'Chunked media reassembled, validated, and submitted for Super Admin moderation',
       });
+
+      await notificationService
+        .notifySuperAdmins({
+          actorId: params.creatorId,
+          actorName: params.creatorEmail,
+          type: 'ADMIN_MODERATION',
+          title: 'New Video Pending Review',
+          message: `"${video.title}" finished chunked upload and needs moderation verification.`,
+          entityType: 'VIDEO',
+          entityId: video._id.toString(),
+          idempotencyKey: `admin-video-chunk:${video._id.toString()}:${video.updatedAt.getTime()}`,
+        })
+        .catch(() => {});
     } else {
       video.status = 'DRAFT';
       await video.save();

@@ -4,6 +4,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getEnv,
+  normalizeFirebaseEnvString,
   normalizeFirebasePrivateKey,
   resetEnvCache,
   validateFirebaseCredentials,
@@ -374,6 +375,120 @@ describe('Stage 17G: Native Configuration Hardening, Firebase Fail-Closed Valida
         expect(getEnv().NODE_ENV).toBe(localMode);
         expect(getActivePushProvider().providerName).toBe('noop');
       }
+    });
+
+    it('normalizes surrounding whitespace and single/double quotes for Firebase projectId and clientEmail while rejecting invalid/placeholder values and preserving privateKey normalization', () => {
+      // 1. Valid unquoted email + projectId
+      const unquoted = validateFirebaseCredentials({
+        projectId: 'vyonex-staging-7fd14',
+        clientEmail: 'firebase-admin@vyonex-staging-7fd14.iam.gserviceaccount.com',
+        privateKey: ESCAPED_TEST_PEM,
+      });
+      expect(unquoted.valid).toBe(true);
+      expect(unquoted.normalizedProjectId).toBe('vyonex-staging-7fd14');
+      expect(unquoted.normalizedClientEmail).toBe(
+        'firebase-admin@vyonex-staging-7fd14.iam.gserviceaccount.com',
+      );
+
+      // 2. Valid email & projectId accidentally surrounded by double quotes + inner/outer whitespace
+      const doubleQuoted = validateFirebaseCredentials({
+        projectId: '  " vyonex-staging-7fd14 "  ',
+        clientEmail: '  " firebase-admin@vyonex-staging-7fd14.iam.gserviceaccount.com "  ',
+        privateKey: `"${ESCAPED_TEST_PEM}"`,
+      });
+      expect(doubleQuoted.valid).toBe(true);
+      expect(doubleQuoted.normalizedProjectId).toBe('vyonex-staging-7fd14');
+      expect(doubleQuoted.normalizedClientEmail).toBe(
+        'firebase-admin@vyonex-staging-7fd14.iam.gserviceaccount.com',
+      );
+      expect(doubleQuoted.normalizedPrivateKey).toContain('-----BEGIN PRIVATE KEY-----\n');
+
+      // 3. Valid email & projectId surrounded by single quotes
+      const singleQuoted = validateFirebaseCredentials({
+        projectId: " 'vyonex-staging-7fd14' ",
+        clientEmail: "'firebase-admin@vyonex-staging-7fd14.iam.gserviceaccount.com'",
+        privateKey: `'${ESCAPED_TEST_PEM}'`,
+      });
+      expect(singleQuoted.valid).toBe(true);
+      expect(singleQuoted.normalizedProjectId).toBe('vyonex-staging-7fd14');
+      expect(singleQuoted.normalizedClientEmail).toBe(
+        'firebase-admin@vyonex-staging-7fd14.iam.gserviceaccount.com',
+      );
+
+      // Also verify getEnv() resolves normalized projectId and clientEmail in staging
+      applyValidEnv('staging');
+      process.env.FIREBASE_PROJECT_ID = '"vyonex-staging-7fd14"';
+      process.env.FIREBASE_CLIENT_EMAIL =
+        ' "firebase-admin@vyonex-staging-7fd14.iam.gserviceaccount.com" ';
+      resetEnvCache();
+      const stagingNormalized = getEnv();
+      expect(stagingNormalized.FIREBASE_PROJECT_ID).toBe('vyonex-staging-7fd14');
+      expect(stagingNormalized.FIREBASE_CLIENT_EMAIL).toBe(
+        'firebase-admin@vyonex-staging-7fd14.iam.gserviceaccount.com',
+      );
+
+      // 4. Invalid email, internal quotes (not rewritten), and mismatched/nested quotes still fail
+      expect(normalizeFirebaseEnvString('foo"bar@vyonex.iam.gserviceaccount.com')).toBe(
+        'foo"bar@vyonex.iam.gserviceaccount.com',
+      );
+      expect(normalizeFirebaseEnvString('""email@vyonex.com""')).toBe('"email@vyonex.com"');
+      for (const badEmail of [
+        'not-an-email',
+        '"not-an-email"',
+        'foo"bar@vyonex.iam.gserviceaccount.com',
+        '"firebase-admin@vyonex-staging-7fd14.iam.gserviceaccount.com\'',
+        '""firebase-admin@vyonex-staging-7fd14.iam.gserviceaccount.com""',
+      ]) {
+        const res = validateFirebaseCredentials({
+          projectId: 'vyonex-staging-7fd14',
+          clientEmail: badEmail,
+          privateKey: ESCAPED_TEST_PEM,
+        });
+        expect(res.valid).toBe(false);
+        expect(res.errors.some((e) => e.includes('FIREBASE_CLIENT_EMAIL'))).toBe(true);
+      }
+
+      // 5. Empty and placeholder values (even when quoted) still fail closed
+      for (const emptyOrPlaceholder of [
+        '',
+        '   ',
+        '""',
+        "''",
+        '"replace_with_email@vyonex.com"',
+        "'firebase-admin@example.com'",
+        '"<client-email>"',
+      ]) {
+        const res = validateFirebaseCredentials({
+          projectId: '"vyonex-staging-7fd14"',
+          clientEmail: emptyOrPlaceholder,
+          privateKey: ESCAPED_TEST_PEM,
+        });
+        expect(res.valid).toBe(false);
+        expect(res.errors.some((e) => e.includes('FIREBASE_CLIENT_EMAIL'))).toBe(true);
+      }
+
+      // 6. Project ID placeholder / bad format (even when quoted) still fails closed
+      for (const badProjectId of ['""', '"<project-id>"', "'replace_with_project'", '"bad"']) {
+        const res = validateFirebaseCredentials({
+          projectId: badProjectId,
+          clientEmail: 'firebase-admin@vyonex-staging-7fd14.iam.gserviceaccount.com',
+          privateKey: ESCAPED_TEST_PEM,
+        });
+        expect(res.valid).toBe(false);
+        expect(res.errors.some((e) => e.includes('FIREBASE_PROJECT_ID'))).toBe(true);
+      }
+
+      // 7. Private key normalization regression
+      const normalizedKey = normalizeFirebasePrivateKey(` "${ESCAPED_TEST_PEM}" `);
+      expect(normalizedKey).toContain('-----BEGIN PRIVATE KEY-----\n');
+      expect(normalizedKey).toContain('\n-----END PRIVATE KEY-----');
+      expect(
+        validateFirebaseCredentials({
+          projectId: 'vyonex-staging-7fd14',
+          clientEmail: 'firebase-admin@vyonex-staging-7fd14.iam.gserviceaccount.com',
+          privateKey: '"short-invalid-key"',
+        }).valid,
+      ).toBe(false);
     });
 
     it('documents Firebase env vars cleanly with empty placeholders in backend staging and production examples', () => {

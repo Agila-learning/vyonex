@@ -1,17 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useNavigation } from '@react-navigation/native';
 import {
   AdminAuditLogEntry,
   AdminMfaSetupResponse,
   AdminOperationsHealthResponse,
   HealthCheckResponse,
+  NotificationItem,
   PERMISSIONS,
 } from '@vyonex/shared-types';
 import { AdminBadge, AdminButton, AdminCard, AdminConfirmModal, AdminEmptyState, AdminInput, AdminSkeleton } from '../components/ui';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { adminMobileApi } from '../lib/api';
+import { resolveAdminNotificationRoute } from '../lib/notificationRouting';
 import { getAdminPushDiagnostics, registerAdminPushDevice } from '../lib/pushNotifications';
 
 export const AdminApprovalsPlaceholderScreen: React.FC = () => {
@@ -32,39 +35,141 @@ export const AdminApprovalsPlaceholderScreen: React.FC = () => {
 
 export const AdminNotificationsScreen: React.FC = () => {
   const { theme } = useTheme();
+  const navigation = useNavigation<{
+    navigate: (tab: string, params?: Record<string, unknown>) => void;
+  }>();
+  const [tab, setTab] = useState<'alerts' | 'audit'>('alerts');
+  const [alerts, setAlerts] = useState<NotificationItem[]>([]);
   const [logs, setLogs] = useState<AdminAuditLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const loadLogs = useCallback(async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await adminMobileApi.admin.listAuditLogs(1, 20);
-      setLogs(res.data.items);
-    } catch {
-      // Ignore transient fetch errors
+      const [notifRes, logRes] = await Promise.all([
+        adminMobileApi.notifications.list(1, 30).catch(() => null),
+        adminMobileApi.admin.listAuditLogs(1, 20).catch(() => null),
+      ]);
+      if (notifRes) setAlerts(notifRes.data.items);
+      if (logRes) setLogs(logRes.data.items);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadLogs();
-  }, [loadLogs]);
+    void loadData();
+  }, [loadData]);
+
+  const handleOpenAlert = async (item: NotificationItem) => {
+    if (!item.isRead) {
+      await adminMobileApi.notifications.markRead(item.id).catch(() => {});
+      setAlerts((prev) => prev.map((a) => (a.id === item.id ? { ...a, isRead: true } : a)));
+    }
+    const target = resolveAdminNotificationRoute({
+      type: item.type,
+      entityType: item.entityType,
+      entityId: item.entityId,
+      notificationId: item.id,
+    });
+    if (target) {
+      navigation.navigate(target.tab, target.screen ? { screen: target.screen } : undefined);
+    }
+  };
 
   return (
-    <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
+    <SafeAreaView edges={['left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
       <ScrollView
         contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={loadLogs} />}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={loadData} />}
       >
-        <Text style={[styles.heading, { color: theme.textPrimary }]}>
-          Notifications &amp; Audit Feed
-        </Text>
-        {loading && logs.length === 0 ? (
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Text style={[styles.heading, { color: theme.textPrimary }]}>
+            Admin Alerts &amp; Audit Feed
+          </Text>
+          {alerts.some((a) => !a.isRead) && (
+            <TouchableOpacity
+              onPress={async () => {
+                await adminMobileApi.notifications.markAllRead().catch(() => {});
+                setAlerts((prev) => prev.map((a) => ({ ...a, isRead: true })));
+              }}
+            >
+              <Text style={{ color: theme.secondary, fontSize: 12, fontWeight: '700' }}>
+                Mark All Read
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {(
+            [
+              ['alerts', `Inbox Alerts (${alerts.filter((a) => !a.isRead).length} unread)`],
+              ['audit', `Security Audit (${logs.length})`],
+            ] as const
+          ).map(([k, label]) => {
+            const active = tab === k;
+            return (
+              <TouchableOpacity
+                key={k}
+                onPress={() => setTab(k)}
+                style={{
+                  flex: 1,
+                  alignItems: 'center',
+                  paddingVertical: 8,
+                  borderRadius: 999,
+                  borderWidth: 1,
+                  backgroundColor: active ? theme.secondary : theme.surface,
+                  borderColor: active ? theme.secondary : theme.border,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#FFF' : theme.textPrimary }}>
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {loading && alerts.length === 0 && logs.length === 0 ? (
           <View style={{ gap: 10 }}>
             <AdminSkeleton height={72} />
             <AdminSkeleton height={72} />
           </View>
+        ) : tab === 'alerts' ? (
+          alerts.length === 0 ? (
+            <AdminEmptyState
+              icon="notifications-outline"
+              title="No Admin Alerts Yet"
+              description="Pending video uploads, role verifications, and critical moderation alerts appear here."
+            />
+          ) : (
+            alerts.map((item) => (
+              <TouchableOpacity key={item.id} activeOpacity={0.85} onPress={() => void handleOpenAlert(item)}>
+                <AdminCard
+                  style={{
+                    gap: 6,
+                    borderColor: item.isRead ? theme.border : theme.secondary,
+                    borderWidth: item.isRead ? 1 : 1.5,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <AdminBadge
+                      label={item.entityType ?? item.type}
+                      tone={item.isRead ? 'navy' : 'blue'}
+                    />
+                    <Text style={{ color: theme.textMuted, fontSize: 10.5 }}>
+                      {new Date(item.createdAt).toLocaleString()}
+                    </Text>
+                  </View>
+                  <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: '700' }}>
+                    {item.title}
+                  </Text>
+                  <Text style={{ color: theme.textSecondary, fontSize: 12 }}>{item.message}</Text>
+                </AdminCard>
+              </TouchableOpacity>
+            ))
+          )
         ) : logs.length === 0 ? (
           <AdminEmptyState
             icon="notifications-outline"

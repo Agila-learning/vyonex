@@ -134,20 +134,23 @@ export const emailService = {
     idempotencyKey?: string;
   }): Promise<EmailDeliveryResult> {
     const safeName = escapeHtml(params.fullName.trim() || 'Member');
+    const deepLinkUrl = `vyonex://reset-password?token=${encodeURIComponent(params.resetToken)}`;
     return this.sendTransactionalEmail({
       templateType: 'AUTH_PASSWORD_RESET',
       to: { email: params.toEmail, name: params.fullName },
       subject: 'Reset your FIC VYONEX password',
       tags: ['auth', 'password-reset'],
-      timeoutMs: params.timeoutMs ?? 5000,
+      timeoutMs: params.timeoutMs ?? 8000,
       idempotencyKey: params.idempotencyKey,
       htmlContent: `<div style="font-family:Inter,Arial,sans-serif;color:#172033;max-width:560px">
         <h2 style="color:#14213D">Password Reset Request</h2>
-        <p>Hello ${safeName}, submit this single-use token inside the FIC VYONEX reset password screen within 1 hour:</p>
+        <p>Hello ${safeName}, tap the button below on your device or copy this single-use reset token into the FIC VYONEX Reset Password screen within 1 hour:</p>
+        <p style="margin:16px 0"><a href="${escapeHtml(deepLinkUrl)}" style="display:inline-block;padding:12px 20px;background:#356DF3;color:#FFFFFF;text-decoration:none;border-radius:8px;font-weight:700">Open Reset Password in FIC VYONEX</a></p>
         <p style="padding:12px;background:#F5F7FC;border:1px solid #E5EAF3;border-radius:8px;font-family:monospace;word-break:break-all">${escapeHtml(params.resetToken)}</p>
+        <p style="font-size:12px;color:#64748B">Deep link: ${escapeHtml(deepLinkUrl)}</p>
         <p style="font-size:12px;color:#64748B">If you did not request a password reset, you can safely ignore this email.</p>
       </div>`,
-      textContent: `Reset your FIC VYONEX password within 1 hour using single-use token: ${params.resetToken}`,
+      textContent: `Reset your FIC VYONEX password within 1 hour by opening ${deepLinkUrl} or submitting single-use token: ${params.resetToken}`,
     });
   },
 

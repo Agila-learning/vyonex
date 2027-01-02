@@ -310,6 +310,19 @@ export const videoService = {
           action: 'SUBMIT',
           notes: 'Media uploaded and entered Super Admin moderation queue',
         });
+
+        await notificationService
+          .notifySuperAdmins({
+            actorId: params.creatorId,
+            actorName: params.creatorEmail,
+            type: 'ADMIN_MODERATION',
+            title: 'New Video Pending Review',
+            message: `"${video.title}" was uploaded and needs moderation verification.`,
+            entityType: 'VIDEO',
+            entityId: video._id.toString(),
+            idempotencyKey: `admin-video-review:${video._id.toString()}:${video.updatedAt.getTime()}`,
+          })
+          .catch(() => {});
       } else {
         video.status = 'DRAFT';
         await video.save();
@@ -361,6 +374,19 @@ export const videoService = {
       action: 'SUBMIT',
     });
 
+    await notificationService
+      .notifySuperAdmins({
+        actorId: creatorId,
+        actorName: creatorEmail,
+        type: 'ADMIN_MODERATION',
+        title: 'Video Submitted for Verification',
+        message: `"${video.title}" was submitted for Super Admin approval.`,
+        entityType: 'VIDEO',
+        entityId: video._id.toString(),
+        idempotencyKey: `admin-video-submit:${video._id.toString()}:${video.updatedAt.getTime()}`,
+      })
+      .catch(() => {});
+
     const [hydrated] = await hydrateVideoItems([video], creatorId);
     return hydrated;
   },
@@ -395,6 +421,19 @@ export const videoService = {
       action: 'APPEAL',
       reason: appealMessage,
     });
+
+    await notificationService
+      .notifySuperAdmins({
+        actorId: creatorId,
+        actorName: creatorEmail,
+        type: 'ADMIN_MODERATION',
+        title: 'Video Appeal Pending Review',
+        message: `"${video.title}" was appealed by the creator and needs moderation review.`,
+        entityType: 'VIDEO',
+        entityId: video._id.toString(),
+        idempotencyKey: `admin-video-appeal:${video._id.toString()}:${video.updatedAt.getTime()}`,
+      })
+      .catch(() => {});
 
     const [hydrated] = await hydrateVideoItems([video], creatorId);
     return hydrated;

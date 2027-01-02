@@ -474,7 +474,16 @@ export const VideoTranslationManagerScreen: React.FC<{
                       style={{ flex: 1, height: 38 }}
                     />
                   )}
-                  {['QUEUED', 'AUDIO_EXTRACTING', 'TRANSCRIBING', 'TRANSLATING'].includes(job.status) && (
+                  {[
+                    'QUEUED',
+                    'AUDIO_EXTRACTING',
+                    'LANGUAGE_DETECTING',
+                    'TRANSCRIBING',
+                    'TRANSLATING',
+                    'GENERATING_SUBTITLES',
+                    'GENERATING_AUDIO',
+                    'VALIDATING',
+                  ].includes(job.status) && (
                     <VButton
                       title="Cancel Job"
                       variant="danger"

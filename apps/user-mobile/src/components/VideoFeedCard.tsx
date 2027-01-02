@@ -534,12 +534,22 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
     }
 
     if (dubbedSoundRef.current) {
-      void dubbedSoundRef.current.setIsMutedAsync(muted).catch(() => {});
-      if (status.isPlaying && !pausedByUser) {
-        void dubbedSoundRef.current.playAsync().catch(() => {});
-      } else {
-        void dubbedSoundRef.current.pauseAsync().catch(() => {});
-      }
+      const sound = dubbedSoundRef.current;
+      void sound.setIsMutedAsync(muted).catch(() => {});
+      void sound
+        .getStatusAsync()
+        .then(async (dubStatus) => {
+          if (!dubStatus.isLoaded) return;
+          if (Math.abs((dubStatus.positionMillis ?? 0) - positionMs) > 650) {
+            await sound.setPositionAsync(positionMs).catch(() => {});
+          }
+          if (status.isPlaying && !pausedByUser) {
+            if (!dubStatus.isPlaying) await sound.playAsync().catch(() => {});
+          } else if (dubStatus.isPlaying) {
+            await sound.pauseAsync().catch(() => {});
+          }
+        })
+        .catch(() => {});
     }
 
     const watchSec = Math.floor(positionMs / 1000);
@@ -1193,24 +1203,92 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
             </View>
 
             {translationOverview && translationOverview.jobs.length > 0 && (
-              <View style={{ marginTop: 10, gap: 4 }}>
-                {translationOverview.jobs.slice(0, 2).map((j) => (
-                  <Text
-                    key={j.id}
-                    style={{
-                      fontSize: 11,
-                      color:
-                        j.status === 'FAILED'
-                          ? theme.danger
-                          : j.status === 'COMPLETED'
-                          ? theme.success
-                          : theme.textSecondary,
-                    }}
-                  >
-                    {j.targetSubtitleLanguages.join(', ')}: {j.status} ({j.progressPercent}%) —{' '}
-                    {j.errorMessage || j.currentStepLabel}
-                  </Text>
-                ))}
+              <View style={{ marginTop: 10, gap: 6 }}>
+                {translationOverview.jobs.slice(0, 2).map((j) => {
+                  const canCreatorRetry =
+                    isOwnVideo && ['FAILED', 'PARTIALLY_COMPLETED', 'CANCELLED'].includes(j.status);
+                  const viewerRetryCode = j.targetSubtitleLanguages[0];
+                  const isActiveJob = [
+                    'QUEUED',
+                    'AUDIO_EXTRACTING',
+                    'LANGUAGE_DETECTING',
+                    'TRANSCRIBING',
+                    'TRANSLATING',
+                    'GENERATING_SUBTITLES',
+                    'GENERATING_AUDIO',
+                    'VALIDATING',
+                  ].includes(j.status);
+                  return (
+                    <View
+                      key={j.id}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: 8,
+                        borderRadius: 10,
+                        backgroundColor: theme.surfaceSubtle,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          flex: 1,
+                          fontSize: 11,
+                          color:
+                            j.status === 'FAILED'
+                              ? theme.danger
+                              : j.status === 'COMPLETED'
+                              ? theme.success
+                              : theme.textSecondary,
+                        }}
+                      >
+                        {j.targetSubtitleLanguages.join(', ')}: {j.status} ({j.progressPercent}%) —{' '}
+                        {j.status === 'FAILED' || isActiveJob
+                          ? j.currentStepLabel || j.errorMessage
+                          : j.currentStepLabel}
+                      </Text>
+                      {(canCreatorRetry || (j.status === 'FAILED' && viewerRetryCode)) && (
+                        <TouchableOpacity
+                          disabled={langBusy}
+                          onPress={async () => {
+                            if (canCreatorRetry) {
+                              setLangBusy(true);
+                              setLangStatusMsg(null);
+                              try {
+                                await userApi.videoTranslations.retryJob(j.id);
+                                setTranslationStage('REQUESTED');
+                                setLangStatusMsg('Translation job re-queued for processing.');
+                                await refreshTranslationOverview();
+                              } catch (retryErr) {
+                                setLangStatusMsg(
+                                  retryErr instanceof Error
+                                    ? retryErr.message
+                                    : 'Unable to retry translation right now.',
+                                );
+                              } finally {
+                                setLangBusy(false);
+                              }
+                            } else if (viewerRetryCode) {
+                              userOverrodeLangRef.current = true;
+                              await setDefaultViewingLanguage(viewerRetryCode);
+                            }
+                          }}
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 5,
+                            borderRadius: 999,
+                            backgroundColor: theme.secondary,
+                          }}
+                        >
+                          <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
+                            Retry
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  );
+                })}
               </View>
             )}
 

@@ -472,6 +472,22 @@ export const roleVerificationService = {
       await user.save();
     }
 
+    if (input.submitForReview && existing.verificationStatus === 'SUBMITTED') {
+      const roleTitle = ROLE_VERIFICATION_POLICIES[input.accountRole]?.title ?? input.accountRole;
+      await notificationService
+        .notifySuperAdmins({
+          actorId: user._id.toString(),
+          actorName: user.fullName,
+          type: 'ADMIN_MODERATION',
+          title: 'New Role Verification Request',
+          message: `${user.fullName} submitted ${roleTitle} credentials for admin verification.`,
+          entityType: 'ROLE_VERIFICATION',
+          entityId: existing._id.toString(),
+          idempotencyKey: `admin-role-verify:${existing._id.toString()}:v${existing.verificationVersion}`,
+        })
+        .catch(() => {});
+    }
+
     return toRoleVerificationDTO(existing, {
       fullName: user.fullName,
       email: user.email,

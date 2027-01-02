@@ -16,6 +16,7 @@ import {
 } from './lib/navigationHelpers';
 import {
   ensureUserNotificationChannel,
+  parseResetPasswordDeepLink,
   parseVerificationDeepLink,
   subscribeUserForegroundPushMessages,
   subscribeUserNotificationTaps,
@@ -96,7 +97,7 @@ type AuthStackParamList = {
   Welcome: undefined;
   Login: undefined;
   Register: undefined;
-  ForgotPassword: undefined;
+  ForgotPassword: { initialResetToken?: string } | undefined;
   VerifyEmail: { initialToken?: string } | undefined;
 };
 
@@ -668,6 +669,9 @@ const HomeTabStackScreen: React.FC<{
           onOpenDiscover={() => tabNav.navigate('Discover')}
           onOpenOpportunities={() => tabNav.navigate('Opportunities')}
           onOpenOwnProfile={() => tabNav.navigate('Profile')}
+          onOpenEditProfile={() => navigation.navigate('EditProfile')}
+          onOpenSponsorships={() => navigation.navigate('CampaignMarketplace')}
+          onOpenCreatorHub={() => navigation.navigate('CreatorDashboard')}
           onOpenSubscription={() => navigation.navigate('SubscriptionHub')}
           onOpenUploadStory={() => navigation.navigate('UploadStory')}
           onOpenAnalytics={() => navigation.navigate('UserAnalytics')}
@@ -676,7 +680,9 @@ const HomeTabStackScreen: React.FC<{
           onOpenBusinessLeads={() => navigation.navigate('BusinessLeads')}
           onOpenSavedVideos={() => navigation.navigate('SavedVideos')}
           onOpenSettings={() => navigation.navigate('Settings')}
-          onOpenNetworkHub={() => navigation.navigate('NetworkHub', {})}
+          onOpenNetworkHub={(initialTab) =>
+            navigation.navigate('NetworkHub', initialTab ? { initialTab } : {})
+          }
           onOpenProfileViews={() => navigation.navigate('ProfileViews')}
           onOpenJobsHub={() => navigation.navigate('JobsHub')}
           onOpenFeedPosts={() => navigation.navigate('FeedPosts')}
@@ -687,12 +693,21 @@ const HomeTabStackScreen: React.FC<{
   </HomeStack.Navigator>
 );
 
-const DiscoverTabStackScreen: React.FC = () => (
+const DiscoverTabStackScreen: React.FC<{
+  navigation: { navigate: (tab: MainTabName) => void };
+}> = ({ navigation: tabNav }) => (
   <DiscoverStack.Navigator screenOptions={{ headerShown: false }}>
     <DiscoverStack.Screen name="DiscoverRoot">
       {({ navigation }) => (
         <DiscoverScreen
           onOpenProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+          onOpenJob={(jobId) => navigation.navigate('JobDetails', { jobId })}
+          onOpenJobsHub={() => navigation.navigate('JobsHub')}
+          onOpenProject={(projectId) => navigation.navigate('ProjectDetails', { projectId })}
+          onOpenOpportunities={() => tabNav.navigate('Opportunities')}
+          onOpenCampaign={(campaignId) => navigation.navigate('CampaignDetails', { campaignId })}
+          onOpenSponsorships={() => navigation.navigate('CampaignMarketplace')}
+          onOpenFeedPosts={() => navigation.navigate('FeedPosts')}
         />
       )}
     </DiscoverStack.Screen>
@@ -867,6 +882,7 @@ const RootNavigator: React.FC = () => {
   const [skippedOnboarding, setSkippedOnboarding] = useState(false);
   const [navReady, setNavReady] = useState(false);
   const pendingVerifyTokenRef = useRef<string | null>(null);
+  const pendingResetTokenRef = useRef<string | null>(null);
   const pendingNotificationRef = useRef<UserNotificationRouteTarget | null>(null);
 
   const canAccessMainStack = Boolean(isAuthenticated && (user?.onboardingCompleted || skippedOnboarding));
@@ -880,6 +896,16 @@ const RootNavigator: React.FC = () => {
       (rootNavRef.navigate as (screen: string, params?: Record<string, unknown>) => void)(
         'VerifyEmail',
         { initialToken: verifyToken },
+      );
+      return;
+    }
+
+    const resetToken = pendingResetTokenRef.current;
+    if (resetToken && !isAuthenticated) {
+      pendingResetTokenRef.current = null;
+      (rootNavRef.navigate as (screen: string, params?: Record<string, unknown>) => void)(
+        'ForgotPassword',
+        { initialResetToken: resetToken },
       );
       return;
     }
@@ -919,10 +945,17 @@ const RootNavigator: React.FC = () => {
     void ensureUserNotificationChannel();
 
     const handleIncomingUrl = (url: string | null | undefined) => {
-      const token = parseVerificationDeepLink(url);
-      if (!token) return;
-      pendingVerifyTokenRef.current = token;
-      flushPendingNavigation();
+      const verifyToken = parseVerificationDeepLink(url);
+      if (verifyToken) {
+        pendingVerifyTokenRef.current = verifyToken;
+        flushPendingNavigation();
+        return;
+      }
+      const resetToken = parseResetPasswordDeepLink(url);
+      if (resetToken) {
+        pendingResetTokenRef.current = resetToken;
+        flushPendingNavigation();
+      }
     };
 
     void Linking.getInitialURL()
@@ -987,7 +1020,14 @@ const RootNavigator: React.FC = () => {
             )}
           </AuthStack.Screen>
           <AuthStack.Screen name="ForgotPassword">
-            {({ navigation }) => <ForgotPasswordScreen onBack={() => navigation.goBack()} />}
+            {({ navigation, route }) => (
+              <ForgotPasswordScreen
+                initialResetToken={route.params?.initialResetToken}
+                onBack={() =>
+                  navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Login')
+                }
+              />
+            )}
           </AuthStack.Screen>
           <AuthStack.Screen name="VerifyEmail">
             {({ navigation, route }) => (

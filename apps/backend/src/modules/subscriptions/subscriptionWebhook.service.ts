@@ -591,7 +591,7 @@ export function resolveSubscriptionCancellationOutcome(
           ? now
           : (sub.entitlementExpiresAt ?? now),
       clearScheduleFields: true,
-      preserveTerminal: false,
+      preserveTerminal: true,
       hasPaidPeriodRemaining: false,
     };
   }
@@ -1180,7 +1180,15 @@ export const subscriptionWebhookService = {
                   : 'Subscription cancelled via payment gateway webhook');
             }
 
-            if (!outcome.preserveTerminal) {
+            const hasNewerOpenSubscription = await SubscriptionModel.exists({
+              userId,
+              _id: { $ne: sub._id },
+              status: {
+                $in: ['CREATED', 'AUTHENTICATION_PENDING', 'TRIALING', 'ACTIVE', 'CANCEL_PENDING'],
+              },
+            });
+
+            if (!outcome.preserveTerminal && !hasNewerOpenSubscription) {
               const notifyTitle =
                 sub.status === 'CANCEL_PENDING'
                   ? mandateEvidence.confirmedRevocation
@@ -1279,7 +1287,15 @@ export const subscriptionWebhookService = {
 
             // Never leave subscription ACTIVE after recurring authorization is revoked,
             // and never reopen terminal statuses or shorten/extend an active paid cycle.
-            if (!outcome.preserveTerminal) {
+            const hasNewerOpenSubscription = await SubscriptionModel.exists({
+              userId,
+              _id: { $ne: sub._id },
+              status: {
+                $in: ['CREATED', 'AUTHENTICATION_PENDING', 'TRIALING', 'ACTIVE', 'CANCEL_PENDING'],
+              },
+            });
+
+            if (!outcome.preserveTerminal && !hasNewerOpenSubscription) {
               sub.status = outcome.nextStatus;
               sub.cancelledAt = sub.cancelledAt ?? now;
               sub.cancelAtCycleEnd = outcome.cancelAtCycleEnd;

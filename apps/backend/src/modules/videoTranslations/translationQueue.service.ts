@@ -33,7 +33,11 @@ import {
   VideoTranslationJobDocument,
   VideoTranslationJobModel,
 } from './models/translationConfigAndJobs.model';
-import { getTranslationProviders } from './providers/providerRegistry';
+import {
+  OpenAiSpeechToTextProvider,
+  sanitizeProviderErrorMessage,
+} from './providers/openaiProviders';
+import { getTranslationProviders, isTranslationProviderOverridden } from './providers/providerRegistry';
 import {
   buildSrt,
   buildWebVtt,
@@ -58,9 +62,43 @@ const ACTIVE_JOB_STATUSES = [
   'VALIDATING',
 ] as const;
 
+const ACTIVE_PROCESSING_STATUSES = [
+  'AUDIO_EXTRACTING',
+  'LANGUAGE_DETECTING',
+  'TRANSCRIBING',
+  'TRANSLATING',
+  'GENERATING_SUBTITLES',
+  'GENERATING_AUDIO',
+  'VALIDATING',
+] as const;
+
 let activeWorkers = 0;
 let workerTimer: NodeJS.Timeout | null = null;
 const inFlightJobPromises = new Set<Promise<void>>();
+const inFlightVideoIds = new Set<string>();
+
+export function extractRetryAfterMsFromError(err: unknown): number | undefined {
+  if (!(err instanceof AppError) || !Array.isArray(err.errors)) return undefined;
+  const entry = err.errors.find((e) => e.field === 'retryAfterMs');
+  if (!entry) return undefined;
+  const parsed = Number(entry.message);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : undefined;
+}
+
+export function computeTranslationRetryDelayMs(params: {
+  attempts: number;
+  retryAfterMs?: number;
+  disableJitter?: boolean;
+}): number {
+  const minMs = 15_000;
+  const maxMs = 300_000;
+  const expMs = minMs * Math.pow(2, Math.max(0, params.attempts - 1));
+  const boundedBase = Math.min(maxMs, Math.max(expMs, params.retryAfterMs ?? 0));
+  if (params.disableJitter) return boundedBase;
+  const jitterWindow = Math.min(5_000, Math.round(boundedBase * 0.15));
+  const jitterMs = Math.floor(Math.random() * jitterWindow);
+  return Math.min(maxMs, boundedBase + jitterMs);
+}
 
 async function resolveVideoToTempFile(
   video: VideoDocument,
@@ -180,6 +218,9 @@ async function updateJobProgress(
 function isRetryableProviderError(err: unknown): boolean {
   if (err instanceof AppError) {
     return (
+      err.statusCode === 429 ||
+      err.statusCode === 503 ||
+      err.statusCode === 504 ||
       err.code === 'PROVIDER_RATE_LIMITED' ||
       err.code === 'PROVIDER_TIMEOUT' ||
       err.code === 'AUDIO_PROCESSING_TIMEOUT'
@@ -256,64 +297,72 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
       { $set: { audioDurationSeconds: audioMeta.durationSeconds } },
     );
 
-    // 2. Language Detection
-    if (!(await updateJobProgress(jobId, 'LANGUAGE_DETECTING', 30, 'Detecting spoken language'))) {
-      return;
-    }
-    let sourceLangCode: TranslationLanguageCode =
-      job.requestedSourceLanguageCode ?? normalizeLanguageToCode(video.originalLanguage, 'EN');
-    let detectedLanguageCode: TranslationLanguageCode | undefined;
-    let detectionConfidence: number | undefined;
-    let requiresConfirmation = false;
-
-    if (job.autoDetectLanguage) {
-      if (cfg.languageDetectionProvider === 'DISABLED') {
-        throw new AppError({
-          message: 'Language detection provider is disabled by administrator',
-          statusCode: 503,
-          code: 'PROVIDER_DISABLED',
-        });
-      }
-      const det = await providers.languageDetection.detectLanguage({
-        audioFilePath: extractedAudioPath,
-        hintLanguageCode: sourceLangCode,
-      });
-      detectedLanguageCode = det.languageCode;
-      detectionConfidence = det.confidence;
-      requiresConfirmation = det.confidence < cfg.lowConfidenceThreshold;
-      sourceLangCode = det.languageCode;
-
-      await VideoTranslationJobModel.updateOne(
-        { _id: job._id },
-        {
-          $set: {
-            detectedLanguageCode,
-            detectionConfidence,
-            requiresLanguageConfirmation: requiresConfirmation,
-          },
-        },
-      );
-
-      if (requiresConfirmation) {
-        await notificationService.notify({
-          recipientId: job.userId.toString(),
-          actorName: 'VYONEX Translation',
-          type: 'TRANSLATION_LOW_CONFIDENCE',
-          title: 'Confirm Spoken Language',
-          message: `Detected ${detectedLanguageCode} with ${Math.round(detectionConfidence * 100)}% confidence for "${video.title}". Review or confirm source language.`,
-          entityType: 'VIDEO_TRANSLATION',
-          entityId: video._id.toString(),
-          idempotencyKey: `tr-lowconf:${job._id.toString()}`,
-        });
-      }
-    }
-
-    // 3. Speech-to-Text Transcription (reuse up-to-date original transcript if present)
-    if (!(await updateJobProgress(jobId, 'TRANSCRIBING', 45, 'Transcribing spoken audio'))) {
-      return;
-    }
+    // 2. Language Detection & 3. Speech-to-Text Transcription
     let transcriptDoc = await VideoTranscriptModel.findOne({ videoId: video._id });
+    let sourceLangCode: TranslationLanguageCode =
+      transcriptDoc?.originalLanguageCode ??
+      job.requestedSourceLanguageCode ??
+      normalizeLanguageToCode(video.originalLanguage, 'EN');
+    let detectedLanguageCode: TranslationLanguageCode | undefined =
+      transcriptDoc?.detectedLanguageCode;
+    let detectionConfidence: number | undefined = transcriptDoc?.detectionConfidence;
+    let requiresConfirmation = Boolean(transcriptDoc?.requiresLanguageConfirmation);
+
     if (!transcriptDoc || transcriptDoc.segments.length === 0) {
+      const canSinglePassOpenAiStt =
+        !isTranslationProviderOverridden() &&
+        providers.languageDetection.name === 'OPENAI' &&
+        providers.speechToText.name === 'OPENAI' &&
+        providers.speechToText instanceof OpenAiSpeechToTextProvider;
+
+      if (job.autoDetectLanguage && !canSinglePassOpenAiStt) {
+        if (!(await updateJobProgress(jobId, 'LANGUAGE_DETECTING', 30, 'Detecting spoken language'))) {
+          return;
+        }
+        if (cfg.languageDetectionProvider === 'DISABLED') {
+          throw new AppError({
+            message: 'Language detection provider is disabled by administrator',
+            statusCode: 503,
+            code: 'PROVIDER_DISABLED',
+          });
+        }
+        const det = await providers.languageDetection.detectLanguage({
+          audioFilePath: extractedAudioPath,
+          hintLanguageCode: sourceLangCode,
+        });
+        detectedLanguageCode = det.languageCode;
+        detectionConfidence = det.confidence;
+        requiresConfirmation = det.confidence < cfg.lowConfidenceThreshold;
+        sourceLangCode = det.languageCode;
+
+        await VideoTranslationJobModel.updateOne(
+          { _id: job._id },
+          {
+            $set: {
+              detectedLanguageCode,
+              detectionConfidence,
+              requiresLanguageConfirmation: requiresConfirmation,
+            },
+          },
+        );
+
+        if (requiresConfirmation) {
+          await notificationService.notify({
+            recipientId: job.userId.toString(),
+            actorName: 'VYONEX Translation',
+            type: 'TRANSLATION_LOW_CONFIDENCE',
+            title: 'Confirm Spoken Language',
+            message: `Detected ${detectedLanguageCode} with ${Math.round(detectionConfidence * 100)}% confidence for "${video.title}". Review or confirm source language.`,
+            entityType: 'VIDEO_TRANSLATION',
+            entityId: video._id.toString(),
+            idempotencyKey: `tr-lowconf:${job._id.toString()}`,
+          });
+        }
+      }
+
+      if (!(await updateJobProgress(jobId, 'TRANSCRIBING', 45, 'Transcribing spoken audio'))) {
+        return;
+      }
       if (cfg.sttProvider === 'DISABLED') {
         throw new AppError({
           message: 'Speech transcription provider is disabled by administrator',
@@ -321,6 +370,8 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
           code: 'PROVIDER_DISABLED',
         });
       }
+
+      // Single Whisper invocation for both language detection + transcription when using OpenAI
       const sttRes = await providers.speechToText.transcribeAudio({
         audioFilePath: extractedAudioPath,
         languageCode: job.autoDetectLanguage ? undefined : sourceLangCode,
@@ -335,10 +386,35 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
         });
       }
 
-      if (sttRes.detectedLanguageCode && job.autoDetectLanguage && !detectedLanguageCode) {
+      if (job.autoDetectLanguage && sttRes.detectedLanguageCode && !detectedLanguageCode) {
         sourceLangCode = sttRes.detectedLanguageCode;
         detectedLanguageCode = sttRes.detectedLanguageCode;
-        detectionConfidence = sttRes.confidence ?? detectionConfidence;
+        detectionConfidence = sttRes.confidence ?? 0.85;
+        requiresConfirmation = detectionConfidence < cfg.lowConfidenceThreshold;
+
+        await VideoTranslationJobModel.updateOne(
+          { _id: job._id },
+          {
+            $set: {
+              detectedLanguageCode,
+              detectionConfidence,
+              requiresLanguageConfirmation: requiresConfirmation,
+            },
+          },
+        );
+
+        if (requiresConfirmation) {
+          await notificationService.notify({
+            recipientId: job.userId.toString(),
+            actorName: 'VYONEX Translation',
+            type: 'TRANSLATION_LOW_CONFIDENCE',
+            title: 'Confirm Spoken Language',
+            message: `Detected ${detectedLanguageCode} with ${Math.round(detectionConfidence * 100)}% confidence for "${video.title}". Review or confirm source language.`,
+            entityType: 'VIDEO_TRANSLATION',
+            entityId: video._id.toString(),
+            idempotencyKey: `tr-lowconf:${job._id.toString()}`,
+          });
+        }
       }
 
       transcriptDoc = await VideoTranscriptModel.create({
@@ -418,6 +494,31 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
         pctBase,
         `Translating & packaging ${langMeta.name} (${targetCode})`,
       );
+
+      // Idempotent retry skip: if target already succeeded on current transcript version & covers audio if requested
+      const existingReadyTrack = await VideoTranslationModel.findOne({
+        videoId: video._id,
+        targetLanguageCode: targetCode,
+        status: 'READY',
+        transcriptVersion: transcriptDoc.activeVersion,
+        isOutdated: false,
+      }).lean();
+      const needsDubForTarget =
+        job.generateDubbedAudio &&
+        job.targetAudioLanguages.includes(targetCode) &&
+        langMeta.ttsSupported &&
+        cfg.ttsProvider !== 'DISABLED';
+      if (
+        existingReadyTrack &&
+        existingReadyTrack.hasSubtitles &&
+        (!needsDubForTarget || existingReadyTrack.hasDubbedAudio)
+      ) {
+        readySubtitleLangs.push(targetCode);
+        if (existingReadyTrack.hasDubbedAudio) {
+          readyAudioLangs.push(targetCode);
+        }
+        continue;
+      }
 
       try {
         // Translate directly from original transcript
@@ -835,11 +936,19 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
     if (!freshJob || freshJob.status === 'CANCELLED') return;
 
     const retryable = isRetryableProviderError(err) && freshJob.attempts < freshJob.maxAttempts;
-    const errMsg = err instanceof Error ? err.message : 'Translation processing error';
+    const errMsg = sanitizeProviderErrorMessage(
+      err instanceof Error ? err.message : 'Translation processing error',
+    );
     const errCode = err instanceof AppError ? err.code : 'TRANSLATION_PIPELINE_ERROR';
 
     if (retryable) {
-      const backoffMs = 5_000 * Math.pow(2, Math.max(0, freshJob.attempts));
+      const retryAfterMs = extractRetryAfterMsFromError(err);
+      const backoffMs = computeTranslationRetryDelayMs({
+        attempts: freshJob.attempts,
+        retryAfterMs,
+        disableJitter: getEnv().NODE_ENV === 'test',
+      });
+      const waitSeconds = Math.max(1, Math.ceil(backoffMs / 1000));
       await VideoTranslationJobModel.updateOne(
         { _id: freshJob._id },
         {
@@ -849,7 +958,7 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
             lockUntil: undefined,
             errorCode: errCode,
             errorMessage: errMsg,
-            currentStepLabel: `Scheduled retry (${freshJob.attempts}/${freshJob.maxAttempts})`,
+            currentStepLabel: `Provider busy; retrying automatically in ${waitSeconds}s (${freshJob.attempts}/${freshJob.maxAttempts})`,
           },
         },
       );
@@ -864,7 +973,22 @@ export async function processTranslationJobById(jobId: string): Promise<void> {
             errorCode: errCode,
             errorMessage: errMsg,
             completedAt: new Date(),
-            currentStepLabel: 'Failed (dead-letter)',
+            currentStepLabel: 'Failed (max retries reached)',
+          },
+        },
+      );
+
+      // Persist clean FAILED state on any unfinished target tracks without corrupting READY tracks
+      await VideoTranslationModel.updateMany(
+        {
+          videoId: freshJob.videoId,
+          targetLanguageCode: { $in: freshJob.targetSubtitleLanguages },
+          status: { $ne: 'READY' },
+        },
+        {
+          $set: {
+            status: 'FAILED',
+            errorMessage: errMsg,
           },
         },
       );
@@ -915,9 +1039,23 @@ export async function processNextQueuedTranslationJobs(): Promise<number> {
 
   while (activeWorkers < maxConcurrency) {
     const now = new Date();
+    // Serialize per videoId: never run two OpenAI/FFmpeg jobs concurrently for the same video
+    const busyVideoDocs = await VideoTranslationJobModel.find({
+      status: { $in: [...ACTIVE_PROCESSING_STATUSES] },
+    })
+      .select('videoId')
+      .lean();
+    const excludedVideoIds = Array.from(
+      new Set([
+        ...inFlightVideoIds,
+        ...busyVideoDocs.map((d) => d.videoId.toString()),
+      ]),
+    );
+
     const candidate = await VideoTranslationJobModel.findOneAndUpdate(
       {
         status: 'QUEUED',
+        ...(excludedVideoIds.length > 0 ? { videoId: { $nin: excludedVideoIds } } : {}),
         $or: [{ nextRetryAt: { $lte: now } }, { nextRetryAt: { $exists: false } }],
       },
       {
@@ -932,6 +1070,8 @@ export async function processNextQueuedTranslationJobs(): Promise<number> {
 
     if (!candidate) break;
 
+    const claimedVideoId = candidate.videoId.toString();
+    inFlightVideoIds.add(claimedVideoId);
     activeWorkers += 1;
     dispatched += 1;
     const jobPromise = processTranslationJobById(candidate._id.toString())
@@ -943,6 +1083,7 @@ export async function processNextQueuedTranslationJobs(): Promise<number> {
       })
       .finally(() => {
         activeWorkers = Math.max(0, activeWorkers - 1);
+        inFlightVideoIds.delete(claimedVideoId);
       });
 
     inFlightJobPromises.add(jobPromise);

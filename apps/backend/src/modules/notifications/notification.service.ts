@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_ROLES,
   NotificationItem,
   NotificationPreferences,
   NotificationType,
@@ -271,6 +272,49 @@ export const notificationService = {
       });
 
     return notificationDto;
+  },
+
+  async notifySuperAdmins(params: {
+    actorId?: string;
+    actorName?: string;
+    actorAvatarUrl?: string;
+    type?: NotificationType;
+    title: string;
+    message: string;
+    entityType: NotificationItem['entityType'];
+    entityId?: string;
+    idempotencyKey?: string;
+  }): Promise<number> {
+    const admins = await UserModel.find({
+      roles: ACCOUNT_ROLES.SUPER_ADMIN,
+      status: 'ACTIVE',
+      deletionRequestedAt: { $exists: false },
+      privacyAnonymizedAt: { $exists: false },
+    })
+      .select('_id')
+      .lean();
+
+    let notifiedCount = 0;
+    for (const admin of admins) {
+      const adminId = admin._id.toString();
+      if (params.actorId && params.actorId === adminId) continue;
+      const delivered = await this.notify({
+        recipientId: adminId,
+        actorId: params.actorId,
+        actorName: params.actorName,
+        actorAvatarUrl: params.actorAvatarUrl,
+        type: params.type ?? 'ADMIN_MODERATION',
+        title: params.title,
+        message: params.message,
+        entityType: params.entityType,
+        entityId: params.entityId,
+        ...(params.idempotencyKey
+          ? { idempotencyKey: `${params.idempotencyKey}:${adminId}` }
+          : {}),
+      }).catch(() => null);
+      if (delivered) notifiedCount += 1;
+    }
+    return notifiedCount;
   },
 
   async listForUser(

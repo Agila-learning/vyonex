@@ -19,7 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { resolveMediaUrl } from '../lib/api';
 
-const DRAWER_WIDTH = Math.min(310, Math.round(Dimensions.get('window').width * 0.82));
+const DRAWER_WIDTH = Math.min(320, Math.round(Dimensions.get('window').width * 0.84));
 
 export interface DrawerActionItem {
   key: string;
@@ -30,16 +30,27 @@ export interface DrawerActionItem {
   onPress: () => void;
 }
 
+export interface DrawerSection {
+  title: string;
+  items: DrawerActionItem[];
+}
+
 interface HamburgerDrawerProps {
   visible: boolean;
   onClose: () => void;
-  items: DrawerActionItem[];
+  sections?: DrawerSection[];
+  items?: DrawerActionItem[];
+  activeKey?: string;
+  onLogout?: () => void;
 }
 
 export const HamburgerDrawer: React.FC<HamburgerDrawerProps> = ({
   visible,
   onClose,
-  items,
+  sections,
+  items = [],
+  activeKey,
+  onLogout,
 }) => {
   const { user } = useAuth();
   const { theme } = useTheme();
@@ -54,6 +65,13 @@ export const HamburgerDrawer: React.FC<HamburgerDrawerProps> = ({
   }, [visible, slideX]);
 
   if (!visible) return null;
+
+  const normalizedSections: DrawerSection[] =
+    sections && sections.length > 0
+      ? sections.filter((sec) => sec.items.length > 0)
+      : items.length > 0
+        ? [{ title: 'Navigation', items }]
+        : [];
 
   return (
     <Modal
@@ -75,58 +93,121 @@ export const HamburgerDrawer: React.FC<HamburgerDrawerProps> = ({
           ]}
         >
           <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom', 'left']}>
-            <View style={[styles.header, { borderBottomColor: theme.divider }]}>
+            {/* Profile Summary Header */}
+            <View style={[styles.header, { borderBottomColor: theme.divider, backgroundColor: theme.surfaceSubtle }]}>
               <VAvatar
                 name={user?.fullName ?? 'FIC'}
                 imageUrl={resolveMediaUrl(user?.avatarUrl) ?? user?.avatarUrl}
                 size="md"
                 verified={user?.isVerified}
               />
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[styles.brand, { color: theme.primary }]}>
                   {VYONEX_BRAND.name}
                 </Text>
                 <Text style={[styles.userName, { color: theme.textPrimary }]} numberOfLines={1}>
                   {user?.fullName ?? 'Member'}
                 </Text>
-                <Text style={[styles.roleSub, { color: theme.secondary }]}>
+                <Text style={[styles.roleSub, { color: theme.secondary }]} numberOfLines={1}>
                   {getRoleLabel((user?.activeRole ?? 'FREELANCER') as never)}
                 </Text>
               </View>
-              <TouchableOpacity onPress={onClose} style={{ padding: 6 }}>
+              <TouchableOpacity
+                onPress={onClose}
+                accessibilityLabel="Close menu"
+                style={styles.closeBtn}
+              >
                 <Ionicons name="close" size={22} color={theme.textPrimary} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={styles.list}>
-              {items.map((item) => (
-                <TouchableOpacity
-                  key={item.key}
-                  onPress={() => {
-                    onClose();
-                    item.onPress();
-                  }}
-                  style={[styles.row, { borderBottomColor: theme.divider }]}
-                  activeOpacity={0.75}
-                >
-                  <View style={[styles.iconBox, { backgroundColor: theme.surfaceSubtle }]}>
-                    <Ionicons name={item.icon} size={18} color={theme.secondary} />
+            <ScrollView
+              contentContainerStyle={styles.list}
+              showsVerticalScrollIndicator={false}
+            >
+              {normalizedSections.map((section) => (
+                <View key={section.title} style={styles.sectionBlock}>
+                  <Text style={[styles.sectionTitle, { color: theme.textMuted }]}>
+                    {section.title}
+                  </Text>
+                  <View style={[styles.sectionCard, { borderColor: theme.border, backgroundColor: theme.background }]}>
+                    {section.items.map((item, idx) => {
+                      const isActive = Boolean(activeKey && activeKey === item.key);
+                      const isLast = idx === section.items.length - 1;
+                      return (
+                        <TouchableOpacity
+                          key={item.key}
+                          onPress={() => {
+                            onClose();
+                            item.onPress();
+                          }}
+                          style={[
+                            styles.row,
+                            !isLast && { borderBottomWidth: 1, borderBottomColor: theme.divider },
+                            isActive && { backgroundColor: theme.infoSoft },
+                          ]}
+                          activeOpacity={0.75}
+                          accessibilityRole="menuitem"
+                        >
+                          <View
+                            style={[
+                              styles.iconBox,
+                              { backgroundColor: isActive ? theme.secondary : theme.surface },
+                            ]}
+                          >
+                            <Ionicons
+                              name={item.icon}
+                              size={17}
+                              color={isActive ? '#FFFFFF' : theme.secondary}
+                            />
+                          </View>
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text
+                              style={[
+                                styles.label,
+                                { color: isActive ? theme.secondary : theme.textPrimary },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {item.label}
+                            </Text>
+                            {item.subtitle ? (
+                              <Text
+                                style={[styles.subtitle, { color: theme.textMuted }]}
+                                numberOfLines={1}
+                              >
+                                {item.subtitle}
+                              </Text>
+                            ) : null}
+                          </View>
+                          {item.badge ? <VBadge label={item.badge} tone="cyan" /> : null}
+                          <Ionicons name="chevron-forward" size={15} color={theme.textMuted} />
+                        </TouchableOpacity>
+                      );
+                    })}
                   </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.label, { color: theme.textPrimary }]}>
-                      {item.label}
-                    </Text>
-                    {item.subtitle ? (
-                      <Text style={[styles.subtitle, { color: theme.textMuted }]} numberOfLines={1}>
-                        {item.subtitle}
-                      </Text>
-                    ) : null}
-                  </View>
-                  {item.badge ? <VBadge label={item.badge} tone="cyan" /> : null}
-                  <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
-                </TouchableOpacity>
+                </View>
               ))}
             </ScrollView>
+
+            {/* Visually Separate Logout Footer */}
+            {onLogout && (
+              <View style={[styles.footer, { borderTopColor: theme.divider, backgroundColor: theme.surface }]}>
+                <TouchableOpacity
+                  onPress={() => {
+                    onClose();
+                    onLogout();
+                  }}
+                  style={[styles.logoutBtn, { backgroundColor: '#FEF2F2', borderColor: '#FECACA' }]}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Logout"
+                >
+                  <Ionicons name="log-out-outline" size={18} color="#DC2626" />
+                  <Text style={styles.logoutText}>Logout</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </SafeAreaView>
         </Animated.View>
         <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={onClose} />
@@ -149,28 +230,66 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    padding: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
     borderBottomWidth: 1,
   },
-  brand: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
-  userName: { fontSize: 15, fontWeight: '800' },
-  roleSub: { fontSize: 11, fontWeight: '700' },
-  list: { paddingVertical: 8 },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-  },
-  iconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
+  closeBtn: {
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  label: { fontSize: 14, fontWeight: '700' },
+  brand: { fontSize: 10.5, fontWeight: '800', letterSpacing: 0.6 },
+  userName: { fontSize: 15, fontWeight: '800' },
+  roleSub: { fontSize: 11.5, fontWeight: '700', marginTop: 1 },
+  list: { paddingHorizontal: 12, paddingVertical: 12, gap: 14, paddingBottom: 24 },
+  sectionBlock: { gap: 6 },
+  sectionTitle: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+    paddingHorizontal: 4,
+  },
+  sectionCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  iconBox: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  label: { fontSize: 13.5, fontWeight: '700' },
   subtitle: { fontSize: 11, marginTop: 1 },
+  footer: {
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+  },
+  logoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  logoutText: {
+    color: '#DC2626',
+    fontSize: 14,
+    fontWeight: '800',
+  },
 });

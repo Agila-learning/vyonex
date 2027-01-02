@@ -10,7 +10,7 @@ import {
 } from '@vyonex/shared-types';
 import { isUserAssignableRole } from '@vyonex/shared-utils';
 import { AdminRegisterInput, LoginInput, RegisterInput } from '@vyonex/validation';
-import { emailService } from '../../common/email/email.service';
+import { emailService, getActiveEmailProvider } from '../../common/email/email.service';
 import {
   AppError,
   BadRequestError,
@@ -24,6 +24,7 @@ import {
   parseDurationToMs,
 } from '../../common/utils/crypto';
 import { getEnv } from '../../config/env';
+import { logger } from '../../config/logger';
 import { monitoringService } from '../../config/monitoring';
 import { roleService } from '../roles/role.service';
 import { rewardReferralService } from '../rewards/services/rewardReferral.service';
@@ -531,12 +532,25 @@ export const authService = {
         toEmail: normalizedEmail,
         fullName: user.fullName,
         resetToken: rawResetToken,
-        timeoutMs: 5000,
+        timeoutMs: 8000,
         idempotencyKey: `pw-reset:${user._id.toString()}:${user.passwordResetTokenHash.slice(0, 12)}`,
       })
-      .catch(() => {});
+      .then((res) => {
+        if (!res.delivered && env.NODE_ENV !== 'test') {
+          logger.warn('Password reset email skipped (provider not configured)', {
+            userId: user._id.toString(),
+            provider: res.provider,
+          });
+        }
+      })
+      .catch((err) => {
+        logger.error('Password reset email delivery failed', {
+          userId: user._id.toString(),
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
 
-    // Wait briefly so fast/test providers settle deterministically without blocking HTTP responses if Brevo stalls
+    // Wait up to 1500ms so fast/test providers settle deterministically while background dispatch continues up to 8000ms
     await Promise.race([
       dispatchPromise,
       new Promise<void>((resolve) => {
@@ -649,20 +663,45 @@ export const authService = {
       return { accepted: true, alreadyVerified: false, cooldownActive: true };
     }
 
+    const previousExpiresAt = user.emailVerificationExpiresAt;
     const rawVerifyToken = generateSecureRandomToken(32);
     user.emailVerificationTokenHash = hashToken(rawVerifyToken);
     user.emailVerificationExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
     await user.save();
 
     const minuteBucket = Math.floor(Date.now() / 60_000);
-    await emailService
-      .sendVerificationEmail({
+    try {
+      const delivery = await emailService.sendVerificationEmail({
         toEmail: user.email,
         fullName: user.fullName,
         verificationToken: rawVerifyToken,
         idempotencyKey: `verify-email-resend:${user._id.toString()}:${minuteBucket}`,
-      })
-      .catch(() => {});
+      });
+      if (
+        !delivery.delivered &&
+        getEnv().NODE_ENV !== 'test' &&
+        getActiveEmailProvider().providerName === 'noop'
+      ) {
+        user.emailVerificationExpiresAt = previousExpiresAt;
+        await user.save().catch(() => {});
+        throw new AppError({
+          message: 'Email verification service is not configured yet. Please contact support.',
+          statusCode: 503,
+          code: 'EMAIL_NOT_CONFIGURED',
+        });
+      }
+    } catch (err) {
+      user.emailVerificationExpiresAt = previousExpiresAt;
+      await user.save().catch(() => {});
+      if (err instanceof AppError && err.code === 'EMAIL_NOT_CONFIGURED') {
+        throw err;
+      }
+      throw new AppError({
+        message: 'Unable to send verification email right now. Please try the 6-digit OTP or retry shortly.',
+        statusCode: 503,
+        code: 'EMAIL_DELIVERY_FAILED',
+      });
+    }
 
     return { accepted: true, alreadyVerified: false };
   },

@@ -26,7 +26,7 @@ const MODERATION_ITEMS: Array<{
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
 }> = [
-  { key: 'Approvals', label: 'Approvals', icon: 'checkmark-done-outline' },
+  { key: 'Approvals', label: 'Approvals & Roles', icon: 'shield-checkmark-outline' },
   { key: 'Projects', label: 'Projects', icon: 'briefcase-outline' },
   { key: 'Sponsors', label: 'Sponsorships', icon: 'megaphone-outline' },
   { key: 'Messages', label: 'Messages', icon: 'chatbubbles-outline' },
@@ -131,11 +131,7 @@ export const AdminModerationHubScreen: React.FC<{
         style={[styles.hubHeaderSafe, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}
       >
         <Text style={[styles.hubTitle, { color: theme.textPrimary }]}>Moderation Hub</Text>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.segmentRow}
-        >
+        <View style={styles.segmentGrid}>
           {MODERATION_ITEMS.map((item) => {
             const active = item.key === activeSub;
             return (
@@ -154,12 +150,12 @@ export const AdminModerationHubScreen: React.FC<{
               >
                 <Ionicons
                   name={item.icon}
-                  size={15}
+                  size={14}
                   color={active ? '#FFFFFF' : theme.textSecondary}
                 />
                 <Text
                   style={{
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: '700',
                     color: active ? '#FFFFFF' : theme.textPrimary,
                   }}
@@ -169,7 +165,7 @@ export const AdminModerationHubScreen: React.FC<{
               </TouchableOpacity>
             );
           })}
-        </ScrollView>
+        </View>
       </SafeAreaView>
       <View style={styles.body}>{renderSection()}</View>
     </View>
@@ -311,13 +307,13 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   hubTitle: { fontSize: 17, fontWeight: '800' },
-  segmentRow: { flexDirection: 'row', gap: 8 },
+  segmentGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   segmentChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6.5,
     borderRadius: 999,
     borderWidth: 1,
   },
