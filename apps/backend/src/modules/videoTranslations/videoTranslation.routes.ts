@@ -64,6 +64,10 @@ videoTranslationMetaRouter.post(
   videoTranslationController.cancelJob,
 );
 
+const viewerTranslationRequestSchema = z.object({
+  targetLanguageCode: translationLanguageCodeSchema,
+});
+
 // Mounted under /videos
 export const videoScopedTranslationRouter = Router();
 videoScopedTranslationRouter.post(
@@ -72,6 +76,13 @@ videoScopedTranslationRouter.post(
   authenticate,
   validateRequest({ params: videoIdParam, body: createTranslationJobSchema }),
   videoTranslationController.requestTranslation,
+);
+videoScopedTranslationRouter.post(
+  '/:videoId/translations/on-demand',
+  aiLimiter,
+  authenticate,
+  validateRequest({ params: videoIdParam, body: viewerTranslationRequestSchema }),
+  videoTranslationController.requestViewerTranslation,
 );
 videoScopedTranslationRouter.get(
   '/:videoId/translations',

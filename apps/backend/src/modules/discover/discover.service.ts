@@ -8,6 +8,7 @@ import {
 } from '@vyonex/shared-types';
 import { FollowModel } from '../interactions/follow.model';
 import { blockService } from '../interactions/block.service';
+import { buildConnectionPairKey, ConnectionModel } from '../network/connection.model';
 import { platformService } from '../platform/platform.service';
 import { ProfileDocument, ProfileModel } from '../profiles/profile.model';
 import { mergeProfileDTO } from '../profiles/profile.service';
@@ -268,23 +269,41 @@ async function hydrateProfilesForUsers(
 ): Promise<ProfessionalProfile[]> {
   if (users.length === 0) return [];
   const userIds = users.map((u) => u._id);
-  const [profiles, viewerFollows] = await Promise.all([
+  const strIds = users.map((u) => u._id.toString());
+  const [profiles, viewerFollows, viewerConns] = await Promise.all([
     ProfileModel.find({ userId: { $in: userIds } }),
     viewerUserId
       ? FollowModel.find({ followerId: viewerUserId, followingId: { $in: userIds } }).lean()
       : Promise.resolve([]),
+    viewerUserId
+      ? ConnectionModel.find({
+          pairKey: { $in: strIds.map((id) => buildConnectionPairKey(viewerUserId, id)) },
+        }).lean()
+      : Promise.resolve([]),
   ]);
   const profileMap = new Map(profiles.map((p) => [p.userId.toString(), p]));
   const followingSet = new Set(viewerFollows.map((f) => f.followingId.toString()));
+  const connPairSet = new Set(viewerConns.map((c) => c.pairKey));
 
   const results: ProfessionalProfile[] = [];
   for (const user of users) {
-    const profile = profileMap.get(user._id.toString());
+    const uid = user._id.toString();
+    const isOwner = viewerUserId === uid;
+    const profile = profileMap.get(uid);
     if (!profile) continue;
+    if (!isOwner && profile.privacy?.profileVisibility === 'PRIVATE') {
+      continue;
+    }
+    const isConnected = Boolean(
+      viewerUserId && connPairSet.has(buildConnectionPairKey(viewerUserId, uid)),
+    );
     results.push(
       mergeProfileDTO(user, profile, {
-        isOwner: viewerUserId === user._id.toString(),
-        isFollowing: followingSet.has(user._id.toString()),
+        isOwner,
+        isFollowing: followingSet.has(uid),
+        ...(viewerUserId && !isOwner
+          ? { connectionStatus: isConnected ? 'CONNECTED' : 'NONE' }
+          : {}),
       }),
     );
   }
@@ -297,23 +316,41 @@ async function hydrateProfilesFromProfileDocs(
 ): Promise<ProfessionalProfile[]> {
   if (profiles.length === 0) return [];
   const userIds = profiles.map((p) => p.userId);
-  const [users, viewerFollows] = await Promise.all([
+  const strIds = userIds.map((id) => id.toString());
+  const [users, viewerFollows, viewerConns] = await Promise.all([
     UserModel.find({ _id: { $in: userIds }, status: 'ACTIVE', roles: { $ne: 'SUPER_ADMIN' } }),
     viewerUserId
       ? FollowModel.find({ followerId: viewerUserId, followingId: { $in: userIds } }).lean()
       : Promise.resolve([]),
+    viewerUserId
+      ? ConnectionModel.find({
+          pairKey: { $in: strIds.map((id) => buildConnectionPairKey(viewerUserId, id)) },
+        }).lean()
+      : Promise.resolve([]),
   ]);
   const userMap = new Map(users.map((u) => [u._id.toString(), u]));
   const followingSet = new Set(viewerFollows.map((f) => f.followingId.toString()));
+  const connPairSet = new Set(viewerConns.map((c) => c.pairKey));
 
   const results: ProfessionalProfile[] = [];
   for (const profile of profiles) {
-    const user = userMap.get(profile.userId.toString());
+    const uid = profile.userId.toString();
+    const isOwner = viewerUserId === uid;
+    if (!isOwner && profile.privacy?.profileVisibility === 'PRIVATE') {
+      continue;
+    }
+    const user = userMap.get(uid);
     if (!user) continue;
+    const isConnected = Boolean(
+      viewerUserId && connPairSet.has(buildConnectionPairKey(viewerUserId, uid)),
+    );
     results.push(
       mergeProfileDTO(user, profile, {
-        isOwner: viewerUserId === user._id.toString(),
-        isFollowing: followingSet.has(user._id.toString()),
+        isOwner,
+        isFollowing: followingSet.has(uid),
+        ...(viewerUserId && !isOwner
+          ? { connectionStatus: isConnected ? 'CONNECTED' : 'NONE' }
+          : {}),
       }),
     );
   }

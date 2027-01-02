@@ -191,7 +191,7 @@ export const UserAuthBackdrop: React.FC<{
       </View>
 
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
       >
         <ScrollView
@@ -351,12 +351,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 1,
+    minWidth: 0,
   },
   brandTitle: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '800',
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
     lineHeight: 18,
   },
   brandSub: {
@@ -373,19 +375,20 @@ const styles = StyleSheet.create({
   },
   heroTextCol: {
     flex: 1,
+    minWidth: 0,
     gap: 4,
   },
   heroTitleTop: {
     color: '#FFFFFF',
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: '800',
-    lineHeight: 28,
+    lineHeight: 27,
   },
   heroTitleAccent: {
     color: '#76B9FF',
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: '800',
-    lineHeight: 28,
+    lineHeight: 27,
   },
   violetBar: {
     width: 34,
@@ -400,11 +403,12 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   showcaseWrap: {
-    width: 136,
-    height: 112,
+    width: 118,
+    height: 104,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+    flexShrink: 0,
   },
   orbitRing: {
     position: 'absolute',

@@ -13,7 +13,7 @@ export const VyonexVLogoMark: React.FC<{ className?: string }> = ({ className = 
 
 const AdminHeroIllustration: React.FC = () => (
   <div
-    className="pointer-events-none relative mx-auto w-[340px] select-none sm:w-[390px]"
+    className="pointer-events-none relative mx-auto w-[210px] shrink-0 select-none sm:w-[250px] lg:w-[245px] xl:w-[310px]"
     aria-hidden="true"
   >
     <svg viewBox="0 0 460 360" fill="none" className="h-auto w-full drop-shadow-[0_24px_45px_rgba(6,19,56,0.34)]">
@@ -184,7 +184,7 @@ interface AdminAuthShellProps {
 
 export const AdminAuthShell: React.FC<AdminAuthShellProps> = ({ children }) => {
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[#EEF3FC]">
+    <div className="relative min-h-[100dvh] w-full overflow-x-hidden overflow-y-auto bg-[#EEF3FC]">
       {/* Sweeping Navy + Gold Vector Curved Backdrop */}
       <svg
         viewBox="0 0 1440 860"
@@ -263,81 +263,81 @@ export const AdminAuthShell: React.FC<AdminAuthShellProps> = ({ children }) => {
       </svg>
 
       {/* Main Split Showcase Layout */}
-      <div className="relative z-10 mx-auto flex min-h-screen max-w-[1380px] flex-col justify-between gap-8 px-6 py-8 sm:px-10 lg:flex-row lg:items-center lg:gap-10 lg:px-14">
+      <div className="relative z-10 mx-auto flex min-h-[100dvh] max-w-[1340px] flex-col items-center justify-center gap-6 px-4 py-5 sm:px-8 sm:py-6 lg:flex-row lg:items-center lg:justify-between lg:gap-8 lg:px-10 lg:py-4 xl:gap-12 xl:px-14">
         {/* Left Hero Column */}
-        <div className="relative flex flex-1 flex-col justify-between text-white lg:min-h-[680px] lg:py-4">
-          <div className="space-y-6">
+        <div className="relative flex w-full min-w-0 flex-1 flex-col justify-between gap-4 rounded-3xl bg-[linear-gradient(155deg,#041032_0%,#0A225E_100%)] p-5 text-white shadow-xl lg:w-auto lg:rounded-none lg:bg-none lg:p-0 lg:py-1 lg:shadow-none">
+          <div className="space-y-3.5 xl:space-y-5">
             {/* Brand Header Lockup */}
-            <div className="flex items-center gap-3.5">
-              <VyonexVLogoMark className="h-11 w-11 shrink-0 drop-shadow-md" />
+            <div className="flex items-center gap-3">
+              <VyonexVLogoMark className="h-9 w-9 shrink-0 drop-shadow-md xl:h-11 xl:w-11" />
               <div>
-                <div className="font-heading text-[28px] font-extrabold leading-none tracking-[0.06em] text-white">
+                <div className="font-heading text-[22px] font-extrabold leading-none tracking-[0.06em] text-white xl:text-[26px]">
                   {VYONEX_BRAND.name}
                 </div>
-                <p className="mt-1 text-xs font-medium tracking-wide text-slate-200/90">
-                  {VYONEX_BRAND.tagline}.
+                <p className="mt-1 text-[11px] font-medium tracking-wide text-slate-200/90 xl:text-xs">
+                  {VYONEX_BRAND.tagline}
                 </p>
               </div>
             </div>
 
             {/* Hero Title */}
-            <div className="max-w-lg space-y-3 pt-2">
-              <h1 className="font-heading text-4xl font-extrabold leading-[1.08] tracking-tight text-white sm:text-[46px]">
+            <div className="max-w-lg space-y-1.5 xl:space-y-2.5">
+              <h1 className="font-heading text-[28px] font-extrabold leading-[1.06] tracking-tight text-white sm:text-4xl lg:text-[34px] xl:text-[42px]">
                 Super Admin
                 <span className="block bg-gradient-to-r from-[#F9D677] via-[#F2BC46] to-[#E6A030] bg-clip-text text-transparent">
                   Control Centre
                 </span>
               </h1>
-              <p className="max-w-sm text-[15px] leading-relaxed text-slate-200/90">
+              <p className="max-w-sm text-[13.5px] leading-snug text-slate-200/90 xl:text-[15px] xl:leading-relaxed">
                 Manage users, monitor activity, and unlock new opportunities.
               </p>
             </div>
 
             {/* 3 Highlighted Feature Rows */}
-            <div className="space-y-4 pt-1">
-              <div className="flex items-center gap-3.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#F2BC46]/65 bg-[#0E2868]/85 text-[#F6CC65] shadow-inner">
-                  <ShieldCheck className="h-4.5 w-4.5" />
+            <div className="space-y-2.5 pt-0.5 xl:space-y-3.5">
+              <div className="flex items-center gap-3">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#F2BC46]/65 bg-[#0E2868]/85 text-[#F6CC65] shadow-inner xl:h-9 xl:w-9">
+                  <ShieldCheck className="h-4 w-4" />
                 </div>
                 <div>
-                  <p className="text-[14px] font-bold text-white">Secure Access</p>
-                  <p className="text-xs text-slate-300/90">Advanced security &amp; control</p>
+                  <p className="text-[13px] font-bold text-white xl:text-[14px]">Secure Access</p>
+                  <p className="text-[11px] text-slate-300/90 xl:text-xs">Advanced security &amp; control</p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-3.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#F2BC46]/65 bg-[#0E2868]/85 text-[#F6CC65] shadow-inner">
-                  <TrendingUp className="h-4.5 w-4.5" />
+              <div className="flex items-center gap-3">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#F2BC46]/65 bg-[#0E2868]/85 text-[#F6CC65] shadow-inner xl:h-9 xl:w-9">
+                  <TrendingUp className="h-4 w-4" />
                 </div>
                 <div>
-                  <p className="text-[14px] font-bold text-white">Powerful Analytics</p>
-                  <p className="text-xs text-slate-300/90">Real-time insights</p>
+                  <p className="text-[13px] font-bold text-white xl:text-[14px]">Powerful Analytics</p>
+                  <p className="text-[11px] text-slate-300/90 xl:text-xs">Real-time insights</p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-3.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#F2BC46]/65 bg-[#0E2868]/85 text-[#F6CC65] shadow-inner">
-                  <Settings className="h-4.5 w-4.5" />
+              <div className="flex items-center gap-3">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#F2BC46]/65 bg-[#0E2868]/85 text-[#F6CC65] shadow-inner xl:h-9 xl:w-9">
+                  <Settings className="h-4 w-4" />
                 </div>
                 <div>
-                  <p className="text-[14px] font-bold text-white">Complete Management</p>
-                  <p className="text-xs text-slate-300/90">Handle everything effortlessly</p>
+                  <p className="text-[13px] font-bold text-white xl:text-[14px]">Complete Management</p>
+                  <p className="text-[11px] text-slate-300/90 xl:text-xs">Handle everything effortlessly</p>
                 </div>
               </div>
             </div>
           </div>
 
           {/* 3D Isometric Laptop + Crown Shield Straddling Curve */}
-          <div className="mt-6 flex flex-col gap-3 lg:mt-0 lg:flex-row lg:items-end lg:justify-between">
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between lg:mt-1 lg:gap-4">
             {/* Bottom-Left Cursive Signature */}
-            <div className="pb-2">
+            <div className="shrink-0 pb-1">
               <p
                 style={{ fontFamily: "'Caveat', 'Brush Script MT', cursive" }}
-                className="text-[28px] font-semibold tracking-wide text-white drop-shadow-sm"
+                className="text-[22px] font-semibold tracking-wide text-white drop-shadow-sm xl:text-[26px]"
               >
                 Grow. Manage. Innovate.
               </p>
-              <svg viewBox="0 0 210 14" fill="none" className="mt-0.5 h-3 w-48" aria-hidden="true">
+              <svg viewBox="0 0 210 14" fill="none" className="mt-0.5 h-2.5 w-40 xl:h-3 xl:w-44" aria-hidden="true">
                 <path
                   d="M4 10 C62 3, 142 2, 204 7"
                   stroke="#F2BC46"
@@ -347,27 +347,27 @@ export const AdminAuthShell: React.FC<AdminAuthShellProps> = ({ children }) => {
               </svg>
             </div>
 
-            <div className="lg:-mr-10 lg:-mb-4 xl:-mr-6">
+            <div className="lg:mr-1 xl:mr-2">
               <AdminHeroIllustration />
             </div>
           </div>
         </div>
 
         {/* Right Elevated Portal Card */}
-        <div className="relative z-20 flex w-full shrink-0 justify-center lg:w-[465px]">
-          <div className="w-full rounded-[28px] border border-[#E3EAF6] bg-white px-6 py-7 shadow-[0_24px_64px_rgba(8,24,71,0.14)] sm:px-8 sm:py-8">
+        <div className="relative z-20 flex w-full max-w-[440px] shrink-0 justify-center lg:w-[425px] xl:w-[455px]">
+          <div className="w-full rounded-[24px] border border-[#E3EAF6] bg-white px-5 py-5 shadow-[0_24px_64px_rgba(8,24,71,0.14)] sm:px-7 sm:py-6 xl:rounded-[28px] xl:px-8 xl:py-7">
             {/* Top Centered Navy Emblem with Hairline Flanks */}
-            <div className="mb-5 flex items-center gap-3">
+            <div className="mb-3 flex items-center gap-3 xl:mb-4">
               <div className="h-px flex-1 bg-gradient-to-r from-transparent via-[#DCE4F2] to-[#DCE4F2]" />
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[#081A4B] shadow-[0_10px_24px_rgba(8,26,75,0.28)]">
-                <VyonexVLogoMark className="h-8 w-8" />
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#081A4B] shadow-[0_10px_24px_rgba(8,26,75,0.28)] xl:h-13 xl:w-13">
+                <VyonexVLogoMark className="h-7 w-7 xl:h-8 xl:w-8" />
               </div>
               <div className="h-px flex-1 bg-gradient-to-l from-transparent via-[#DCE4F2] to-[#DCE4F2]" />
             </div>
 
             {children}
 
-            <p className="mt-6 text-center text-[11px] font-semibold tracking-wide text-[#64748B]">
+            <p className="mt-4 text-center text-[11px] font-semibold tracking-wide text-[#64748B] xl:mt-5">
               FIC VYONEX Admin Portal
             </p>
           </div>

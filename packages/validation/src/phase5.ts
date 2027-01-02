@@ -12,11 +12,16 @@ import {
   SOCIAL_PLATFORMS,
 } from '@vyonex/shared-types';
 import { indianPinCodeSchema } from './phase1India';
-import { httpUrlSchema, optionalHttpUrlSchema } from './url';
+import {
+  httpUrlSchema,
+  normalizedOptionalHttpUrlSchema,
+  optionalHttpUrlSchema,
+} from './url';
 
 const objectIdRegex = /^[a-f\d]{24}$/i;
 
 const optionalUrlSchema = optionalHttpUrlSchema();
+const flexibleOptionalUrlSchema = normalizedOptionalHttpUrlSchema();
 
 export const campaignAttachmentSchema = z.object({
   id: z.string().trim().min(1).max(60).optional(),
@@ -133,7 +138,7 @@ export const upsertBrandProfileSchema = z.object({
   coverImageUrl: optionalUrlSchema,
   description: z.string().trim().max(1200).optional(),
   industry: z.string().trim().max(80).optional(),
-  website: optionalUrlSchema,
+  website: flexibleOptionalUrlSchema,
   location: z
     .object({
       country: z.string().trim().max(80).optional(),

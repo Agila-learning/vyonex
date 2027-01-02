@@ -13,12 +13,32 @@
     },
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "notification": {
+      "icon": "./assets/notification-icon.png",
+      "color": "#356DF3"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.vyonex.user",
       "buildNumber": "1",
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": ["C617.1"]
+          }
+        ]
+      },
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
+        "UIBackgroundModes": ["remote-notification"],
         "NSCameraUsageDescription": "FIC VYONEX uses the camera to record business pitch and creator videos.",
         "NSMicrophoneUsageDescription": "FIC VYONEX uses the microphone when recording creator videos and audio.",
         "NSPhotoLibraryUsageDescription": "FIC VYONEX accesses your photo library to upload profile photos, project attachments, and business videos."
@@ -41,7 +61,14 @@
     },
     "plugins": [
       "expo-secure-store",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#356DF3",
+          "defaultChannel": "vyonex_default"
+        }
+      ],
       "./plugins/withCleartextTraffic"
     ],
     "extra": {

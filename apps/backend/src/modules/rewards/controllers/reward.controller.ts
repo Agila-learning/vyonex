@@ -7,6 +7,7 @@ import { rewardAchievementService } from '../services/rewardAchievement.service'
 import { rewardAdminService } from '../services/rewardAdmin.service';
 import { rewardCatalogRedemptionService } from '../services/rewardCatalogRedemption.service';
 import { rewardReferralService } from '../services/rewardReferral.service';
+import { rewardScratchCardService } from '../services/rewardScratchCard.service';
 import { rewardWalletService, toTransactionDTO } from '../services/rewardWallet.service';
 
 export const rewardController = {
@@ -173,5 +174,18 @@ export const rewardController = {
     await doc.save();
     const wallet = await rewardWalletService.getWallet(req.auth!.userId);
     return sendSuccess(res, wallet, 'Reward visibility preference updated');
+  }),
+
+  listScratchCards: asyncHandler(async (req: Request, res: Response) => {
+    const cards = await rewardScratchCardService.listUserCards(req.auth!.userId);
+    return sendSuccess(res, cards, 'Scratch cards retrieved');
+  }),
+
+  revealScratchCard: asyncHandler(async (req: Request, res: Response) => {
+    const card = await rewardScratchCardService.revealUserCard(
+      String(req.params.cardId),
+      req.auth!.userId,
+    );
+    return sendSuccess(res, card, 'Scratch card revealed');
   }),
 };

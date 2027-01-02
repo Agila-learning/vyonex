@@ -6,12 +6,67 @@ import { VBadge, VButton, VCard, VCardSkeleton, VEmptyState, VHeader, useVToast 
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { userApi } from '../lib/api';
+import { resolveUserNotificationRoute } from '../lib/notificationRouting';
 import { socketManager } from '../lib/socket';
 
-export const NotificationsScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+type NotificationFilter = 'ALL' | 'SOCIAL' | 'STORIES' | 'BILLING' | 'PROJECTS' | 'REWARDS';
+
+const FILTER_TABS: Array<{ key: NotificationFilter; label: string }> = [
+  { key: 'ALL', label: 'All' },
+  { key: 'SOCIAL', label: 'Social' },
+  { key: 'STORIES', label: 'Stories' },
+  { key: 'BILLING', label: 'Billing' },
+  { key: 'PROJECTS', label: 'Projects' },
+  { key: 'REWARDS', label: 'Rewards' },
+];
+
+function matchesNotificationFilter(item: NotificationItem, filter: NotificationFilter): boolean {
+  if (filter === 'ALL') return true;
+  const nType = String(item.type ?? '');
+  const eType = String(item.entityType ?? '');
+  if (filter === 'STORIES') {
+    return nType === 'STORY_LIKE' || nType === 'STORY_ADMIN_ACTION' || eType === 'STORY';
+  }
+  if (filter === 'BILLING') {
+    return (
+      nType.startsWith('SUBSCRIPTION') ||
+      nType === 'PAYMENT_FAILED' ||
+      eType === 'SUBSCRIPTION'
+    );
+  }
+  if (filter === 'PROJECTS') {
+    return nType.startsWith('PROJECT') || nType.startsWith('PROPOSAL') || eType === 'PROJECT';
+  }
+  if (filter === 'REWARDS') {
+    return (
+      nType.startsWith('REWARD') ||
+      nType.startsWith('SCRATCH') ||
+      nType.includes('REFERRAL') ||
+      eType === 'SCRATCH_CARD' ||
+      eType === 'REWARD_REDEMPTION' ||
+      eType === 'EXPERIENCE_APP'
+    );
+  }
+  return (
+    nType === 'VIDEO_LIKE' ||
+    nType === 'VIDEO_COMMENT' ||
+    nType === 'COMMENT_REPLY' ||
+    nType === 'NEW_FOLLOWER' ||
+    nType === 'VIDEO_PUBLISHED' ||
+    nType === 'VIDEO_APPROVED' ||
+    nType === 'VIDEO_REJECTED' ||
+    nType === 'ADMIN_MODERATION'
+  );
+}
+
+export const NotificationsScreen: React.FC<{
+  onBack: () => void;
+  onNavigate?: (screen: string, params?: Record<string, unknown>) => void;
+}> = ({ onBack, onNavigate }) => {
   const { user } = useAuth();
   const { theme } = useTheme();
   const { showToast } = useVToast();
+  const [filter, setFilter] = useState<NotificationFilter>('ALL');
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -86,6 +141,22 @@ export const NotificationsScreen: React.FC<{ onBack: () => void }> = ({ onBack }
     showToast('All Read', 'All notifications marked as read.', 'success');
   };
 
+  const handleTapNotification = async (n: NotificationItem) => {
+    if (!n.isRead) {
+      await markRead(n.id).catch(() => {});
+    }
+    const target = resolveUserNotificationRoute({
+      type: n.type,
+      entityType: n.entityType,
+      entityId: n.entityId,
+    });
+    if (target && onNavigate) {
+      onNavigate(target.screen, target.params);
+    }
+  };
+
+  const filteredItems = items.filter((n) => matchesNotificationFilter(n, filter));
+
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
       <ScrollView
@@ -121,20 +192,44 @@ export const NotificationsScreen: React.FC<{ onBack: () => void }> = ({ onBack }
           </VCard>
         )}
 
-        {loading && items.length === 0 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {FILTER_TABS.map((f) => {
+            const active = filter === f.key;
+            return (
+              <TouchableOpacity
+                key={f.key}
+                onPress={() => setFilter(f.key)}
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 18,
+                  borderWidth: 1,
+                  backgroundColor: active ? theme.secondary : theme.surface,
+                  borderColor: active ? theme.secondary : theme.border,
+                }}
+              >
+                <Text style={{ color: active ? '#FFFFFF' : theme.textPrimary, fontSize: 12, fontWeight: '700' }}>
+                  {f.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {loading && filteredItems.length === 0 ? (
           <View style={{ gap: 10 }}>
             <VCardSkeleton />
             <VCardSkeleton />
           </View>
-        ) : items.length === 0 && !loading ? (
+        ) : filteredItems.length === 0 && !loading ? (
           <VEmptyState
             icon="notifications-outline"
             title="You are all caught up"
-            description="New followers, likes, comments, and video moderation alerts appear here."
+            description="New followers, likes, comments, stories, and reward alerts appear here."
           />
         ) : (
-          items.map((n) => (
-            <TouchableOpacity key={n.id} onPress={() => !n.isRead && void markRead(n.id)}>
+          filteredItems.map((n) => (
+            <TouchableOpacity key={n.id} onPress={() => void handleTapNotification(n)} activeOpacity={0.85}>
               <VCard
                 style={{
                   gap: 6,
@@ -143,13 +238,20 @@ export const NotificationsScreen: React.FC<{ onBack: () => void }> = ({ onBack }
                 }}
               >
                 <View style={styles.rowBetween}>
-                  <Text style={[styles.title, { color: theme.textPrimary }]}>{n.title}</Text>
+                  <Text style={[styles.title, { color: theme.textPrimary, flex: 1 }]}>{n.title}</Text>
                   {!n.isRead && <VBadge label="NEW" tone="blue" />}
                 </View>
                 <Text style={{ color: theme.textSecondary, fontSize: 13 }}>{n.message}</Text>
-                <Text style={{ color: theme.textMuted, fontSize: 11 }}>
-                  {new Date(n.createdAt).toLocaleString()}
-                </Text>
+                <View style={styles.rowBetween}>
+                  <Text style={{ color: theme.textMuted, fontSize: 11 }}>
+                    {new Date(n.createdAt).toLocaleString()}
+                  </Text>
+                  {onNavigate && (
+                    <Text style={{ color: theme.secondary, fontSize: 11, fontWeight: '700' }}>
+                      Open →
+                    </Text>
+                  )}
+                </View>
               </VCard>
             </TouchableOpacity>
           ))
@@ -173,13 +275,14 @@ export const NotificationsScreen: React.FC<{ onBack: () => void }> = ({ onBack }
                     ['translationUpdates', 'AI Translation & Dubbing'],
                     ['rewardUpdates', 'Rewards & Loyalty'],
                     ['marketingEmails', 'Platform Digest Emails'],
+                    ['hideLockScreenPreviews', 'Hide Lock-Screen Notification Previews'],
                   ] as Array<[keyof NotificationPreferences, string]>
                 ).map(([key, label]) => (
                   <View key={key} style={styles.rowBetween}>
                     <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>
                       {label}
                     </Text>
-                    <Switch value={prefs[key]} onValueChange={(v) => void togglePref(key, v)} />
+                    <Switch value={Boolean(prefs[key])} onValueChange={(v) => void togglePref(key, v)} />
                   </View>
                 ))}
                 <Text style={{ color: theme.textMuted, fontSize: 11 }}>

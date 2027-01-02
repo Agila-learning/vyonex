@@ -1,7 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { ACCOUNT_ROLES, PermissionKey, UserProfile } from '@vyonex/shared-types';
 import { adminMobileApi, initAdminRuntimeApiBaseUrl } from '../lib/api';
-import { registerAdminPushDevice, unregisterAdminPushDevice } from '../lib/pushNotifications';
+import {
+  registerAdminPushDevice,
+  subscribeAdminPushTokenRefresh,
+  unregisterAdminPushDevice,
+} from '../lib/pushNotifications';
 
 interface AdminAuthContextValue {
   adminUser: UserProfile | null;
@@ -55,6 +59,11 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     void restoreSession();
   }, [restoreSession]);
 
+  useEffect(() => {
+    if (!adminUser?.id) return undefined;
+    return subscribeAdminPushTokenRefresh();
+  }, [adminUser?.id]);
+
   const login = async (email: string, password: string, mfaCode?: string) => {
     const res = await adminMobileApi.admin.login({
       email,
@@ -69,8 +78,8 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const logout = async () => {
     try {
-      await unregisterAdminPushDevice();
-      await adminMobileApi.auth.logout();
+      const pushToken = await unregisterAdminPushDevice();
+      await adminMobileApi.auth.logout(pushToken ?? undefined);
     } finally {
       setAdminUser(null);
       setPermissions([]);

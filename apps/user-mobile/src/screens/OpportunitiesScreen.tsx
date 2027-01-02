@@ -59,6 +59,7 @@ interface OpportunitiesScreenProps {
   onOpenSponsorships?: () => void;
   onOpenCreatorHub?: () => void;
   onOpenBrandCampaigns?: () => void;
+  onOpenJobsHub?: () => void;
 }
 
 export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({
@@ -68,6 +69,7 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({
   onOpenSponsorships,
   onOpenCreatorHub,
   onOpenBrandCampaigns,
+  onOpenJobsHub,
 }) => {
   const { theme } = useTheme();
   const [hubMode, setHubMode] = useState<HubMode>('discover');
@@ -173,8 +175,16 @@ export const OpportunitiesScreen: React.FC<OpportunitiesScreenProps> = ({
         />
 
         {/* Quick Marketplace Pillars */}
-        {(onOpenSponsorships || onOpenCreatorHub || onOpenBrandCampaigns) && (
+        {(onOpenJobsHub || onOpenSponsorships || onOpenCreatorHub || onOpenBrandCampaigns) && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
+            {onOpenJobsHub && (
+              <VButton
+                title="Jobs Board"
+                onPress={onOpenJobsHub}
+                leftIcon={<Ionicons name="briefcase-outline" size={14} color="#FFFFFF" />}
+                style={{ minHeight: 36, paddingHorizontal: 14 }}
+              />
+            )}
             {onOpenSponsorships && (
               <VButton
                 title="Sponsorships"

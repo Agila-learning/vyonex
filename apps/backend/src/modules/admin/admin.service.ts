@@ -14,6 +14,7 @@ import { BadRequestError, ForbiddenError, NotFoundError } from '../../common/err
 import { RefreshTokenModel } from '../auth/refreshToken.model';
 import { rewardPointsService } from '../rewards/services/rewardPoints.service';
 import { rewardReferralService } from '../rewards/services/rewardReferral.service';
+import { notificationService } from '../notifications/notification.service';
 import { RoleModel } from '../roles/role.model';
 import { toRoleDTO } from '../roles/role.service';
 import { UserModel } from '../users/user.model';
@@ -272,10 +273,15 @@ export const adminService = {
     }
 
     if (input.status === 'SUSPENDED' || input.status === 'BLOCKED') {
-      await RefreshTokenModel.updateMany(
-        { userId: user._id, revokedAt: { $exists: false } },
-        { $set: { revokedAt: new Date(), revokedReason: `ADMIN_${input.status}` } },
-      );
+      await Promise.all([
+        RefreshTokenModel.updateMany(
+          { userId: user._id, revokedAt: { $exists: false } },
+          { $set: { revokedAt: new Date(), revokedReason: `ADMIN_${input.status}` } },
+        ),
+        notificationService
+          .deactivateAllUserPushTokens(user._id.toString(), `ADMIN_${input.status}`)
+          .catch(() => {}),
+      ]);
     }
 
     await this.recordAuditLog({

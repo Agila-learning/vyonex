@@ -18,10 +18,11 @@ import {
   RewardTransaction,
 } from '@vyonex/shared-types';
 import { AdminButton, AdminCard, AdminInput, AdminSkeleton } from '../components/ui';
+import { AdminRewardsCampaignsSection } from '../components/AdminRewardsCampaignsSection';
 import { useTheme } from '../context/ThemeContext';
 import { adminMobileApi } from '../lib/api';
 
-type SectionKey = 'overview' | 'redemptions' | 'experiences' | 'fraud' | 'ledger';
+type SectionKey = 'overview' | 'redemptions' | 'experiences' | 'fraud' | 'campaigns' | 'ledger';
 
 export const AdminRewardsScreen: React.FC = () => {
   const { theme } = useTheme();
@@ -206,6 +207,7 @@ export const AdminRewardsScreen: React.FC = () => {
               ['redemptions', `Redemptions (${pendingRedemptions.length})`],
               ['experiences', `Experiences (${pendingExperiences.length})`],
               ['fraud', `Fraud (${openFraudCases.length})`],
+              ['campaigns', 'Rules & Scratch'],
               ['ledger', 'Ledger'],
             ] as const
           ).map(([key, label]) => {
@@ -441,6 +443,12 @@ export const AdminRewardsScreen: React.FC = () => {
               </AdminCard>
             ))}
           </View>
+        )}
+        {section === 'campaigns' && (
+          <AdminRewardsCampaignsSection
+            onNotice={(msg) => setNotice(msg)}
+            onError={(msg) => setError(msg)}
+          />
         )}
       </ScrollView>
 

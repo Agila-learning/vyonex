@@ -45,7 +45,9 @@ describe('Stage 13 Phase A: Client Timeouts, Video Focus, Login URL Removal & Da
 
     expect(homeSource).toContain('useIsFocused');
     expect(homeSource).toContain("AppState.addEventListener('change'");
-    expect(homeSource).toContain('isActive={isScreenFocused && isAppActive && item.id === activeVideoId}');
+    expect(homeSource).toMatch(
+      /isActive=\{\s*isScreenFocused\s*&&\s*isAppActive[\s\S]*?item\.id === activeVideoId/,
+    );
 
     expect(cardSource).toContain('videoRef.current?.pauseAsync()');
     expect(cardSource).toContain('dubbedSoundRef.current?.pauseAsync()');

@@ -24,6 +24,7 @@ export interface MessageDocument extends Document {
   isDeleted: boolean;
   deletedAt?: Date;
   deletedBy?: mongoose.Types.ObjectId;
+  deletedForUserIds: mongoose.Types.ObjectId[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -37,6 +38,7 @@ const messageAttachmentSubSchema = new Schema<MessageAttachment>(
     sizeBytes: { type: Number, required: true, min: 1 },
     storageKey: { type: String, required: true, trim: true, maxlength: 300 },
     url: { type: String, required: true, trim: true, maxlength: 1200 },
+    durationSeconds: { type: Number, min: 0, max: 600 },
   },
   { _id: false },
 );
@@ -65,6 +67,7 @@ const messageSchema = new Schema<MessageDocument>(
     isDeleted: { type: Boolean, default: false, index: true },
     deletedAt: { type: Date },
     deletedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    deletedForUserIds: { type: [Schema.Types.ObjectId], ref: 'User', default: [], index: true },
   },
   {
     collection: 'messages',

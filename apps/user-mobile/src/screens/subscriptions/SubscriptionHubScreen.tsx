@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -143,7 +144,15 @@ export const SubscriptionHubScreen: React.FC<SubscriptionHubScreenProps> = ({
             subscription ? (
               <VBadge label={subscription.status} tone="cyan" dot />
             ) : trial ? (
-              <VBadge label={`Trial: ${trial.status}`} tone="cyan" dot />
+              <VBadge
+                label={
+                  trial.status === 'ACTIVE'
+                    ? `${trial.remainingDays}d Trial Left`
+                    : `Trial: ${trial.status}`
+                }
+                tone={trial.status === 'ACTIVE' ? 'cyan' : 'warning'}
+                dot
+              />
             ) : undefined
           }
         />
@@ -287,14 +296,25 @@ export const SubscriptionHubScreen: React.FC<SubscriptionHubScreenProps> = ({
             subscription.status === 'EXPIRED' ||
             subscription.status === 'CANCELLED' ||
             subscription.status === 'AUTHENTICATION_PENDING') && (
-            <VButton
-              title={
-                subscription?.status === 'AUTHENTICATION_PENDING'
-                  ? 'Complete UPI AutoPay / Mandate Authorisation'
-                  : 'Subscribe with UPI AutoPay (₹149/mo)'
-              }
-              onPress={onOpenCheckout}
-            />
+            Platform.OS === 'ios' ? (
+              <VCard style={{ borderColor: theme.secondary, borderWidth: 1, gap: 6 }}>
+                <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '700' }}>
+                  iOS Membership Billing
+                </Text>
+                <Text style={{ color: theme.textSecondary, fontSize: 12, lineHeight: 18 }}>
+                  External Razorpay checkout links are disabled in iOS builds in accordance with App Store guidelines. StoreKit In-App Purchase support or existing synced memberships apply automatically.
+                </Text>
+              </VCard>
+            ) : (
+              <VButton
+                title={
+                  subscription?.status === 'AUTHENTICATION_PENDING'
+                    ? 'Complete UPI AutoPay / Mandate Authorisation'
+                    : 'Subscribe with UPI AutoPay (₹149/mo)'
+                }
+                onPress={onOpenCheckout}
+              />
+            )
           )}
 
           {subscription?.status === 'CANCEL_PENDING' && (

@@ -388,6 +388,8 @@ export interface VideoTranslationOverviewResponse {
   originalLanguage?: string;
   originalLanguageCode?: TranslationLanguageCode;
   translationEnabled: boolean;
+  providerConfigured?: boolean;
+  providerStatusReason?: string;
   transcript: VideoTranscriptItem | null;
   translations: VideoTranslationItem[];
   jobs: TranslationJobItem[];

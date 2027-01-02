@@ -78,23 +78,25 @@ export const LoginPage: React.FC = () => {
   return (
     <AdminAuthShell>
       <div className="text-center">
-        <h2 className="font-heading text-[24px] font-extrabold tracking-tight text-[#111E3C]">
+        <h2 className="font-heading text-[21px] font-extrabold tracking-tight text-[#111E3C] xl:text-[23px]">
           FIC VYONEX Super Admin
         </h2>
-        <p className="mt-1 text-sm font-medium text-[#64748B]">Access your admin dashboard</p>
+        <p className="mt-0.5 text-[13px] font-medium text-[#64748B] xl:text-sm">
+          Access your admin dashboard
+        </p>
       </div>
 
       {/* Warm Amber Access Notice */}
-      <div className="mt-5 flex items-center gap-3 rounded-xl border border-[#F3D17A] bg-[#FEF6E2] px-3.5 py-2.5">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F5BA3D] text-[#081A4B]">
+      <div className="mt-3.5 flex items-center gap-2.5 rounded-xl border border-[#F3D17A] bg-[#FEF6E2] px-3 py-2 xl:mt-4 xl:gap-3 xl:px-3.5 xl:py-2.5">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#F5BA3D] text-[#081A4B] xl:h-7 xl:w-7">
           <Shield className="h-3.5 w-3.5 fill-current" />
         </span>
-        <p className="text-xs font-medium leading-snug text-[#47330A]">
+        <p className="text-[11.5px] font-medium leading-snug text-[#47330A] xl:text-xs">
           Restricted to verified <strong className="font-extrabold">SUPER_ADMIN</strong> accounts with admin session scope.
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+      <form onSubmit={handleSubmit} className="mt-3.5 space-y-3 xl:mt-4 xl:space-y-3.5">
         {/* Administrator Email */}
         <div>
           <label
@@ -231,7 +233,7 @@ export const LoginPage: React.FC = () => {
         <button
           type="submit"
           disabled={phase === 'loading' || phase === 'success'}
-          className="flex w-full items-center justify-center gap-2.5 rounded-full bg-[linear-gradient(90deg,#081947_0%,#1E3E82_52%,#DFAA3E_100%)] px-6 py-3.5 text-sm font-bold text-white shadow-[0_12px_28px_rgba(12,33,90,0.28)] transition-all hover:brightness-105 active:scale-[0.99] disabled:opacity-65"
+          className="flex w-full items-center justify-center gap-2.5 rounded-full bg-[linear-gradient(90deg,#081947_0%,#1E3E82_52%,#DFAA3E_100%)] px-6 py-3 text-sm font-bold text-white shadow-[0_12px_28px_rgba(12,33,90,0.28)] transition-all hover:brightness-105 active:scale-[0.99] disabled:opacity-65 xl:py-3.5"
         >
           {phase === 'loading' ? (
             <Loader2 className="h-4 w-4 animate-spin" />

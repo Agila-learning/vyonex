@@ -23,10 +23,13 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../common/errors/AppError';
+import { emailService } from '../../common/email/email.service';
+import { EmailDispatchLogModel } from '../../common/email/emailDispatchLog.model';
 import { getEnv } from '../../config/env';
 import { logger } from '../../config/logger';
 import { NotificationModel } from '../notifications/notification.model';
 import { notificationService } from '../notifications/notification.service';
+import { rewardScratchCardService } from '../rewards/services/rewardScratchCard.service';
 import { UserModel } from '../users/user.model';
 import {
   SubscriptionInvoiceDocument,
@@ -127,6 +130,16 @@ export function toMandateDTO(doc: SubscriptionMandateDocument): SubscriptionMand
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt.toISOString(),
   };
+}
+
+function isUsableHttpsCheckoutUrl(url?: string): url is string {
+  if (!url || !url.trim()) return false;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 export function hasSubscriptionEntitlementNow(sub: UserSubscriptionDocument): boolean {
@@ -347,7 +360,7 @@ export async function createInvoiceForCapturedPayment(
   const invoiceNumber = `VX-INV-${ym}-${suffix}`;
 
   try {
-    return await SubscriptionInvoiceModel.create({
+    const created = await SubscriptionInvoiceModel.create({
       invoiceNumber,
       userId: payment.userId,
       subscriptionId: payment.subscriptionId,
@@ -369,6 +382,49 @@ export async function createInvoiceForCapturedPayment(
       merchantGstin: cfg.merchantGstin,
       merchantAddress: cfg.merchantAddress,
     });
+
+    if (user?.email) {
+      const invoiceEmailKey = `invoice-email:${created._id.toString()}`;
+      try {
+        await emailService.sendSubscriptionInvoiceEmail({
+          toEmail: user.email,
+          customerName: created.customerName,
+          invoiceNumber: created.invoiceNumber,
+          planName: created.planName,
+          subtotalPaise: created.subtotalPaise,
+          taxPercent: created.taxPercent,
+          taxAmountPaise: created.taxAmountPaise,
+          totalAmountPaise: created.totalAmountPaise,
+          currency: created.currency,
+          paymentReference: created.paymentReference,
+          issuedAt: created.issuedAt,
+          billingPeriodEnd: created.billingPeriodEnd,
+          idempotencyKey: invoiceEmailKey,
+        });
+      } catch {
+        // Record bounded retry metadata without throwing back into webhook or verification path
+        await EmailDispatchLogModel.updateOne(
+          {
+            recipientHash: crypto.createHash('sha256').update(user.email.trim().toLowerCase()).digest('hex'),
+            templateType: 'SUBSCRIPTION_INVOICE',
+            status: 'FAILED',
+            retryEntityId: { $exists: false },
+          },
+          {
+            $set: {
+              idempotencyKey: invoiceEmailKey,
+              retryEntityId: created._id.toString(),
+              retryCount: 0,
+              maxRetries: 3,
+              nextRetryAt: new Date(Date.now() + 5 * 60_000),
+              retryExhausted: false,
+            },
+          },
+        ).catch(() => {});
+      }
+    }
+
+    return created;
   } catch (err: unknown) {
     if (typeof err === 'object' && err !== null && (err as { code?: number }).code === 11000) {
       return SubscriptionInvoiceModel.findOne({ paymentId: payment._id });
@@ -657,6 +713,7 @@ export const subscriptionService = {
       planCode?: string;
       preferredPaymentMethod: PaymentMethodCategory;
       upiApp?: string;
+      replacePendingCheckout?: boolean;
       consentAccepted: boolean;
     },
   ): Promise<CreateSubscriptionCheckoutResult> {
@@ -727,6 +784,8 @@ export const subscriptionService = {
       'PAUSED',
     ];
 
+    let replacedPreviousCheckout = false;
+
     const buildCheckoutPayload = (
       subDoc: UserSubscriptionDocument,
       rzpSubId: string,
@@ -747,6 +806,8 @@ export const subscriptionService = {
         razorpayKeyId: env.RAZORPAY_KEY_ID || '',
         razorpaySubscriptionId: rzpSubId,
         razorpayMode: env.RAZORPAY_MODE,
+        ...(isUsableHttpsCheckoutUrl(subDoc.shortUrl) ? { checkoutUrl: subDoc.shortUrl } : {}),
+        ...(replacedPreviousCheckout ? { replacedPreviousCheckout: true } : {}),
         firstChargeAt: chargeAt.toISOString(),
         firstChargeAmountPaise: plan.amountPaise,
         authorizationDisclosure,
@@ -758,9 +819,54 @@ export const subscriptionService = {
 
     const trial = await this.syncAndGetTrial(userId);
 
+    const retireUnverifiedPendingCheckout = async (
+      staleSub: UserSubscriptionDocument,
+      reason: string,
+    ): Promise<void> => {
+      const prevStatus = staleSub.status;
+      if (staleSub.providerSubscriptionId) {
+        await getRazorpayGateway()
+          .cancelSubscription(staleSub.providerSubscriptionId, false)
+          .catch(() => {});
+      }
+      staleSub.status = 'CANCELLED';
+      staleSub.cancelledAt = new Date();
+      staleSub.cancelAtCycleEnd = false;
+      staleSub.cancellationReason = reason;
+      staleSub.lastFailureReason = reason;
+      await staleSub.save();
+
+      await SubscriptionMandateModel.updateMany(
+        {
+          subscriptionId: staleSub._id,
+          status: 'PENDING_AUTHORIZATION',
+        },
+        {
+          $set: {
+            status: 'FAILED',
+            failureReason: reason,
+          },
+        },
+      );
+
+      await recordSubscriptionHistory({
+        subscriptionId: staleSub._id,
+        userId,
+        fromStatus: prevStatus,
+        toStatus: 'CANCELLED',
+        reason,
+        actorType: 'SYSTEM',
+        metadata: staleSub.providerSubscriptionId
+          ? { supersededProviderSubscriptionId: staleSub.providerSubscriptionId }
+          : undefined,
+      });
+
+      replacedPreviousCheckout = true;
+    };
+
     const resolveExistingOpenCheckout = async (
       existingOpen: UserSubscriptionDocument,
-    ): Promise<CreateSubscriptionCheckoutResult> => {
+    ): Promise<CreateSubscriptionCheckoutResult | null> => {
       if (['ACTIVE', 'TRIALING', 'CANCEL_PENDING'].includes(existingOpen.status)) {
         throw new ConflictError(
           'You already have an active or trialing subscription',
@@ -773,6 +879,84 @@ export const subscriptionService = {
           'SUBSCRIPTION_RECOVERY_REQUIRED',
         );
       }
+
+      const nowCheck = new Date();
+      const hasAnyVerifiedPayment = Boolean(
+        existingOpen.lastSuccessfulPaymentId || existingOpen.firstPaymentAt,
+      );
+
+      if (
+        !hasAnyVerifiedPayment &&
+        ['CREATED', 'AUTHENTICATION_PENDING'].includes(existingOpen.status)
+      ) {
+        if (!existingOpen.providerSubscriptionId) {
+          const ageMs = nowCheck.getTime() - existingOpen.createdAt.getTime();
+          if (ageMs <= 60_000) {
+            throw new ConflictError(
+              'A subscription checkout request is already in progress',
+              'CHECKOUT_IN_PROGRESS',
+            );
+          }
+          await retireUnverifiedPendingCheckout(
+            existingOpen,
+            'Retiring stale incomplete pending checkout without Razorpay subscription ID',
+          );
+          return null;
+        }
+
+        if (input.replacePendingCheckout) {
+          await retireUnverifiedPendingCheckout(
+            existingOpen,
+            'User requested a fresh Razorpay checkout session',
+          );
+          return null;
+        }
+
+        // If an unstarted deferred checkout missed its scheduled trial-end start timestamp, supersede it
+        if (
+          existingOpen.status === 'CREATED' &&
+          existingOpen.trialExpiresAt &&
+          existingOpen.trialExpiresAt <= nowCheck
+        ) {
+          await retireUnverifiedPendingCheckout(
+            existingOpen,
+            'Superseding expired trial-deferred pending checkout session',
+          );
+          return null;
+        }
+
+        // Inspect live Razorpay state so stale/expired/unavailable hosted pages recover cleanly
+        try {
+          const gwSub = await getRazorpayGateway().fetchSubscription(
+            existingOpen.providerSubscriptionId,
+          );
+          const gwStatus = gwSub.status?.trim().toLowerCase() ?? '';
+          if (['cancelled', 'expired', 'completed', 'halted'].includes(gwStatus)) {
+            await retireUnverifiedPendingCheckout(
+              existingOpen,
+              `Previous Razorpay subscription was ${gwStatus}; creating fresh checkout`,
+            );
+            return null;
+          }
+          if (isUsableHttpsCheckoutUrl(gwSub.short_url) && existingOpen.shortUrl !== gwSub.short_url) {
+            existingOpen.shortUrl = gwSub.short_url;
+            await existingOpen.save();
+          }
+          if (!isUsableHttpsCheckoutUrl(gwSub.short_url) && !isUsableHttpsCheckoutUrl(existingOpen.shortUrl)) {
+            await retireUnverifiedPendingCheckout(
+              existingOpen,
+              'Previous Razorpay checkout has no available hosted URL; creating fresh checkout',
+            );
+            return null;
+          }
+        } catch (fetchErr) {
+          const code = (fetchErr as { code?: string })?.code;
+          if (code === 'RAZORPAY_CUSTOMER_OWNERSHIP_MISMATCH') {
+            throw fetchErr;
+          }
+        }
+      }
+
       if (existingOpen.planId.toString() !== plan._id.toString()) {
         throw new ConflictError(
           'Complete or cancel your existing pending subscription checkout before choosing another plan',
@@ -803,13 +987,16 @@ export const subscriptionService = {
       return buildCheckoutPayload(existingOpen, existingOpen.providerSubscriptionId, trial, customerPrefill);
     };
 
-    // Reject active/past-due duplicates and reuse valid pending checkout for the same user & plan
+    // Reject active/past-due duplicates and reuse or refresh valid pending checkout
     const existingOpen = await SubscriptionModel.findOne({
       userId,
       status: { $in: OPEN_SUBSCRIPTION_STATUSES },
     });
     if (existingOpen) {
-      return resolveExistingOpenCheckout(existingOpen);
+      const reused = await resolveExistingOpenCheckout(existingOpen);
+      if (reused) {
+        return reused;
+      }
     }
 
     const now = new Date();
@@ -851,7 +1038,14 @@ export const subscriptionService = {
           status: { $in: OPEN_SUBSCRIPTION_STATUSES },
         });
         if (concurrentExisting) {
-          return resolveExistingOpenCheckout(concurrentExisting);
+          const concurrentReused = await resolveExistingOpenCheckout(concurrentExisting);
+          if (concurrentReused) {
+            return concurrentReused;
+          }
+          throw new ConflictError(
+            'Previous pending checkout could not be reused; please retry checkout now',
+            'CHECKOUT_SESSION_SUPERSEDED',
+          );
         }
         throw new ConflictError(
           'A subscription checkout request is already in progress',
@@ -896,9 +1090,20 @@ export const subscriptionService = {
           'RAZORPAY_CUSTOMER_OWNERSHIP_MISMATCH',
         );
       }
+      if (!isUsableHttpsCheckoutUrl(gatewaySub.short_url)) {
+        await getRazorpayGateway()
+          .cancelSubscription(gatewaySub.id, false)
+          .catch(() => {});
+        throw new AppError({
+          message:
+            'Razorpay did not provide an active hosted checkout page for this plan. Verify Razorpay Subscriptions Hosted Page is enabled and retry.',
+          statusCode: 502,
+          code: 'RAZORPAY_HOSTED_CHECKOUT_UNAVAILABLE',
+        });
+      }
       sub.providerSubscriptionId = gatewaySub.id;
       sub.providerCustomerId = gatewaySub.customer_id ?? customerId;
-      sub.shortUrl = gatewaySub.short_url;
+      sub.shortUrl = gatewaySub.short_url.trim();
       await sub.save();
     } catch (err) {
       await SubscriptionModel.deleteOne({
@@ -945,6 +1150,78 @@ export const subscriptionService = {
     });
 
     return buildCheckoutPayload(sub, gatewaySub.id, trial, resolvedCustomerPrefill);
+  },
+
+  async refreshSubscriptionStatus(
+    userId: string,
+    subscriptionId: string,
+  ): Promise<{
+    subscription: UserSubscriptionItem;
+    reconciled: boolean;
+    outcome: string;
+    gatewayStatusReason?: string;
+  }> {
+    const sub = await SubscriptionModel.findById(subscriptionId);
+    if (!sub) throw new NotFoundError('Subscription not found', 'SUBSCRIPTION_NOT_FOUND');
+    if (sub.userId.toString() !== userId) {
+      throw new ForbiddenError('Unauthorized to refresh this subscription', 'FORBIDDEN');
+    }
+    if (!sub.providerSubscriptionId) {
+      return {
+        subscription: toSubscriptionDTO(sub),
+        reconciled: false,
+        outcome: 'SKIPPED_NO_PROVIDER_SUB',
+        gatewayStatusReason:
+          'Razorpay checkout session was not initialized. Start a fresh checkout session to continue.',
+      };
+    }
+
+    const { subscriptionWebhookService } = await import('./subscriptionWebhook.service');
+    const reconRes = await subscriptionWebhookService.reconcileFromGateway(sub._id.toString());
+    const freshSub = await SubscriptionModel.findById(sub._id);
+    if (!freshSub) throw new NotFoundError('Subscription not found', 'SUBSCRIPTION_NOT_FOUND');
+
+    if (freshSub.mandateStatus === 'ACTIVE') {
+      await SubscriptionMandateModel.updateMany(
+        { subscriptionId: freshSub._id, status: 'PENDING_AUTHORIZATION' },
+        {
+          $set: {
+            status: 'ACTIVE',
+            authorizedAt: freshSub.mandateAuthorizedAt ?? new Date(),
+          },
+        },
+      );
+    } else if (freshSub.mandateStatus === 'REVOKED') {
+      await SubscriptionMandateModel.updateMany(
+        { subscriptionId: freshSub._id, status: { $in: ['PENDING_AUTHORIZATION', 'ACTIVE'] } },
+        {
+          $set: {
+            status: 'REVOKED',
+            revokedAt: new Date(),
+          },
+        },
+      );
+    }
+
+    let gatewayStatusReason: string | undefined;
+    if (['CREATED', 'AUTHENTICATION_PENDING'].includes(freshSub.status)) {
+      gatewayStatusReason =
+        freshSub.mandateStatus === 'ACTIVE'
+          ? 'Mandate is authorized on Razorpay and awaiting billing activation confirmation.'
+          : 'Mandate is still awaiting verified confirmation from Razorpay. If the hosted checkout page failed or expired, start a fresh checkout session.';
+    } else if (['CANCELLED', 'EXPIRED', 'PAYMENT_FAILED', 'PAST_DUE'].includes(freshSub.status)) {
+      gatewayStatusReason =
+        freshSub.lastFailureReason ||
+        freshSub.cancellationReason ||
+        `Subscription status updated to ${freshSub.status} from Razorpay.`;
+    }
+
+    return {
+      subscription: toSubscriptionDTO(freshSub),
+      reconciled: reconRes.reconciled,
+      outcome: reconRes.outcome,
+      ...(gatewayStatusReason ? { gatewayStatusReason } : {}),
+    };
   },
 
   async verifySubscriptionCheckout(
@@ -1191,6 +1468,14 @@ export const subscriptionService = {
     // State transition strictly anchored to verified captured payment or verified trial authorization
     if (hasValidFullCapturedPayment) {
       await createInvoiceForCapturedPayment(paymentDoc);
+      await rewardScratchCardService
+        .triggerAutomatedCardsForEvent({
+          userId,
+          triggerType: 'SUBSCRIPTION_ACTIVE',
+          uniqueEventKey: sub._id.toString(),
+          reason: 'FIC VYONEX Premium membership activated',
+        })
+        .catch(() => {});
 
       sub.status = 'ACTIVE';
       sub.mandateStatus = 'ACTIVE';
@@ -1949,7 +2234,17 @@ export async function runSubscriptionLifecycleSweep(limit = 100): Promise<{
     }
   }
 
-  // 5. Periodic bounded gateway reconciliation for eligible non-terminal subscriptions
+  // 5. Notify paid subscribers 5 days before renewal / scheduled cycle end (idempotent per cycle)
+  await notifyUpcomingSubscriptionRenewals(limit, now);
+
+  // 5b. Bounded retry of transient failed subscription invoice emails
+  await retryFailedSubscriptionInvoiceEmails(Math.min(20, limit)).catch((err) => {
+    logger.warn('Failed invoice email retry pass encountered an error', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
+
+  // 6. Periodic bounded gateway reconciliation for eligible non-terminal subscriptions
   try {
     const env = getEnv();
     if (env.SUBSCRIPTION_RECONCILIATION_ENABLED) {
@@ -1975,6 +2270,184 @@ export async function runSubscriptionLifecycleSweep(limit = 100): Promise<{
     cancelPendingFinalized,
     gracePeriodsExpired,
   };
+}
+
+/**
+ * Retries transient failed SUBSCRIPTION_INVOICE emails with bounded exponential backoff,
+ * verifying the underlying payment is still CAPTURED and not an authorization charge.
+ */
+export async function retryFailedSubscriptionInvoiceEmails(
+  limit = 20,
+  now = new Date(),
+): Promise<{ attempted: number; delivered: number; exhausted: number }> {
+  const candidates = await EmailDispatchLogModel.find({
+    templateType: 'SUBSCRIPTION_INVOICE',
+    status: 'FAILED',
+    retryExhausted: false,
+    retryEntityId: { $type: 'string' },
+    nextRetryAt: { $lte: now },
+  })
+    .sort({ nextRetryAt: 1 })
+    .limit(limit);
+
+  let attempted = 0;
+  let delivered = 0;
+  let exhausted = 0;
+
+  for (const log of candidates) {
+    if ((log.retryCount ?? 0) >= (log.maxRetries ?? 3)) {
+      log.retryExhausted = true;
+      await log.save();
+      exhausted += 1;
+      continue;
+    }
+
+    const invoiceId = log.retryEntityId!;
+    const invoice = await SubscriptionInvoiceModel.findById(invoiceId).lean();
+    if (!invoice) {
+      log.retryExhausted = true;
+      await log.save();
+      exhausted += 1;
+      continue;
+    }
+
+    const payment = await SubscriptionPaymentModel.findById(invoice.paymentId)
+      .select('status isAuthorizationCharge')
+      .lean();
+    if (!payment || payment.status !== 'CAPTURED' || payment.isAuthorizationCharge) {
+      log.retryExhausted = true;
+      await log.save();
+      exhausted += 1;
+      continue;
+    }
+
+    const invoiceEmailKey = `invoice-email:${invoice._id.toString()}`;
+    const alreadySent = await EmailDispatchLogModel.exists({
+      idempotencyKey: invoiceEmailKey,
+      status: 'SENT',
+    });
+    if (alreadySent) {
+      log.resolvedAt = now;
+      log.retryExhausted = true;
+      await log.save();
+      continue;
+    }
+
+    attempted += 1;
+    try {
+      const result = await emailService.sendSubscriptionInvoiceEmail({
+        toEmail: invoice.customerEmail,
+        customerName: invoice.customerName,
+        invoiceNumber: invoice.invoiceNumber,
+        planName: invoice.planName,
+        subtotalPaise: invoice.subtotalPaise,
+        taxPercent: invoice.taxPercent,
+        taxAmountPaise: invoice.taxAmountPaise,
+        totalAmountPaise: invoice.totalAmountPaise,
+        currency: invoice.currency,
+        paymentReference: invoice.paymentReference,
+        issuedAt: invoice.issuedAt,
+        billingPeriodEnd: invoice.billingPeriodEnd,
+        idempotencyKey: invoiceEmailKey,
+      });
+
+      if (result.delivered || result.skipped) {
+        log.resolvedAt = new Date();
+        log.retryExhausted = true;
+        await log.save();
+        delivered += 1;
+        continue;
+      }
+    } catch {
+      // Transient delivery error handled cleanly below with bounded backoff
+    }
+
+    const nextCount = (log.retryCount ?? 0) + 1;
+    log.retryCount = nextCount;
+    if (nextCount >= (log.maxRetries ?? 3)) {
+      log.retryExhausted = true;
+      exhausted += 1;
+    } else {
+      const backoffMins = 5 * Math.pow(3, nextCount);
+      log.nextRetryAt = new Date(now.getTime() + backoffMins * 60_000);
+    }
+    await log.save();
+  }
+
+  return { attempted, delivered, exhausted };
+}
+
+/**
+ * Sends idempotent in-app and push reminders up to 5 days prior to a paid
+ * subscription's next billing date or scheduled cancellation cycle end.
+ */
+export async function notifyUpcomingSubscriptionRenewals(
+  limit = 100,
+  now = new Date(),
+): Promise<number> {
+  const renewalWarnCutoff = new Date(now.getTime() + 5 * 86400_000);
+  const candidates = await SubscriptionModel.find({
+    status: { $in: ['ACTIVE', 'CANCEL_PENDING'] },
+    $or: [
+      { nextBillingAt: { $gt: now, $lte: renewalWarnCutoff } },
+      { entitlementExpiresAt: { $gt: now, $lte: renewalWarnCutoff } },
+      { currentPeriodEnd: { $gt: now, $lte: renewalWarnCutoff } },
+    ],
+  }).limit(limit);
+
+  let sentCount = 0;
+  for (const sub of candidates) {
+    const isCancelling = sub.status === 'CANCEL_PENDING' || Boolean(sub.cancelAtCycleEnd);
+    const dueAt = isCancelling
+      ? sub.entitlementExpiresAt ?? sub.currentPeriodEnd
+      : sub.nextBillingAt ?? sub.currentPeriodEnd ?? sub.entitlementExpiresAt;
+
+    if (!dueAt || dueAt <= now || dueAt > renewalWarnCutoff) {
+      continue;
+    }
+
+    const cycleDateKey = dueAt.toISOString().slice(0, 10);
+    const idempotencyKey = `${isCancelling ? 'sub_expiry_reminder' : 'sub_renewal_reminder'}:${sub._id.toString()}:${cycleDateKey}`;
+    const alreadySent = await NotificationModel.exists({ idempotencyKey });
+    if (alreadySent) continue;
+
+    const daysRemaining = Math.max(1, Math.ceil((dueAt.getTime() - now.getTime()) / 86400_000));
+    const reminderTitle = isCancelling
+      ? 'Membership Ending in Few Days'
+      : 'Upcoming Subscription Renewal';
+    const reminderMessage = isCancelling
+      ? `Your FIC VYONEX Premium access ends in ${daysRemaining} day(s) on ${dueAt.toUTCString()}. Renew or reactivate anytime to keep Pro features.`
+      : `Your FIC VYONEX Premium subscription (${formatPaiseToInr(sub.amountPaise)}) renews in ${daysRemaining} day(s) on ${dueAt.toUTCString()}.`;
+
+    const created = await notificationService.notify({
+      recipientId: sub.userId.toString(),
+      type: 'SUBSCRIPTION_RENEWAL_REMINDER',
+      title: reminderTitle,
+      message: reminderMessage,
+      entityType: 'SUBSCRIPTION',
+      entityId: sub._id.toString(),
+      idempotencyKey,
+    });
+    if (created) {
+      sentCount += 1;
+      const subscriber = await UserModel.findById(sub.userId)
+        .select('email fullName')
+        .lean();
+      if (subscriber?.email) {
+        void emailService
+          .sendBillingReminderEmail({
+            toEmail: subscriber.email,
+            fullName: subscriber.fullName,
+            title: reminderTitle,
+            summary: reminderMessage,
+            idempotencyKey: `email:${idempotencyKey}`,
+          })
+          .catch(() => {});
+      }
+    }
+  }
+
+  return sentCount;
 }
 
 /**

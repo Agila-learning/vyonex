@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
+  AppStateStatus,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -16,11 +18,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
+import { Audio } from 'expo-av';
 import { Ionicons } from '@expo/vector-icons';
 import {
   ConversationItem,
+  MESSAGE_DELETE_WINDOW_HOURS,
   MESSAGE_EDIT_WINDOW_MINUTES,
   MessageAttachment,
+  MessageDeleteMode,
   MessageItem,
   PREDEFINED_REACTIONS,
   PredefinedReaction,
@@ -69,9 +74,24 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   const [draft, setDraft] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [recording, setRecording] = useState<Audio.Recording | null>(null);
+  const activeRecordingRef = useRef<Audio.Recording | null>(null);
+  const recordingStartMsRef = useRef<number | null>(null);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordingBusy, setRecordingBusy] = useState(false);
+  const [micPermissionDenied, setMicPermissionDenied] = useState(false);
+  const [failedVoiceUpload, setFailedVoiceUpload] = useState<{
+    uri: string;
+    durationSeconds: number;
+    error: string;
+  } | null>(null);
+  const [playingAttachmentId, setPlayingAttachmentId] = useState<string | null>(null);
+  const activeSoundRef = useRef<Audio.Sound | null>(null);
   const [replyTo, setReplyTo] = useState<MessageItem | null>(null);
   const [editingMsg, setEditingMsg] = useState<MessageItem | null>(null);
   const [selectedMsg, setSelectedMsg] = useState<MessageItem | null>(null);
+  const [confirmDeleteMode, setConfirmDeleteMode] = useState<MessageDeleteMode | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('');
 
@@ -124,9 +144,202 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     }
   }, [conversationId, user?.id]);
 
+  const stopVoicePlayback = useCallback(async () => {
+    if (activeSoundRef.current) {
+      await activeSoundRef.current.stopAsync().catch(() => {});
+      await activeSoundRef.current.unloadAsync().catch(() => {});
+      activeSoundRef.current = null;
+    }
+    setPlayingAttachmentId(null);
+  }, []);
+
+  const releaseMicrophone = useCallback(async () => {
+    const rec = activeRecordingRef.current;
+    activeRecordingRef.current = null;
+    recordingStartMsRef.current = null;
+    setRecording(null);
+    setRecordingSeconds(0);
+    if (rec) {
+      await rec.stopAndUnloadAsync().catch(() => {});
+    }
+    await Audio.setAudioModeAsync({ allowsRecordingIOS: false }).catch(() => {});
+  }, []);
+
   useEffect(() => {
     void loadInitial();
-  }, [loadInitial]);
+    return () => {
+      void stopVoicePlayback();
+      void releaseMicrophone();
+    };
+  }, [loadInitial, releaseMicrophone, stopVoicePlayback]);
+
+  useEffect(() => {
+    if (!recording) return undefined;
+    const timer = setInterval(() => {
+      if (recordingStartMsRef.current) {
+        setRecordingSeconds(
+          Math.max(0, Math.floor((Date.now() - recordingStartMsRef.current) / 1000)),
+        );
+      }
+    }, 500);
+    return () => clearInterval(timer);
+  }, [recording]);
+
+  useEffect(() => {
+    const handleAppStateChange = (nextState: AppStateStatus) => {
+      if (nextState !== 'active') {
+        void stopVoicePlayback();
+        if (activeRecordingRef.current) {
+          void releaseMicrophone();
+          showToast(
+            'Recording Stopped',
+            'Voice recording stopped safely because the app moved to the background or was interrupted.',
+            'info',
+          );
+        }
+      }
+    };
+    const sub = AppState.addEventListener('change', handleAppStateChange);
+    return () => sub.remove();
+  }, [releaseMicrophone, showToast, stopVoicePlayback]);
+
+  const handleToggleVoicePlay = async (att: MessageAttachment) => {
+    const resolved = resolveMediaUrl(att.url) ?? att.url;
+    try {
+      if (playingAttachmentId === att.id && activeSoundRef.current) {
+        await activeSoundRef.current.stopAsync().catch(() => {});
+        await activeSoundRef.current.unloadAsync().catch(() => {});
+        activeSoundRef.current = null;
+        setPlayingAttachmentId(null);
+        return;
+      }
+      if (activeSoundRef.current) {
+        await activeSoundRef.current.unloadAsync().catch(() => {});
+        activeSoundRef.current = null;
+      }
+      const { sound } = await Audio.Sound.createAsync(
+        { uri: resolved },
+        { shouldPlay: true },
+        (status) => {
+          if (status.isLoaded && status.didJustFinish) {
+            setPlayingAttachmentId(null);
+            void sound.unloadAsync().catch(() => {});
+            activeSoundRef.current = null;
+          }
+        },
+      );
+      activeSoundRef.current = sound;
+      setPlayingAttachmentId(att.id);
+    } catch {
+      setPlayingAttachmentId(null);
+      void Linking.openURL(resolved);
+    }
+  };
+
+  const uploadRecordedVoice = useCallback(
+    async (uri: string, durSec: number) => {
+      const lowerUri = uri.toLowerCase();
+      const supportedVoiceExt = ['.m4a', '.mp3', '.aac', '.ogg', '.wav', '.webm'].some((ext) =>
+        lowerUri.includes(ext),
+      );
+      if (!supportedVoiceExt) {
+        setFailedVoiceUpload({
+          uri,
+          durationSeconds: durSec,
+          error: 'Unsupported recorded audio format. Please record again.',
+        });
+        return;
+      }
+
+      setUploadingAttachment(true);
+      setFailedVoiceUpload(null);
+      try {
+        const fd = new FormData();
+        fd.append('file', {
+          uri,
+          name: `voice-note-${Date.now()}.m4a`,
+          type: 'audio/m4a',
+        } as unknown as Blob);
+        fd.append('durationSeconds', String(durSec));
+        const res = await userApi.messages.uploadAttachment(conversationId, fd);
+        setPendingAttachments((prev) => [...prev, res.data]);
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Unable to upload voice message';
+        setFailedVoiceUpload({ uri, durationSeconds: durSec, error: errMsg });
+        showToast('Voice Upload Failed', errMsg, 'error');
+      } finally {
+        setUploadingAttachment(false);
+      }
+    },
+    [conversationId, showToast],
+  );
+
+  const handleCancelVoiceRecord = async () => {
+    if (recordingBusy) return;
+    setRecordingBusy(true);
+    try {
+      await releaseMicrophone();
+      showToast('Voice Note Discarded', 'Recording cancelled and microphone released.', 'info');
+    } finally {
+      setRecordingBusy(false);
+    }
+  };
+
+  const handleToggleVoiceRecord = async () => {
+    if (recordingBusy || user?.messagingSuspended) return;
+    if (Platform.OS === 'web') {
+      showToast('Voice Upload', 'Pick any M4A/MP3/WAV audio file with the attach button on Web.', 'info');
+      return;
+    }
+    setRecordingBusy(true);
+    try {
+      if (activeRecordingRef.current) {
+        const rec = activeRecordingRef.current;
+        const status = await rec.getStatusAsync().catch(() => ({ durationMillis: 1000 }));
+        const uri = rec.getURI();
+        await rec.stopAndUnloadAsync().catch(() => {});
+        activeRecordingRef.current = null;
+        recordingStartMsRef.current = null;
+        setRecording(null);
+        setRecordingSeconds(0);
+        await Audio.setAudioModeAsync({ allowsRecordingIOS: false }).catch(() => {});
+
+        if (uri) {
+          const durSec = Math.max(
+            1,
+            Math.round(((status as { durationMillis?: number }).durationMillis ?? 1000) / 1000),
+          );
+          await uploadRecordedVoice(uri, durSec);
+        }
+      } else {
+        await stopVoicePlayback();
+        setMicPermissionDenied(false);
+        const perm = await Audio.requestPermissionsAsync();
+        if (!perm.granted) {
+          setMicPermissionDenied(true);
+          showToast('Permission Needed', 'Microphone permission is required for voice notes.', 'warning');
+          return;
+        }
+        await Audio.setAudioModeAsync({
+          allowsRecordingIOS: true,
+          playsInSilentModeIOS: true,
+        });
+        const created = await Audio.Recording.createAsync(
+          Audio.RecordingOptionsPresets.HIGH_QUALITY,
+        );
+        activeRecordingRef.current = created.recording;
+        recordingStartMsRef.current = Date.now();
+        setRecordingSeconds(0);
+        setRecording(created.recording);
+      }
+    } catch (err) {
+      await releaseMicrophone();
+      showToast('Voice Error', err instanceof Error ? err.message : 'Unable to record audio', 'error');
+    } finally {
+      setRecordingBusy(false);
+      setUploadingAttachment(false);
+    }
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -157,6 +370,21 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
     const onMessageUpdated = (msg: MessageItem) => {
       if (!mounted || msg.conversationId !== conversationId) return;
+      if (msg.deletedForMe) {
+        setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+        if (editingMsg?.id === msg.id) {
+          setEditingMsg(null);
+          setDraft('');
+        }
+        return;
+      }
+      if (msg.isDeleted && playingAttachmentId) {
+        void stopVoicePlayback();
+      }
+      if (msg.isDeleted && editingMsg?.id === msg.id) {
+        setEditingMsg(null);
+        setDraft('');
+      }
       setMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
     };
 
@@ -285,7 +513,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       if (Platform.OS === 'web' && webDocument) {
         const inputEl = webDocument.createElement('input');
         inputEl.type = 'file';
-        inputEl.accept = 'image/jpeg,image/png,image/webp,application/pdf,.txt,.csv,.doc,.docx';
+        inputEl.accept =
+          'image/jpeg,image/png,image/webp,application/pdf,.txt,.csv,.doc,.docx,.m4a,.mp3,.aac,.ogg,.wav,audio/*';
         inputEl.onchange = async () => {
           const file = inputEl.files?.[0];
           if (!file) return;
@@ -345,6 +574,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         setMessages((prev) => prev.map((m) => (m.id === res.data.id ? res.data : m)));
         setEditingMsg(null);
         setDraft('');
+        showToast('Message Updated', 'Your edited message is now synced.', 'success');
         return;
       }
 
@@ -397,18 +627,52 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   };
 
   const handleToggleReaction = async (msg: MessageItem, emoji: PredefinedReaction) => {
-    const existing = msg.reactions.find((r) => r.emoji === emoji && r.reactedByMe);
-    const res = existing
-      ? await userApi.messages.removeReaction(msg.id, emoji)
-      : await userApi.messages.addReaction(msg.id, emoji);
-    setMessages((prev) => prev.map((m) => (m.id === msg.id ? res.data : m)));
-    setSelectedMsg(null);
+    if (actionBusy) return;
+    setActionBusy(true);
+    try {
+      const existing = msg.reactions.find((r) => r.emoji === emoji && r.reactedByMe);
+      const res = existing
+        ? await userApi.messages.removeReaction(msg.id, emoji)
+        : await userApi.messages.addReaction(msg.id, emoji);
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? res.data : m)));
+      setSelectedMsg(null);
+    } catch (err) {
+      showToast('Reaction Failed', err instanceof Error ? err.message : 'Unable to update reaction', 'error');
+    } finally {
+      setActionBusy(false);
+    }
   };
 
-  const handleDeleteMessage = async (msg: MessageItem) => {
-    const res = await userApi.messages.deleteMessage(msg.id);
-    setMessages((prev) => prev.map((m) => (m.id === msg.id ? res.data : m)));
-    setSelectedMsg(null);
+  const handleConfirmDeleteMessage = async () => {
+    if (!selectedMsg || !confirmDeleteMode || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const mode = confirmDeleteMode;
+      const res = await userApi.messages.deleteMessage(selectedMsg.id, mode);
+      if (mode === 'FOR_ME') {
+        setMessages((prev) => prev.filter((m) => m.id !== selectedMsg.id));
+        if (replyTo?.id === selectedMsg.id) setReplyTo(null);
+        if (editingMsg?.id === selectedMsg.id) {
+          setEditingMsg(null);
+          setDraft('');
+        }
+        showToast('Hidden For You', 'Message removed from your view only.', 'info');
+      } else {
+        await stopVoicePlayback();
+        setMessages((prev) => prev.map((m) => (m.id === selectedMsg.id ? res.data : m)));
+        if (editingMsg?.id === selectedMsg.id) {
+          setEditingMsg(null);
+          setDraft('');
+        }
+        showToast('Deleted for Everyone', 'Message and attachments removed for all participants.', 'info');
+      }
+      setConfirmDeleteMode(null);
+      setSelectedMsg(null);
+    } catch (err) {
+      showToast('Delete Failed', err instanceof Error ? err.message : 'Unable to delete message', 'error');
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   const handleTogglePin = async (msg: MessageItem) => {
@@ -439,6 +703,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     showToast('Report Submitted', 'Our moderation team will review this message.', 'success');
   };
 
+  const canDeleteForEveryoneSelected = useMemo(() => {
+    if (!selectedMsg || selectedMsg.isDeleted || selectedMsg.type === 'SYSTEM') return false;
+    if (selectedMsg.senderId !== user?.id) return false;
+    const elapsedHours = (Date.now() - new Date(selectedMsg.createdAt).getTime()) / (60 * 60 * 1000);
+    return elapsedHours <= MESSAGE_DELETE_WINDOW_HOURS;
+  }, [selectedMsg, user?.id]);
+
   const canEditSelected = useMemo(() => {
     if (!selectedMsg || selectedMsg.isDeleted || selectedMsg.type !== 'TEXT') return false;
     if (selectedMsg.senderId !== user?.id) return false;
@@ -453,15 +724,30 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       return `Project Room · ${conversation.participants.length} collaborators`;
     }
     if (peerPresence?.showOnlineStatus) {
-      if (peerPresence.isOnline) return 'Online now';
+      const availLabel =
+        peerPresence.availability === 'DO_NOT_DISTURB'
+          ? 'Do Not Disturb'
+          : peerPresence.availability === 'ON_LEAVE'
+          ? 'On Leave'
+          : peerPresence.availability === 'BUSY'
+          ? 'Busy'
+          : peerPresence.availability === 'AWAY'
+          ? 'Away'
+          : peerPresence.isOnline
+          ? 'Online now'
+          : undefined;
+      const statusSuffix = peerPresence.statusMessage
+        ? ` · ${peerPresence.statusEmoji ? `${peerPresence.statusEmoji} ` : ''}${peerPresence.statusMessage}`
+        : '';
+      if (availLabel) return `${availLabel}${statusSuffix}`;
       if (peerPresence.showLastSeen && peerPresence.lastSeenAt) {
         return `Last seen ${new Date(peerPresence.lastSeenAt).toLocaleTimeString([], {
           hour: '2-digit',
           minute: '2-digit',
-        })}`;
+        })}${statusSuffix}`;
       }
     }
-    return 'Direct Business Chat';
+    return peerPresence?.statusMessage ? peerPresence.statusMessage : 'Direct Business Chat';
   }, [conversation, peerPresence, typingUserIds.length]);
 
   return (
@@ -731,6 +1017,48 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                                 resizeMode="cover"
                               />
                             </TouchableOpacity>
+                          ) : att.kind === 'VOICE' ? (
+                            <TouchableOpacity
+                              key={att.id}
+                              activeOpacity={0.85}
+                              onPress={() => void handleToggleVoicePlay(att)}
+                              style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                gap: 8,
+                                padding: 8,
+                                borderRadius: 10,
+                                backgroundColor: isMe
+                                  ? 'rgba(255,255,255,0.18)'
+                                  : theme.background,
+                              }}
+                            >
+                              <Ionicons
+                                name={playingAttachmentId === att.id ? 'pause-circle' : 'play-circle'}
+                                size={24}
+                                color={isMe ? '#FFFFFF' : theme.secondary}
+                              />
+                              <View style={{ flex: 1 }}>
+                                <Text
+                                  style={{
+                                    fontSize: 12,
+                                    fontWeight: '700',
+                                    color: isMe ? '#FFFFFF' : theme.textPrimary,
+                                  }}
+                                >
+                                  Voice Message
+                                </Text>
+                                <Text
+                                  style={{
+                                    fontSize: 10,
+                                    color: isMe ? 'rgba(255,255,255,0.75)' : theme.textMuted,
+                                  }}
+                                >
+                                  {att.durationSeconds ? `${att.durationSeconds}s · ` : ''}
+                                  {Math.max(1, Math.round(att.sizeBytes / 1024))} KB
+                                </Text>
+                              </View>
+                            </TouchableOpacity>
                           ) : (
                             <TouchableOpacity
                               key={att.id}
@@ -913,6 +1241,91 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           </View>
         )}
 
+        {micPermissionDenied && (
+          <View
+            style={[
+              styles.contextBanner,
+              { backgroundColor: '#FEF3C7', borderTopColor: theme.border },
+            ]}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#92400E' }}>
+                Microphone Access Required
+              </Text>
+              <Text style={{ fontSize: 11, color: '#92400E' }}>
+                Enable Microphone permission in device settings to record voice messages.
+              </Text>
+            </View>
+            <VButton
+              title="Settings"
+              variant="outline"
+              onPress={() => void Linking.openSettings()}
+            />
+          </View>
+        )}
+
+        {failedVoiceUpload && (
+          <View
+            style={[
+              styles.contextBanner,
+              { backgroundColor: '#FEE2E2', borderTopColor: theme.border },
+            ]}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#991B1B' }}>
+                Voice Upload Failed ({failedVoiceUpload.durationSeconds}s)
+              </Text>
+              <Text numberOfLines={1} style={{ fontSize: 11, color: '#991B1B' }}>
+                {failedVoiceUpload.error}
+              </Text>
+            </View>
+            <VButton
+              title="Retry"
+              variant="outline"
+              loading={uploadingAttachment}
+              onPress={() =>
+                void uploadRecordedVoice(
+                  failedVoiceUpload.uri,
+                  failedVoiceUpload.durationSeconds,
+                )
+              }
+            />
+            <VButton
+              title="Discard"
+              variant="ghost"
+              onPress={() => setFailedVoiceUpload(null)}
+            />
+          </View>
+        )}
+
+        {recording && (
+          <View
+            style={[
+              styles.contextBanner,
+              { backgroundColor: theme.infoSoft, borderTopColor: theme.border },
+            ]}
+          >
+            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Ionicons name="radio-button-on" size={14} color={theme.danger} />
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>
+                Recording Voice Note · {Math.floor(recordingSeconds / 60)}:
+                {String(recordingSeconds % 60).padStart(2, '0')}
+              </Text>
+            </View>
+            <VButton
+              title="Cancel"
+              variant="outline"
+              disabled={recordingBusy}
+              onPress={() => void handleCancelVoiceRecord()}
+            />
+            <VButton
+              title="Attach"
+              disabled={recordingBusy}
+              onPress={() => void handleToggleVoiceRecord()}
+            />
+          </View>
+        )}
+
         {/* Composer */}
         <View
           style={[
@@ -930,6 +1343,24 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
             ) : (
               <Ionicons name="attach-outline" size={20} color={theme.secondary} />
             )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => void handleToggleVoiceRecord()}
+            disabled={recordingBusy || Boolean(user?.messagingSuspended)}
+            style={[
+              styles.sendBtn,
+              {
+                backgroundColor: recording ? theme.danger : theme.surfaceSubtle,
+                borderColor: recording ? theme.danger : theme.border,
+                borderWidth: 1,
+              },
+            ]}
+          >
+            <Ionicons
+              name={recording ? 'stop' : 'mic-outline'}
+              size={18}
+              color={recording ? '#FFFFFF' : theme.secondary}
+            />
           </TouchableOpacity>
           <TextInput
             value={draft}
@@ -978,21 +1409,61 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         visible={Boolean(selectedMsg) && !reportOpen}
         transparent
         animationType="fade"
-        onRequestClose={() => setSelectedMsg(null)}
+        onRequestClose={() => {
+          if (!actionBusy) {
+            setConfirmDeleteMode(null);
+            setSelectedMsg(null);
+          }
+        }}
       >
         <TouchableOpacity
           style={styles.modalBackdrop}
           activeOpacity={1}
-          onPress={() => setSelectedMsg(null)}
+          onPress={() => {
+            if (!actionBusy) {
+              setConfirmDeleteMode(null);
+              setSelectedMsg(null);
+            }
+          }}
         >
           <VCard style={{ width: '90%', gap: 12 }}>
-            {selectedMsg && (
+            {selectedMsg && confirmDeleteMode ? (
+              <>
+                <Text style={{ fontSize: 16, fontWeight: '800', color: theme.textPrimary }}>
+                  {confirmDeleteMode === 'FOR_EVERYONE'
+                    ? 'Delete for everyone?'
+                    : 'Delete for me?'}
+                </Text>
+                <Text style={{ fontSize: 13, color: theme.textSecondary, lineHeight: 18 }}>
+                  {confirmDeleteMode === 'FOR_EVERYONE'
+                    ? 'This permanently removes the message content and any voice or media attachments for all participants in this chat.'
+                    : 'This hides the message and any attachments from your view only. Other participants will still see it.'}
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <VButton
+                    title="Cancel"
+                    variant="outline"
+                    disabled={actionBusy}
+                    onPress={() => setConfirmDeleteMode(null)}
+                    style={{ flex: 1 }}
+                  />
+                  <VButton
+                    title={confirmDeleteMode === 'FOR_EVERYONE' ? 'Delete All' : 'Delete for Me'}
+                    variant="secondary"
+                    loading={actionBusy}
+                    onPress={() => void handleConfirmDeleteMessage()}
+                    style={{ flex: 1 }}
+                  />
+                </View>
+              </>
+            ) : selectedMsg ? (
               <>
                 {!selectedMsg.isDeleted && (
                   <View style={styles.emojiBar}>
                     {PREDEFINED_REACTIONS.map((emoji) => (
                       <TouchableOpacity
                         key={emoji}
+                        disabled={actionBusy}
                         onPress={() => void handleToggleReaction(selectedMsg, emoji)}
                         style={styles.emojiBtn}
                       >
@@ -1031,10 +1502,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
                 {canEditSelected && (
                   <VButton
-                    title={`Edit (${MESSAGE_EDIT_WINDOW_MINUTES}m window)`}
+                    title={`Edit Message (${MESSAGE_EDIT_WINDOW_MINUTES}m window)`}
                     variant="outline"
                     onPress={() => {
                       setReplyTo(null);
+                      setConfirmDeleteMode(null);
                       setEditingMsg(selectedMsg);
                       setDraft(selectedMsg.content);
                       setSelectedMsg(null);
@@ -1042,11 +1514,17 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                   />
                 )}
 
-                {selectedMsg.senderId === user?.id && !selectedMsg.isDeleted && (
+                <VButton
+                  title="Delete for me"
+                  variant="outline"
+                  onPress={() => setConfirmDeleteMode('FOR_ME')}
+                />
+
+                {canDeleteForEveryoneSelected && (
                   <VButton
-                    title="Delete Message"
+                    title="Delete for everyone"
                     variant="secondary"
-                    onPress={() => void handleDeleteMessage(selectedMsg)}
+                    onPress={() => setConfirmDeleteMode('FOR_EVERYONE')}
                   />
                 )}
 
@@ -1057,8 +1535,17 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                     onPress={() => setReportOpen(true)}
                   />
                 )}
+
+                <VButton
+                  title="Cancel"
+                  variant="ghost"
+                  onPress={() => {
+                    setConfirmDeleteMode(null);
+                    setSelectedMsg(null);
+                  }}
+                />
               </>
-            )}
+            ) : null}
           </VCard>
         </TouchableOpacity>
       </Modal>

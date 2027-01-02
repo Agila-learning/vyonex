@@ -13,6 +13,9 @@ const rewardIdParam = z.object({ rewardId: z.string().regex(/^[a-f\d]{24}$/i, 'I
 const redemptionIdParam = z.object({
   redemptionId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid redemption ID'),
 });
+const scratchCardIdParam = z.object({
+  cardId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid scratch card ID'),
+});
 
 export const rewardRouter = Router();
 
@@ -65,4 +68,11 @@ rewardRouter.patch(
   '/preferences',
   validateRequest({ body: updateRewardVisibilitySchema }),
   rewardController.updateVisibilityPreferences,
+);
+
+rewardRouter.get('/scratch-cards', rewardController.listScratchCards);
+rewardRouter.post(
+  '/scratch-cards/:cardId/reveal',
+  validateRequest({ params: scratchCardIdParam }),
+  rewardController.revealScratchCard,
 );

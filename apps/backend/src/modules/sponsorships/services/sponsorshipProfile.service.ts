@@ -5,6 +5,7 @@ import {
   PaginatedResponse,
 } from '@vyonex/shared-types';
 import { BadRequestError, ConflictError, NotFoundError } from '../../../common/errors/AppError';
+import { assertSafeExternalUrl } from '../../../common/utils/ssrfGuard';
 import { UserModel } from '../../users/user.model';
 import { SponsorshipCampaignModel } from '../models/campaign.model';
 import {
@@ -324,35 +325,77 @@ export const sponsorshipProfileService = {
     const existing = await BrandProfileModel.findOne({ userId });
     const companyName = String(
       input.companyName ?? existing?.companyName ?? user.businessName ?? user.fullName,
-    );
-    if (!companyName.trim()) {
+    ).trim();
+    if (companyName.length < 2) {
       throw new BadRequestError('Company or brand name is required', 'INVALID_BRAND_NAME');
+    }
+
+    const resolveOptionalStringField = (
+      field: 'description' | 'industry' | 'website' | 'logoUrl' | 'coverImageUrl' | 'contactEmail' | 'contactPhone' | 'collaborationPreferences',
+      initialFallback?: string,
+    ): { provided: boolean; value?: string } => {
+      if (!(field in input)) {
+        return { provided: false, value: existing ? (existing[field] as string | undefined) : initialFallback };
+      }
+      const raw = input[field];
+      if (typeof raw !== 'string') {
+        return { provided: true, value: undefined };
+      }
+      const trimmed = raw.trim();
+      return { provided: true, value: trimmed.length > 0 ? trimmed : undefined };
+    };
+
+    const nextLogo = resolveOptionalStringField('logoUrl', user.avatarUrl);
+    const nextCover = resolveOptionalStringField('coverImageUrl', undefined);
+    const nextDescription = resolveOptionalStringField('description', existing ? undefined : user.bio);
+    const nextIndustry = resolveOptionalStringField('industry', existing ? undefined : user.industry);
+    const nextWebsite = resolveOptionalStringField('website', existing ? undefined : user.website);
+    const nextContactEmail = resolveOptionalStringField('contactEmail', user.email);
+    const nextContactPhone = resolveOptionalStringField('contactPhone', user.phoneNumber);
+    const nextCollabPrefs = resolveOptionalStringField('collaborationPreferences', undefined);
+
+    if (nextWebsite.value) assertSafeExternalUrl(nextWebsite.value);
+    if (nextLogo.value) assertSafeExternalUrl(nextLogo.value);
+    if (nextCover.value) assertSafeExternalUrl(nextCover.value);
+
+    const setPayload: Record<string, unknown> = {
+      userId,
+      companyName,
+      location: input.location ?? existing?.location ?? user.location ?? {},
+      previousCampaignHighlights:
+        input.previousCampaignHighlights ?? existing?.previousCampaignHighlights ?? [],
+      verificationRequested:
+        typeof input.requestVerification === 'boolean'
+          ? input.requestVerification
+          : existing?.verificationRequested ?? false,
+    };
+    const unsetPayload: Record<string, 1> = {};
+
+    const assignOptional = (key: string, resolved: { provided: boolean; value?: string }) => {
+      if (resolved.value !== undefined) {
+        setPayload[key] = resolved.value;
+      } else if (resolved.provided) {
+        unsetPayload[key] = 1;
+      }
+    };
+
+    assignOptional('logoUrl', nextLogo);
+    assignOptional('coverImageUrl', nextCover);
+    assignOptional('description', nextDescription);
+    assignOptional('industry', nextIndustry);
+    assignOptional('website', nextWebsite);
+    assignOptional('contactEmail', nextContactEmail);
+    assignOptional('contactPhone', nextContactPhone);
+    assignOptional('collaborationPreferences', nextCollabPrefs);
+
+    const updateOp: Record<string, unknown> = { $set: setPayload };
+    if (Object.keys(unsetPayload).length > 0) {
+      updateOp.$unset = unsetPayload;
     }
 
     const doc = await BrandProfileModel.findOneAndUpdate(
       { userId },
-      {
-        $set: {
-          userId,
-          companyName,
-          logoUrl: input.logoUrl ?? existing?.logoUrl ?? user.avatarUrl,
-          coverImageUrl: input.coverImageUrl ?? existing?.coverImageUrl,
-          description: input.description ?? existing?.description ?? user.bio,
-          industry: input.industry ?? existing?.industry ?? user.industry,
-          website: input.website ?? existing?.website ?? user.website,
-          location: input.location ?? existing?.location ?? user.location ?? {},
-          contactEmail: input.contactEmail ?? existing?.contactEmail ?? user.email,
-          contactPhone: input.contactPhone ?? existing?.contactPhone ?? user.phoneNumber,
-          previousCampaignHighlights:
-            input.previousCampaignHighlights ?? existing?.previousCampaignHighlights ?? [],
-          collaborationPreferences:
-            input.collaborationPreferences ?? existing?.collaborationPreferences,
-          verificationRequested:
-            typeof input.requestVerification === 'boolean'
-              ? input.requestVerification
-              : existing?.verificationRequested ?? false,
-        },
-      },
+      updateOp,
       { upsert: true, new: true },
     );
 

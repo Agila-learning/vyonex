@@ -9,7 +9,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { isSafeHttpUrl, normalizeHttpUrlString } from '@vyonex/validation';
 import {
   AffiliateProgramItem,
   BrandProfileItem,
@@ -645,38 +647,87 @@ export const BrandProfileScreen: React.FC<{
   const [description, setDescription] = useState('');
   const [website, setWebsite] = useState('');
   const [reqVerify, setReqVerify] = useState(true);
+  const [loadingProfile, setLoadingProfile] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ companyName?: string; website?: string }>({});
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        const res = isSelf
-          ? await userApi.sponsorships.getMyBrandProfile()
-          : await userApi.sponsorships.getBrandProfile(brandUserId!);
-        setProfile(res.data);
-        setCompanyName(res.data.companyName);
-        setIndustry(res.data.industry ?? '');
-        setDescription(res.data.description ?? '');
-        setWebsite(res.data.website ?? '');
-        setReqVerify(res.data.verificationRequested);
-      } catch {
-        // Brand profile not yet saved
+  const loadBrandProfile = useCallback(async () => {
+    setLoadingProfile(true);
+    try {
+      const res = isSelf
+        ? await userApi.sponsorships.getMyBrandProfile()
+        : await userApi.sponsorships.getBrandProfile(brandUserId!);
+      setProfile(res.data);
+      setCompanyName(res.data.companyName);
+      setIndustry(res.data.industry ?? '');
+      setDescription(res.data.description ?? '');
+      setWebsite(res.data.website ?? '');
+      setReqVerify(res.data.verificationRequested);
+      setSaveError(null);
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status && status !== 404) {
+        setSaveError(err instanceof Error ? err.message : 'Unable to load brand profile.');
       }
-    })();
+    } finally {
+      setLoadingProfile(false);
+    }
   }, [brandUserId, isSelf]);
 
+  useFocusEffect(
+    useCallback(() => {
+      void loadBrandProfile();
+    }, [loadBrandProfile]),
+  );
+
   const handleSave = async () => {
+    if (saving) return;
+    setSaveError(null);
+    setSaveSuccess(null);
+
+    const trimmedName = companyName.trim();
+    const trimmedWebsite = website.trim();
+    const normalizedWebsite = trimmedWebsite ? normalizeHttpUrlString(trimmedWebsite) : '';
+    const nextFieldErrors: { companyName?: string; website?: string } = {};
+
+    if (trimmedName.length < 2) {
+      nextFieldErrors.companyName = 'Company or brand name must be at least 2 characters.';
+    }
+    if (normalizedWebsite && !isSafeHttpUrl(normalizedWebsite)) {
+      nextFieldErrors.website = 'Enter a valid website URL (e.g. https://www.example.com).';
+    }
+
+    setFieldErrors(nextFieldErrors);
+    if (Object.keys(nextFieldErrors).length > 0) {
+      const firstErr = nextFieldErrors.companyName ?? nextFieldErrors.website ?? 'Please review highlighted fields.';
+      setSaveError(firstErr);
+      showToast('Validation Error', firstErr, 'error');
+      return;
+    }
+
     setSaving(true);
     try {
       const res = await userApi.sponsorships.upsertMyBrandProfile({
-        companyName: companyName.trim(),
-        industry: industry.trim() || undefined,
-        description: description.trim() || undefined,
-        website: website.trim() || undefined,
+        companyName: trimmedName,
+        industry: industry.trim(),
+        description: description.trim(),
+        website: normalizedWebsite,
         requestVerification: reqVerify,
       });
       setProfile(res.data);
+      setCompanyName(res.data.companyName);
+      setIndustry(res.data.industry ?? '');
+      setDescription(res.data.description ?? '');
+      setWebsite(res.data.website ?? '');
+      setReqVerify(res.data.verificationRequested);
+      setSaveSuccess('Brand / sponsor profile saved and verified from server.');
       showToast('Saved', 'Brand sponsor profile updated.', 'success');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to save brand profile. Please retry.';
+      setSaveError(message);
+      showToast('Save Failed', message, 'error');
     } finally {
       setSaving(false);
     }
@@ -684,13 +735,25 @@ export const BrandProfileScreen: React.FC<{
 
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        refreshControl={<RefreshControl refreshing={loadingProfile} onRefresh={() => void loadBrandProfile()} />}
+      >
         <VHeader title={isSelf ? 'Brand / Sponsor Profile' : profile?.companyName ?? 'Brand Profile'} onBack={onBack} />
         {profile && (
           <VCard style={{ gap: 6 }}>
             <View style={styles.rowBetween}>
               <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>{profile.companyName}</Text>
-              <VBadge label={profile.isVerified ? 'Verified Brand' : 'Unverified'} tone={profile.isVerified ? 'success' : 'warning'} />
+              <VBadge
+                label={
+                  profile.isVerified
+                    ? 'Verified Brand'
+                    : profile.verificationRequested
+                    ? 'Verification Requested'
+                    : 'Unverified'
+                }
+                tone={profile.isVerified ? 'success' : profile.verificationRequested ? 'cyan' : 'warning'}
+              />
             </View>
             <Text style={{ fontSize: 12, color: theme.textSecondary }}>
               Total Campaigns: {profile.totalCampaignsCount} · Completed: {profile.completedCampaignsCount}
@@ -698,17 +761,50 @@ export const BrandProfileScreen: React.FC<{
           </VCard>
         )}
 
+        {saveError && (
+          <VCard style={{ borderColor: theme.danger, borderWidth: 1 }}>
+            <Text style={{ color: theme.danger, fontSize: 13, fontWeight: '600' }}>{saveError}</Text>
+          </VCard>
+        )}
+
+        {saveSuccess && (
+          <VCard style={{ borderColor: theme.success, borderWidth: 1 }}>
+            <Text style={{ color: theme.success, fontSize: 13, fontWeight: '600' }}>{saveSuccess}</Text>
+          </VCard>
+        )}
+
         {isSelf ? (
           <VCard style={{ gap: 12 }}>
-            <VInput label="Company / Brand Name *" value={companyName} onChangeText={setCompanyName} />
+            <VInput
+              label="Company / Brand Name *"
+              value={companyName}
+              error={fieldErrors.companyName}
+              onChangeText={(text) => {
+                setCompanyName(text);
+                if (fieldErrors.companyName) setFieldErrors((prev) => ({ ...prev, companyName: undefined }));
+              }}
+            />
             <VInput label="Industry" value={industry} onChangeText={setIndustry} />
             <VInput label="Business Description" value={description} onChangeText={setDescription} multiline />
-            <VInput label="Website URL" value={website} onChangeText={setWebsite} placeholder="https://..." />
+            <VInput
+              label="Website URL"
+              value={website}
+              error={fieldErrors.website}
+              helperText="Accepts full URLs or www.domain.com (automatically normalized to https://)."
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              onChangeText={(text) => {
+                setWebsite(text);
+                if (fieldErrors.website) setFieldErrors((prev) => ({ ...prev, website: undefined }));
+              }}
+              placeholder="https://www.example.com"
+            />
             <View style={styles.rowBetween}>
               <Text style={{ fontSize: 13, color: theme.textPrimary, flex: 1 }}>Request Brand Verification</Text>
               <Switch value={reqVerify} onValueChange={setReqVerify} />
             </View>
-            <VButton title="Save Brand Profile" loading={saving} onPress={() => void handleSave()} />
+            <VButton title="Save Brand Profile" loading={saving} disabled={saving} onPress={() => void handleSave()} />
           </VCard>
         ) : (
           profile && (

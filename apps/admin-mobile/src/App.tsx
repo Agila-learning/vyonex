@@ -9,6 +9,8 @@ import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import {
   AdminNotificationTarget,
+  ensureAdminNotificationChannel,
+  subscribeAdminForegroundPushMessages,
   subscribeAdminNotificationTaps,
 } from './lib/pushNotifications';
 import { AdminDashboardScreen } from './screens/AdminDashboardScreen';
@@ -40,11 +42,16 @@ const AdminNavigator: React.FC = () => {
   }, [isAuthenticated, navReady]);
 
   useEffect(() => {
-    const cleanup = subscribeAdminNotificationTaps((target) => {
+    void ensureAdminNotificationChannel();
+    const foregroundCleanup = subscribeAdminForegroundPushMessages();
+    const tapCleanup = subscribeAdminNotificationTaps((target) => {
       pendingTargetRef.current = target;
       flushPendingAdminRoute();
     });
-    return cleanup;
+    return () => {
+      foregroundCleanup();
+      tapCleanup();
+    };
   }, [flushPendingAdminRoute]);
 
   useEffect(() => {

@@ -58,6 +58,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
   const [selectedRoles, setSelectedRoles] = useState<AccountRole[]>([ACCOUNT_ROLES.FREELANCER]);
   const [referralCode, setReferralCode] = useState('');
   const [password, setPassword] = useState('');
+  const [sendEmailOtp, setSendEmailOtp] = useState(true);
   const [consentAccepted, setConsentAccepted] = useState(false);
 
   const [phase, setPhase] = useState<AuthPhase>('idle');
@@ -128,6 +129,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
       phoneNumber: phoneNumber.trim() ? normalizeIndianPhoneNumber(phoneNumber.trim()) : undefined,
       preferredLanguage,
       referralCode: referralCode.trim() || undefined,
+      sendEmailOtp,
       roles: selectedRoles,
     });
 
@@ -409,6 +411,29 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ onBack, onLogin 
                   Language: <Text style={styles.summaryStrong}>{preferredLanguage}</Text>
                 </Text>
               </View>
+
+              <TouchableOpacity
+                onPress={() => setSendEmailOtp((v) => !v)}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: sendEmailOtp }}
+                style={[
+                  styles.consentRow,
+                  {
+                    borderColor: sendEmailOtp ? '#356DF3' : '#DCE4F2',
+                    backgroundColor: sendEmailOtp ? '#EEF4FF' : '#F4F7FC',
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={sendEmailOtp ? 'checkbox' : 'square-outline'}
+                  size={22}
+                  color={sendEmailOtp ? '#356DF3' : '#94A3B8'}
+                />
+                <Text style={styles.consentText}>
+                  Send a 6-digit Email OTP right after registration for fast inbox verification
+                  (optional — you can skip or verify anytime later).
+                </Text>
+              </TouchableOpacity>
 
               <TouchableOpacity
                 onPress={() => setConsentAccepted((v) => !v)}

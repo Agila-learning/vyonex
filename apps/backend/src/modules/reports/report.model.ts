@@ -19,7 +19,7 @@ const reportSchema = new Schema<ReportDocument>(
     reporterId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     targetType: {
       type: String,
-      enum: ['VIDEO', 'COMMENT', 'PROFILE'],
+      enum: ['VIDEO', 'COMMENT', 'PROFILE', 'STORY', 'POST', 'JOB'],
       required: true,
       index: true,
     },

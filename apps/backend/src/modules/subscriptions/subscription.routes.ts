@@ -43,6 +43,12 @@ subscriptionRouter.post(
 );
 
 subscriptionRouter.post(
+  '/:subscriptionId/refresh',
+  validateRequest({ params: subIdParam }),
+  subscriptionController.refreshStatus,
+);
+
+subscriptionRouter.post(
   '/:subscriptionId/checkout/verify',
   validateRequest({ params: subIdParam, body: verifySubscriptionCheckoutSchema }),
   subscriptionController.verifyCheckout,

@@ -12,6 +12,7 @@ export const createSubscriptionSchema = z.object({
   planCode: z.string().trim().min(2).max(50).optional(),
   preferredPaymentMethod: z.enum(PAYMENT_METHOD_CATEGORIES).default('UPI_AUTOPAY'),
   upiApp: z.string().trim().max(40).optional(),
+  replacePendingCheckout: z.boolean().optional(),
   consentAccepted: z
     .boolean()
     .refine((v) => v === true, 'Explicit mandate & recurring billing consent is required'),

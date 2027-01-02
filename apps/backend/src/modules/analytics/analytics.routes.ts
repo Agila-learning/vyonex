@@ -24,3 +24,7 @@ videoAnalyticsRouter.get(
   validateRequest({ params: idParam }),
   analyticsController.getVideoAnalytics,
 );
+
+export const myAnalyticsRouter = Router();
+
+myAnalyticsRouter.get('/me/overview', authenticate, analyticsController.getMyOverview);

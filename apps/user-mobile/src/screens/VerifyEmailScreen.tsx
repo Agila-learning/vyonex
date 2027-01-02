@@ -5,7 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { VyonexApiError } from '@vyonex/api-client';
 import { RADII, SHADOWS } from '@vyonex/design-tokens';
-import { verifyEmailSchema } from '@vyonex/validation';
+import { verifyEmailOtpSchema, verifyEmailSchema } from '@vyonex/validation';
 import { VBadge, VButton, VCard, VHeader, VInput, VSuccessBanner } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -22,6 +22,9 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
 }) => {
   const { user, isAuthenticated, refreshSession } = useAuth();
   const { theme } = useTheme();
+  const [otp, setOtp] = useState('');
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpSending, setOtpSending] = useState(false);
   const [token, setToken] = useState(initialToken?.trim() ?? '');
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
@@ -29,6 +32,49 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [resendMsg, setResendMsg] = useState<string | null>(null);
   const autoSubmittedTokenRef = useRef<string | null>(null);
+
+  const handleRequestOtp = async () => {
+    if (!isAuthenticated || otpSending) return;
+    setError(null);
+    setResendMsg(null);
+    setOtpSending(true);
+    try {
+      const res = await userApi.auth.requestEmailOtp();
+      if (res.data.alreadyVerified) {
+        await refreshSession().catch(() => {});
+        setSuccessMsg('Your email address is already verified.');
+      } else if (res.data.cooldownActive) {
+        setResendMsg('An OTP was just sent. Check your inbox or wait 60 seconds to resend.');
+      } else {
+        setResendMsg('A 6-digit verification OTP has been sent to your email.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to send email OTP right now.');
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    if (!isAuthenticated || otpBusy) return;
+    setError(null);
+    setSuccessMsg(null);
+    const parsed = verifyEmailOtpSchema.safeParse({ otp: otp.trim() });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? 'Enter a valid 6-digit OTP.');
+      return;
+    }
+    setOtpBusy(true);
+    try {
+      await userApi.auth.verifyEmailOtp(parsed.data.otp);
+      await refreshSession().catch(() => {});
+      setSuccessMsg('Your email has been verified via OTP!');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid or expired email OTP.');
+    } finally {
+      setOtpBusy(false);
+    }
+  };
 
   const handleVerify = useCallback(
     async (candidateToken?: string) => {
@@ -160,6 +206,47 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
               />
             ) : (
               <>
+                {isAuthenticated && (
+                  <View style={{ gap: 10 }}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+                      Quick 6-Digit Email OTP
+                    </Text>
+                    <VInput
+                      label="6-Digit Email OTP"
+                      placeholder="123456"
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      leftIcon="keypad-outline"
+                      value={otp}
+                      onChangeText={(v) => {
+                        setOtp(v.replace(/\D+/g, '').slice(0, 6));
+                        if (error) setError(null);
+                      }}
+                    />
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                      <VButton
+                        title="Send OTP"
+                        variant="outline"
+                        loading={otpSending}
+                        disabled={otpBusy || otpSending}
+                        onPress={() => void handleRequestOtp()}
+                        style={{ flex: 1 }}
+                      />
+                      <VButton
+                        title="Verify OTP"
+                        loading={otpBusy}
+                        disabled={otpBusy || otpSending}
+                        onPress={() => void handleVerifyOtp()}
+                        style={{ flex: 1 }}
+                      />
+                    </View>
+                    <View style={{ borderTopWidth: 1, borderColor: theme.border, marginVertical: 4 }} />
+                  </View>
+                )}
+
+                <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+                  Or Paste Verification Link Token
+                </Text>
                 <VInput
                   label="Verification Token"
                   placeholder="Paste verification token from your email"
@@ -175,10 +262,10 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
                 />
 
                 {successMsg && <VSuccessBanner title="Verified" subtitle={successMsg} />}
-                {resendMsg && <VSuccessBanner title="Verification Sent" subtitle={resendMsg} />}
+                {resendMsg && <VSuccessBanner title="Email Dispatched" subtitle={resendMsg} />}
 
                 <VButton
-                  title="Verify Email"
+                  title="Verify Email Token"
                   loading={loading}
                   disabled={loading || resending}
                   onPress={() => void handleVerify()}
@@ -186,7 +273,7 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
 
                 {isAuthenticated && (
                   <VButton
-                    title="Resend Verification Email"
+                    title="Resend Verification Link"
                     variant="outline"
                     loading={resending}
                     disabled={loading || resending}

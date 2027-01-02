@@ -1,8 +1,18 @@
 import { Request, Response } from 'express';
+import { ACCOUNT_ROLES, PERMISSIONS } from '@vyonex/shared-types';
 import { sendSuccess } from '../../common/utils/apiResponse';
 import { asyncHandler } from '../../common/utils/asyncHandler';
 import { blockService } from './block.service';
 import { interactionService } from './interaction.service';
+
+function isAuthorizedAdminViewer(req: Request): boolean {
+  return Boolean(
+    req.auth?.scope === 'ADMIN' &&
+      req.auth.roles.includes(ACCOUNT_ROLES.SUPER_ADMIN) &&
+      (req.auth.permissions.includes(PERMISSIONS.ADMIN_USER_READ) ||
+        req.auth.permissions.includes(PERMISSIONS.ADMIN_DASHBOARD_VIEW)),
+  );
+}
 
 export const interactionController = {
   likeVideo: asyncHandler(async (req: Request, res: Response) => {
@@ -107,6 +117,7 @@ export const interactionController = {
       page,
       limit,
       req.auth?.userId,
+      isAuthorizedAdminViewer(req),
     );
     return sendSuccess(res, result, 'Followers retrieved');
   }),
@@ -119,6 +130,7 @@ export const interactionController = {
       page,
       limit,
       req.auth?.userId,
+      isAuthorizedAdminViewer(req),
     );
     return sendSuccess(res, result, 'Following list retrieved');
   }),

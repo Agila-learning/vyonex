@@ -46,6 +46,11 @@ export const notificationController = {
     return sendSuccess(res, devices, 'Registered push devices retrieved');
   }),
 
+  getPushStatus: asyncHandler(async (req: Request, res: Response) => {
+    const status = await notificationService.getPushStatus(req.auth!.userId);
+    return sendSuccess(res, status, 'Push notification readiness retrieved');
+  }),
+
   registerDevice: asyncHandler(async (req: Request, res: Response) => {
     const result = await notificationService.registerDeviceToken(req.auth!.userId, req.body);
     return sendSuccess(res, result, 'Device registered for push notifications', 201);

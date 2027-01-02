@@ -23,10 +23,19 @@ import {
   RewardTransaction,
   RewardWallet,
 } from '@vyonex/shared-types';
+import { AdminScratchCardsPanel } from '../components/AdminScratchCardsPanel';
 import { Badge, Button, Card, EmptyState, Input, Modal, Select, Skeleton } from '../components/ui';
 import { adminApi } from '../lib/api';
 
-type RwTab = 'overview' | 'rules' | 'wallets' | 'store' | 'redemptions' | 'referrals' | 'fraud';
+type RwTab =
+  | 'overview'
+  | 'rules'
+  | 'wallets'
+  | 'store'
+  | 'redemptions'
+  | 'referrals'
+  | 'scratch'
+  | 'fraud';
 
 export const RewardsManagementPage: React.FC = () => {
   const [tab, setTab] = useState<RwTab>('overview');
@@ -275,6 +284,7 @@ export const RewardsManagementPage: React.FC = () => {
             ['store', `Store & Coupons (${catalog.length})`],
             ['redemptions', `Redemptions & Events (${redemptions.length + expApps.length})`],
             ['referrals', `Referrals (${referrals.length})`],
+            ['scratch', 'Scratch & Ref Campaigns'],
             ['fraud', `Fraud Queue (${fraudCases.filter((f) => f.status === 'OPEN').length})`],
           ] as const
         ).map(([k, label]) => (
@@ -741,6 +751,13 @@ export const RewardsManagementPage: React.FC = () => {
             ))
           )}
         </Card>
+      )}
+
+      {tab === 'scratch' && (
+        <AdminScratchCardsPanel
+          onNotice={(msg) => setNotice(msg)}
+          onError={(msg) => setError(msg)}
+        />
       )}
 
       {/* Adjust Points Modal */}

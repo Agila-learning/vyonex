@@ -14,7 +14,9 @@ function normalizeApiUrl(raw: string): string {
 export const DEFAULT_API_BASE_URL = normalizeApiUrl(
   process.env.EXPO_PUBLIC_API_BASE_URL ||
     process.env.EXPO_PUBLIC_API_URL ||
-    (Platform.OS === 'web' ? 'http://localhost:5000/api/v1' : 'http://10.0.2.2:5000/api/v1'),
+    (Platform.OS === 'web' || Platform.OS === 'ios'
+      ? 'http://localhost:5000/api/v1'
+      : 'http://10.0.2.2:5000/api/v1'),
 );
 
 async function readStoredString(key: string): Promise<string | null> {

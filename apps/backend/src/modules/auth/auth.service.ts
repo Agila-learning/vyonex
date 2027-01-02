@@ -12,6 +12,7 @@ import { isUserAssignableRole } from '@vyonex/shared-utils';
 import { AdminRegisterInput, LoginInput, RegisterInput } from '@vyonex/validation';
 import { emailService } from '../../common/email/email.service';
 import {
+  AppError,
   BadRequestError,
   ConflictError,
   ForbiddenError,
@@ -27,6 +28,7 @@ import { monitoringService } from '../../config/monitoring';
 import { roleService } from '../roles/role.service';
 import { rewardReferralService } from '../rewards/services/rewardReferral.service';
 import { rewardWalletService } from '../rewards/services/rewardWallet.service';
+import { notificationService } from '../notifications/notification.service';
 import { subscriptionService } from '../subscriptions/subscription.service';
 import { UserDocument, UserModel } from '../users/user.model';
 import { toUserProfileDTO } from '../users/user.types';
@@ -42,13 +44,14 @@ import {
 
 const BCRYPT_ROUNDS = 12;
 
-function signAccessToken(user: UserDocument, scope: TokenScope): string {
+function signAccessToken(user: UserDocument, scope: TokenScope, sessionFamily?: string): string {
   const env = getEnv();
   const payload: AccessTokenPayload = {
     sub: user._id.toString(),
     email: user.email,
     roles: user.roles,
     scope,
+    ...(sessionFamily ? { sid: sessionFamily } : {}),
     type: 'access',
   };
   return jwt.sign(payload, env.JWT_ACCESS_SECRET, {
@@ -78,7 +81,7 @@ async function issueTokenPair(
 ): Promise<AuthTokens> {
   const env = getEnv();
   const family = existingFamily ?? crypto.randomUUID();
-  const accessToken = signAccessToken(user, scope);
+  const accessToken = signAccessToken(user, scope, family);
   const refreshToken = signRefreshToken(user._id.toString(), family, scope);
   const refreshTtlMs = parseDurationToMs(env.REFRESH_TOKEN_EXPIRY);
 
@@ -137,6 +140,8 @@ export const authService = {
 
     const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
     const rawVerifyToken = generateSecureRandomToken(32);
+    const rawEmailOtp = input.sendEmailOtp ? String(crypto.randomInt(100000, 1000000)) : undefined;
+    const now = new Date();
 
     const user = await UserModel.create({
       fullName: input.fullName,
@@ -149,8 +154,17 @@ export const authService = {
       status: 'ACTIVE',
       authProviders: ['EMAIL'],
       emailVerificationTokenHash: hashToken(rawVerifyToken),
-      emailVerificationExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-      lastLoginAt: new Date(),
+      emailVerificationExpiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      ...(rawEmailOtp
+        ? {
+            emailOtpHash: hashToken(rawEmailOtp),
+            emailOtpExpiresAt: new Date(now.getTime() + 10 * 60 * 1000),
+            emailOtpAttempts: 0,
+            emailOtpLastSentAt: now,
+          }
+        : {}),
+      welcomeEmailSentAt: now,
+      lastLoginAt: now,
     });
 
     await subscriptionService.startEligibleTrialForUser(user._id.toString());
@@ -163,7 +177,7 @@ export const authService = {
       });
     }
 
-    // Dispatch verification email non-blockingly so registration works offline/without Brevo keys
+    // Dispatch verification, welcome benefits, and optional Email OTP non-blockingly
     void emailService
       .sendVerificationEmail({
         toEmail: normalizedEmail,
@@ -172,6 +186,28 @@ export const authService = {
         idempotencyKey: `verify-email:${user._id.toString()}`,
       })
       .catch(() => {});
+
+    void emailService
+      .sendWelcomeBenefitsEmail({
+        toEmail: normalizedEmail,
+        fullName: user.fullName,
+        roles: requestedRoles,
+        trialDays: 7,
+        idempotencyKey: `welcome-email:${user._id.toString()}`,
+      })
+      .catch(() => {});
+
+    if (rawEmailOtp) {
+      void emailService
+        .sendEmailOtpVerification({
+          toEmail: normalizedEmail,
+          fullName: user.fullName,
+          otpCode: rawEmailOtp,
+          expiresMinutes: 10,
+          idempotencyKey: `email-otp-init:${user._id.toString()}`,
+        })
+        .catch(() => {});
+    }
 
     const tokens = await issueTokenPair(user, 'USER', metadata);
 
@@ -416,21 +452,55 @@ export const authService = {
     return newTokens;
   },
 
-  async logout(userId: string, rawRefreshToken?: string): Promise<{ loggedOut: boolean }> {
+  async logout(
+    userId: string,
+    rawRefreshToken?: string,
+    pushToken?: string,
+    sessionFamily?: string,
+  ): Promise<{ loggedOut: boolean }> {
+    const now = new Date();
+    let targetFamily = sessionFamily;
     if (rawRefreshToken) {
-      await RefreshTokenModel.updateOne(
+      const revoked = await RefreshTokenModel.findOneAndUpdate(
         { userId, tokenHash: hashToken(rawRefreshToken), revokedAt: { $exists: false } },
-        { $set: { revokedAt: new Date(), revokedReason: 'USER_LOGOUT' } },
+        { $set: { revokedAt: now, revokedReason: 'USER_LOGOUT' } },
+        { new: true },
+      )
+        .select('tokenFamily')
+        .lean();
+      if (revoked?.tokenFamily) {
+        targetFamily = revoked.tokenFamily;
+      } else if (!targetFamily) {
+        const existing = await RefreshTokenModel.findOne({
+          userId,
+          tokenHash: hashToken(rawRefreshToken),
+        })
+          .select('tokenFamily')
+          .lean();
+        if (existing?.tokenFamily) targetFamily = existing.tokenFamily;
+      }
+    }
+    if (targetFamily) {
+      await RefreshTokenModel.updateMany(
+        { userId, tokenFamily: targetFamily, revokedAt: { $exists: false } },
+        { $set: { revokedAt: now, revokedReason: 'USER_LOGOUT' } },
       );
+    }
+    if (pushToken && pushToken.trim()) {
+      await notificationService.unregisterDeviceToken(userId, pushToken.trim()).catch(() => {});
     }
     return { loggedOut: true };
   },
 
   async logoutAllDevices(userId: string): Promise<{ revokedSessions: number }> {
-    const result = await RefreshTokenModel.updateMany(
-      { userId, revokedAt: { $exists: false } },
-      { $set: { revokedAt: new Date(), revokedReason: 'LOGOUT_ALL_DEVICES' } },
-    );
+    const [result] = await Promise.all([
+      RefreshTokenModel.updateMany(
+        { userId, revokedAt: { $exists: false } },
+        { $set: { revokedAt: new Date(), revokedReason: 'LOGOUT_ALL_DEVICES' } },
+      ),
+      UserModel.updateOne({ _id: userId }, { $set: { tokenValidAfter: new Date() } }),
+      notificationService.deactivateAllUserPushTokens(userId, 'LOGOUT_ALL_DEVICES').catch(() => {}),
+    ]);
     return { revokedSessions: result.modifiedCount };
   },
 
@@ -595,6 +665,148 @@ export const authService = {
       .catch(() => {});
 
     return { accepted: true, alreadyVerified: false };
+  },
+
+  async requestEmailOtp(
+    userId: string,
+  ): Promise<{
+    accepted: boolean;
+    alreadyVerified: boolean;
+    cooldownActive?: boolean;
+    expiresMinutes?: number;
+  }> {
+    const user = await UserModel.findById(userId).select('+emailOtpLastSentAt');
+    if (
+      !user ||
+      user.deletionRequestedAt ||
+      user.privacyAnonymizedAt ||
+      user.status === 'BLOCKED' ||
+      user.status === 'SUSPENDED'
+    ) {
+      throw new ForbiddenError('Account is ineligible for email OTP verification', 'FORBIDDEN');
+    }
+
+    if (user.isEmailVerified) {
+      return { accepted: true, alreadyVerified: true };
+    }
+
+    const now = new Date();
+    if (
+      user.emailOtpLastSentAt &&
+      now.getTime() - user.emailOtpLastSentAt.getTime() < 60_000
+    ) {
+      return { accepted: true, alreadyVerified: false, cooldownActive: true };
+    }
+
+    const previousLastSentAt = user.emailOtpLastSentAt;
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    user.emailOtpHash = hashToken(otpCode);
+    user.emailOtpExpiresAt = new Date(now.getTime() + 10 * 60 * 1000);
+    user.emailOtpAttempts = 0;
+    user.emailOtpLastSentAt = now;
+    await user.save();
+
+    try {
+      await emailService.sendEmailOtpVerification({
+        toEmail: user.email,
+        fullName: user.fullName,
+        otpCode,
+        expiresMinutes: 10,
+        idempotencyKey: `email-otp:${user._id.toString()}:${Math.floor(now.getTime() / 60_000)}`,
+      });
+    } catch {
+      // Roll back cooldown timestamp so a transient email outage never blocks user retries
+      user.emailOtpLastSentAt = previousLastSentAt;
+      await user.save().catch(() => {});
+      throw new AppError({
+        message: 'Unable to send your email verification code right now. Please try again shortly.',
+        statusCode: 503,
+        code: 'EMAIL_DELIVERY_FAILED',
+      });
+    }
+
+    return { accepted: true, alreadyVerified: false, expiresMinutes: 10 };
+  },
+
+  async verifyEmailOtp(userId: string, otp: string): Promise<{ verified: boolean }> {
+    const user = await UserModel.findById(userId).select(
+      '+emailOtpHash +emailOtpExpiresAt +emailOtpAttempts',
+    );
+    if (
+      !user ||
+      user.deletionRequestedAt ||
+      user.privacyAnonymizedAt ||
+      user.status === 'BLOCKED' ||
+      user.status === 'SUSPENDED'
+    ) {
+      throw new ForbiddenError('Account is ineligible for email OTP verification', 'FORBIDDEN');
+    }
+
+    if (user.isEmailVerified) {
+      return { verified: true };
+    }
+
+    if (!user.emailOtpHash || !user.emailOtpExpiresAt) {
+      throw new BadRequestError(
+        'No active email OTP was requested. Request a fresh 6-digit code.',
+        'EMAIL_OTP_NOT_REQUESTED',
+      );
+    }
+
+    if (user.emailOtpExpiresAt.getTime() <= Date.now()) {
+      user.emailOtpHash = undefined;
+      user.emailOtpExpiresAt = undefined;
+      user.emailOtpAttempts = 0;
+      await user.save();
+      throw new BadRequestError(
+        'This email OTP has expired. Request a new 6-digit code.',
+        'EMAIL_OTP_EXPIRED',
+      );
+    }
+
+    if ((user.emailOtpAttempts ?? 0) >= 5) {
+      user.emailOtpHash = undefined;
+      user.emailOtpExpiresAt = undefined;
+      await user.save();
+      throw new UnauthorizedError(
+        'Maximum verification attempts exceeded. Request a new 6-digit OTP.',
+        'EMAIL_OTP_LOCKED',
+      );
+    }
+
+    const expectedBuf = Buffer.from(user.emailOtpHash, 'hex');
+    const candidateBuf = Buffer.from(hashToken(otp.trim()), 'hex');
+    const matches =
+      expectedBuf.length === candidateBuf.length &&
+      crypto.timingSafeEqual(expectedBuf, candidateBuf);
+
+    if (!matches) {
+      const nextAttempts = (user.emailOtpAttempts ?? 0) + 1;
+      user.emailOtpAttempts = nextAttempts;
+      if (nextAttempts >= 5) {
+        user.emailOtpHash = undefined;
+        user.emailOtpExpiresAt = undefined;
+      }
+      await user.save();
+      throw new BadRequestError('Invalid 6-digit email OTP code.', 'INVALID_EMAIL_OTP');
+    }
+
+    user.isEmailVerified = true;
+    user.emailOtpHash = undefined;
+    user.emailOtpExpiresAt = undefined;
+    user.emailOtpAttempts = 0;
+    user.emailVerificationTokenHash = undefined;
+    user.emailVerificationExpiresAt = undefined;
+    await user.save();
+
+    await rewardReferralService
+      .qualifyReferralIfEligible({
+        referredUserId: user._id.toString(),
+        qualifyingActivitySummary: 'Account email verified via OTP',
+      })
+      .catch(() => {});
+
+    return { verified: true };
   },
 
   async setupAdminMfa(adminUserId: string): Promise<{

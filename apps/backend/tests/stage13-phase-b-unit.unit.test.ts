@@ -23,7 +23,9 @@ describe('Stage 13 Phase B: Reels Feed Architecture & Recommendation Scoring (Un
     expect(homeSource).toContain('itemVisiblePercentThreshold: 80');
     expect(homeSource).toContain('mode="reel"');
     expect(homeSource).toContain('isMuted={feedMuted}');
-    expect(homeSource).toContain('isActive={isScreenFocused && isAppActive && item.id === activeVideoId}');
+    expect(homeSource).toMatch(
+      /isActive=\{\s*isScreenFocused\s*&&\s*isAppActive\s*&&\s*!storyViewerOpen\s*&&\s*!drawerOpen\s*&&\s*item\.id === activeVideoId/,
+    );
 
     // VideoFeedCard preserves card mode default, resets subtitle/dubbed state on video.id change, and positions overlays
     expect(cardSource).toContain("mode = 'card'");

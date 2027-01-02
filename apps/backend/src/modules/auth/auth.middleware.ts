@@ -39,6 +39,14 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
       return next(new ForbiddenError(`Account is ${user.status.toLowerCase()}`, 'ACCOUNT_RESTRICTED'));
     }
 
+    if (
+      decoded.iat !== undefined &&
+      user.tokenValidAfter &&
+      decoded.iat < Math.floor(user.tokenValidAfter.getTime() / 1000)
+    ) {
+      return next(new UnauthorizedError('Session has been revoked', 'TOKEN_REVOKED'));
+    }
+
     const permissions = await roleService.resolvePermissionsForRoles(user.roles);
 
     req.auth = {
@@ -48,6 +56,7 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
       activeRole: user.activeRole,
       permissions,
       scope: decoded.scope,
+      ...(decoded.sid ? { sessionFamily: decoded.sid } : {}),
     };
 
     next();

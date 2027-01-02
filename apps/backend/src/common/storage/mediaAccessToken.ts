@@ -5,6 +5,8 @@ export interface LocalMediaTokenPayload {
   key: string;
   uid?: string;
   scope?: 'USER' | 'ADMIN';
+  sid?: string;
+  iat: number;
   exp: number;
 }
 
@@ -16,13 +18,17 @@ export function signLocalMediaToken(params: {
   key: string;
   uid?: string;
   scope?: 'USER' | 'ADMIN';
+  sid?: string;
   expiresInSeconds?: number;
 }): string {
+  const nowSec = Math.floor(Date.now() / 1000);
   const payload: LocalMediaTokenPayload = {
     key: params.key,
     ...(params.uid ? { uid: params.uid } : {}),
     ...(params.scope ? { scope: params.scope } : {}),
-    exp: Math.floor(Date.now() / 1000) + (params.expiresInSeconds ?? 1800),
+    ...(params.sid ? { sid: params.sid } : {}),
+    iat: nowSec,
+    exp: nowSec + (params.expiresInSeconds ?? 1800),
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = crypto
@@ -77,7 +83,8 @@ export function verifyLocalMediaToken(
 export function appendLocalMediaTokenIfNeeded(
   url: string | undefined,
   storageKey: string | undefined,
-  viewer?: { userId?: string; scope?: 'USER' | 'ADMIN' },
+  viewer?: { userId?: string; scope?: 'USER' | 'ADMIN'; sid?: string },
+  expiresInSeconds?: number,
 ): string | undefined {
   if (!url || !storageKey) return url;
   if (!url.includes('/media/')) return url;
@@ -86,7 +93,8 @@ export function appendLocalMediaTokenIfNeeded(
     key: storageKey,
     uid: viewer?.userId,
     scope: viewer?.scope,
-    expiresInSeconds: 3600,
+    sid: viewer?.sid,
+    expiresInSeconds: expiresInSeconds ?? 1800,
   });
   return `${cleanUrl}?token=${encodeURIComponent(token)}`;
 }

@@ -20,8 +20,10 @@ import {
   LanguagePreferenceItem,
   SubtitleCue,
   TRANSLATION_LANGUAGE_CODES,
+  TranslationJobItem,
   TranslationLanguageCode,
   VideoItem,
+  VideoTranslationOverviewResponse,
   toTranslationLanguageCode,
 } from '@vyonex/shared-types';
 import { formatCompactCount, getRoleLabel } from '@vyonex/shared-utils';
@@ -133,10 +135,21 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
   const [fullScreenOpen, setFullScreenOpen] = useState(false);
   const [enquiryOpen, setEnquiryOpen] = useState(false);
 
-  // Multilingual Subtitles & Dubbed Audio state (Phase 6B)
+  // Multilingual Subtitles & Dubbed Audio state (Phase 6B + Stage 15)
   const [langModalOpen, setLangModalOpen] = useState(false);
   const [langBusy, setLangBusy] = useState(false);
   const [langStatusMsg, setLangStatusMsg] = useState<string | null>(null);
+  const [translationStage, setTranslationStage] = useState<
+    'ORIGINAL' | 'REQUESTED' | 'PROCESSING' | 'READY' | 'UNAVAILABLE'
+  >('ORIGINAL');
+  const [liveSubLangs, setLiveSubLangs] = useState<TranslationLanguageCode[]>(
+    (video.availableSubtitleLanguages ?? []) as TranslationLanguageCode[],
+  );
+  const [liveAudioLangs, setLiveAudioLangs] = useState<TranslationLanguageCode[]>(
+    (video.availableAudioLanguages ?? []) as TranslationLanguageCode[],
+  );
+  const [translationOverview, setTranslationOverview] =
+    useState<VideoTranslationOverviewResponse | null>(null);
   const [preferredDefaultSub, setPreferredDefaultSub] = useState<TranslationLanguageCode | null>(null);
   const [activeSubLang, setActiveSubLang] = useState<'OFF' | 'ORIGINAL' | TranslationLanguageCode>('OFF');
   const [activeAudioLang, setActiveAudioLang] = useState<'ORIGINAL' | TranslationLanguageCode>('ORIGINAL');
@@ -183,7 +196,62 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
     };
   }, []);
 
-  const selectSubtitleLanguage = async (choice: 'OFF' | 'ORIGINAL' | TranslationLanguageCode) => {
+  useEffect(() => {
+    setLiveSubLangs((video.availableSubtitleLanguages ?? []) as TranslationLanguageCode[]);
+    setLiveAudioLangs((video.availableAudioLanguages ?? []) as TranslationLanguageCode[]);
+    setTranslationOverview(null);
+    setTranslationStage('ORIGINAL');
+  }, [video.id, video.availableSubtitleLanguages, video.availableAudioLanguages]);
+
+  const refreshTranslationOverview = async (): Promise<VideoTranslationOverviewResponse | null> => {
+    try {
+      const res = await userApi.videoTranslations.getVideoTranslations(video.id);
+      const ov = res.data;
+      setTranslationOverview(ov);
+
+      const readySubCodes = ov.translations
+        .filter((t) => t.status === 'READY' && !t.isDisabledByAdmin && t.hasSubtitles)
+        .map((t) => t.targetLanguageCode);
+      const readyAudioCodes = ov.translations
+        .filter(
+          (t) =>
+            t.status === 'READY' &&
+            !t.isDisabledByAdmin &&
+            t.hasDubbedAudio &&
+            Boolean(t.dubbedAudioUrl),
+        )
+        .map((t) => t.targetLanguageCode);
+
+      const mergedSubs = Array.from(
+        new Set<TranslationLanguageCode>([
+          ...((video.availableSubtitleLanguages ?? []) as TranslationLanguageCode[]),
+          ...(ov.transcript && ov.transcript.segments.length > 0 && ov.originalLanguageCode
+            ? [ov.originalLanguageCode]
+            : []),
+          ...readySubCodes,
+        ]),
+      );
+      setLiveSubLangs(mergedSubs);
+      setLiveAudioLangs(readyAudioCodes);
+      return ov;
+    } catch {
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    if (!isActive || !langModalOpen) return;
+    void refreshTranslationOverview();
+    const timer = setInterval(() => {
+      void refreshTranslationOverview();
+    }, 4500);
+    return () => clearInterval(timer);
+  }, [isActive, langModalOpen, video.id]);
+
+  const selectSubtitleLanguage = async (
+    choice: 'OFF' | 'ORIGINAL' | TranslationLanguageCode,
+    overrideAvailable?: TranslationLanguageCode[],
+  ) => {
     setActiveSubLang(choice);
     setLangStatusMsg(null);
     if (choice === 'OFF') {
@@ -192,7 +260,7 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
       setLangStatusMsg('Subtitles turned off.');
       return;
     }
-    const available = video.availableSubtitleLanguages ?? [];
+    const available = overrideAvailable ?? liveSubLangs;
     const origCode = toTranslationLanguageCode(video.originalLanguage, 'EN');
     const code = choice === 'ORIGINAL'
       ? (available.includes(origCode) ? origCode : available[0])
@@ -200,6 +268,7 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
     if (!code) {
       setSubCues([]);
       setActiveSubLang('OFF');
+      setTranslationStage('ORIGINAL');
       setLangStatusMsg(`No subtitle cues available for ${video.originalLanguage} yet.`);
       return;
     }
@@ -213,14 +282,27 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
       setSubCues(res.data.cues);
       setSubRtl(res.data.rtl);
       setSubAiLabel(res.data.aiGeneratedLabel);
-      setLangStatusMsg(`Subtitles active: ${code} (${res.data.cues.length} cues loaded).`);
+      setTranslationStage('READY');
+      setLangStatusMsg(
+        liveAudioLangs.includes(code)
+          ? `Translation ready: ${code} subtitles active (${res.data.cues.length} cues). Dubbed ${code} audio is also available below.`
+          : `Translation ready: ${code} subtitles active (${res.data.cues.length} cues). Audio remains Original (${video.originalLanguage}).`,
+      );
     } catch {
       setSubCues([]);
+      setActiveSubLang('OFF');
+      setTranslationStage('UNAVAILABLE');
       setLangStatusMsg(`No subtitle cues available for ${code} yet.`);
     } finally {
       setLangBusy(false);
     }
   };
+
+  const findRelevantJobForLang = (
+    jobs: TranslationJobItem[],
+    code: TranslationLanguageCode,
+  ): TranslationJobItem | undefined =>
+    jobs.find((j) => j.targetSubtitleLanguages.includes(code));
 
   const setDefaultViewingLanguage = async (code: TranslationLanguageCode) => {
     setLangBusy(true);
@@ -233,14 +315,81 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
       });
       cachedViewerPrefs = res.data;
       setPreferredDefaultSub(code);
-      if ((video.availableSubtitleLanguages ?? []).includes(code)) {
-        await selectSubtitleLanguage(code);
-      } else {
+
+      const origCode = toTranslationLanguageCode(video.originalLanguage, 'EN');
+      const overview = await refreshTranslationOverview();
+      const readySubs = overview
+        ? overview.translations
+            .filter((t) => t.status === 'READY' && !t.isDisabledByAdmin && t.hasSubtitles)
+            .map((t) => t.targetLanguageCode)
+        : liveSubLangs;
+
+      if (readySubs.includes(code) || liveSubLangs.includes(code)) {
+        await selectSubtitleLanguage(code, Array.from(new Set([...liveSubLangs, ...readySubs])));
+        return;
+      }
+
+      if (code === origCode) {
+        setSubCues([]);
+        setActiveSubLang('OFF');
+        setTranslationStage('ORIGINAL');
         setLangStatusMsg(
-          `Preferred viewing language updated to ${code}. This video currently has Original (${video.originalLanguage}) audio only.`,
+          `Preferred language updated to ${code}. Playing Original (${video.originalLanguage}) audio.`,
+        );
+        return;
+      }
+
+      const existingJob = overview ? findRelevantJobForLang(overview.jobs, code) : undefined;
+      if (existingJob && ['QUEUED', 'AUDIO_EXTRACTING', 'LANGUAGE_DETECTING', 'TRANSCRIBING', 'TRANSLATING', 'GENERATING_SUBTITLES', 'GENERATING_AUDIO', 'VALIDATING'].includes(existingJob.status)) {
+        setTranslationStage(existingJob.status === 'QUEUED' ? 'REQUESTED' : 'PROCESSING');
+        setLangStatusMsg(
+          `Translation ${existingJob.status === 'QUEUED' ? 'requested' : 'processing'} for ${code} (${existingJob.progressPercent}% · ${existingJob.currentStepLabel}). Playing Original (${video.originalLanguage}) meanwhile.`,
+        );
+        return;
+      }
+
+      if (overview && overview.providerConfigured === false) {
+        setTranslationStage('UNAVAILABLE');
+        setLangStatusMsg(
+          `Preference saved (${code}). Translation unavailable: ${overview.providerStatusReason || 'Translation provider is not configured on the server.'} Playing Original (${video.originalLanguage}) audio.`,
+        );
+        return;
+      }
+
+      try {
+        const reqRes = await userApi.videoTranslations.requestViewerTranslation(video.id, code);
+        if (reqRes.data.outcome === 'ALREADY_READY') {
+          const fresh = await refreshTranslationOverview();
+          const refreshedSubs =
+            fresh?.translations
+              .filter((t) => t.status === 'READY' && !t.isDisabledByAdmin && t.hasSubtitles)
+              .map((t) => t.targetLanguageCode) ?? [];
+          await selectSubtitleLanguage(code, Array.from(new Set([...liveSubLangs, ...refreshedSubs])));
+        } else if (reqRes.data.outcome === 'ORIGINAL_LANGUAGE') {
+          setTranslationStage('ORIGINAL');
+          setLangStatusMsg(`Playing Original (${video.originalLanguage}) audio.`);
+        } else {
+          const job = reqRes.data.job;
+          setTranslationStage(job?.status === 'QUEUED' ? 'REQUESTED' : 'PROCESSING');
+          setLangStatusMsg(
+            reqRes.data.outcome === 'QUEUED'
+              ? `Translation requested for ${code}. Subtitles will appear automatically once processing finishes.`
+              : `Translation processing for ${code} (${job?.progressPercent ?? 0}% · ${job?.currentStepLabel ?? 'In progress'}).`,
+          );
+          await refreshTranslationOverview();
+        }
+      } catch (reqErr) {
+        setTranslationStage('UNAVAILABLE');
+        const msg =
+          reqErr instanceof Error
+            ? reqErr.message
+            : `Unable to start ${code} translation right now.`;
+        setLangStatusMsg(
+          `Preference saved (${code}). Translation unavailable: ${msg}. Audio remains Original (${video.originalLanguage}).`,
         );
       }
     } catch (err) {
+      setTranslationStage('UNAVAILABLE');
       setLangStatusMsg(err instanceof Error ? err.message : 'Unable to save preferred language.');
     } finally {
       setLangBusy(false);
@@ -255,7 +404,15 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
     setActiveAudioLang(choice);
     setLangStatusMsg(null);
     if (choice === 'ORIGINAL') {
+      setTranslationStage(activeSubLang === 'OFF' ? 'ORIGINAL' : 'READY');
       setLangStatusMsg(`Switched to Original (${video.originalLanguage}) audio.`);
+      return;
+    }
+    if (!liveAudioLangs.includes(choice)) {
+      setActiveAudioLang('ORIGINAL');
+      setLangStatusMsg(
+        `Dubbed ${choice} audio is not available yet. Playing Original (${video.originalLanguage}) audio.`,
+      );
       return;
     }
 
@@ -271,10 +428,11 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
         },
       );
       dubbedSoundRef.current = sound;
+      setTranslationStage('READY');
       setLangStatusMsg(`Playing ${choice} AI dubbed audio track.`);
     } catch {
       setActiveAudioLang('ORIGINAL');
-      setLangStatusMsg(`Dubbed ${choice} audio unavailable; reverted to Original.`);
+      setLangStatusMsg(`Dubbed ${choice} audio unavailable; reverted to Original (${video.originalLanguage}).`);
     } finally {
       setLangBusy(false);
     }
@@ -283,8 +441,8 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
   // Enable valid subtitles by default and apply viewer language preferences unless overridden
   useEffect(() => {
     if (!isActive || userOverrodeLangRef.current) return;
-    const availSubs = (video.availableSubtitleLanguages ?? []) as TranslationLanguageCode[];
-    const availAudio = (video.availableAudioLanguages ?? []) as TranslationLanguageCode[];
+    const availSubs = liveSubLangs;
+    const availAudio = liveAudioLangs;
     const origCode = toTranslationLanguageCode(video.originalLanguage, 'EN');
     if (availSubs.length === 0 && availAudio.length === 0) return;
 
@@ -323,7 +481,7 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
         void selectAudioLanguage(prefs.preferredAudioLanguage);
       }
     });
-  }, [isActive, video.id]);
+  }, [isActive, video.id, liveSubLangs, liveAudioLangs]);
 
   const renderSubtitleOverlay = (fullscreen = false, reelLayout = false) => {
     const activeCue =
@@ -959,11 +1117,19 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
             </View>
 
             <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textSecondary, marginTop: 10 }}>
-              Video Subtitles
+              Video Subtitles ({translationStage === 'ORIGINAL'
+                ? 'Original audio'
+                : translationStage === 'REQUESTED'
+                ? 'Translation requested'
+                : translationStage === 'PROCESSING'
+                ? 'Translation processing'
+                : translationStage === 'READY'
+                ? 'Translation ready'
+                : 'Translation unavailable / failed'})
             </Text>
-            {(video.availableSubtitleLanguages ?? []).length > 0 ? (
+            {liveSubLangs.length > 0 ? (
               <View style={styles.langChipWrap}>
-                {(['OFF', ...((video.availableSubtitleLanguages ?? []) as TranslationLanguageCode[])] as const).map(
+                {(['OFF', ...liveSubLangs] as const).map(
                   (opt) => {
                     const selected = activeSubLang === opt;
                     const originalCode = toTranslationLanguageCode(video.originalLanguage, 'EN');
@@ -1002,6 +1168,7 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
             <View style={styles.langChipWrap}>
               {TRANSLATION_LANGUAGE_CODES.map((code) => {
                 const selected = preferredDefaultSub === code || activeSubLang === code;
+                const readyMark = liveSubLangs.includes(code);
                 return (
                   <TouchableOpacity
                     key={`pref-${code}`}
@@ -1018,21 +1185,50 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
                     ]}
                   >
                     <Text style={{ fontSize: 12, fontWeight: '700', color: selected ? '#FFF' : theme.textPrimary }}>
-                      {code}
+                      {readyMark ? `${code} ✓` : code}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
 
+            {translationOverview && translationOverview.jobs.length > 0 && (
+              <View style={{ marginTop: 10, gap: 4 }}>
+                {translationOverview.jobs.slice(0, 2).map((j) => (
+                  <Text
+                    key={j.id}
+                    style={{
+                      fontSize: 11,
+                      color:
+                        j.status === 'FAILED'
+                          ? theme.danger
+                          : j.status === 'COMPLETED'
+                          ? theme.success
+                          : theme.textSecondary,
+                    }}
+                  >
+                    {j.targetSubtitleLanguages.join(', ')}: {j.status} ({j.progressPercent}%) —{' '}
+                    {j.errorMessage || j.currentStepLabel}
+                  </Text>
+                ))}
+              </View>
+            )}
+
             {langBusy && (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 }}>
                 <ActivityIndicator size="small" color={theme.secondary} />
-                <Text style={{ fontSize: 12, color: theme.textSecondary }}>Updating language...</Text>
+                <Text style={{ fontSize: 12, color: theme.textSecondary }}>Checking &amp; updating language...</Text>
               </View>
             )}
             {langStatusMsg && (
-              <Text style={{ fontSize: 12, fontWeight: '600', color: theme.secondary, marginTop: 10 }}>
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: '600',
+                  color: translationStage === 'UNAVAILABLE' ? theme.danger : theme.secondary,
+                  marginTop: 10,
+                }}
+              >
                 {langStatusMsg}
               </Text>
             )}
@@ -1041,7 +1237,7 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
               Audio Track
             </Text>
             <View style={styles.langChipWrap}>
-              {(['ORIGINAL', ...((video.availableAudioLanguages ?? []) as TranslationLanguageCode[])] as const).map(
+              {(['ORIGINAL', ...liveAudioLangs] as const).map(
                 (opt) => {
                   const selected = activeAudioLang === opt;
                   return (
@@ -1097,6 +1293,15 @@ export const VideoFeedCard: React.FC<VideoFeedCardProps> = ({
         onRequestClose={() => setFullScreenOpen(false)}
       >
         <View style={styles.fullScreenContainer}>
+          <TouchableOpacity
+            onPress={() => {
+              setFullScreenOpen(false);
+              setLangModalOpen(true);
+            }}
+            style={[styles.fullCloseBtn, { right: 64 }]}
+          >
+            <Ionicons name="language-outline" size={22} color="#FFFFFF" />
+          </TouchableOpacity>
           <TouchableOpacity
             onPress={() => setFullScreenOpen(false)}
             style={styles.fullCloseBtn}

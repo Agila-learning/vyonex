@@ -314,6 +314,8 @@ export interface CreateSubscriptionCheckoutResult {
   razorpayKeyId: string;
   razorpaySubscriptionId: string;
   razorpayMode: 'test' | 'live';
+  checkoutUrl?: string;
+  replacedPreviousCheckout?: boolean;
   firstChargeAt?: string;
   firstChargeAmountPaise: number;
   authorizationDisclosure: string;

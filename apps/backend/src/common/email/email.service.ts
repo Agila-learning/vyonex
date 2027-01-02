@@ -171,4 +171,125 @@ export const emailService = {
       textContent: `${params.eventTitle}: ${params.eventSummary}`,
     });
   },
+
+  async sendWelcomeBenefitsEmail(params: {
+    toEmail: string;
+    fullName: string;
+    roles: string[];
+    trialDays?: number;
+    idempotencyKey?: string;
+  }): Promise<EmailDeliveryResult> {
+    const safeName = escapeHtml(params.fullName.trim() || 'Business Member');
+    const trialDays = params.trialDays ?? 7;
+    const roleSummary = escapeHtml(params.roles.join(', ') || 'Member');
+    return this.sendTransactionalEmail({
+      templateType: 'AUTH_WELCOME',
+      to: { email: params.toEmail, name: params.fullName },
+      subject: 'Welcome to FIC VYONEX — Your 7-Day Premium Trial & Benefits',
+      tags: ['auth', 'welcome'],
+      idempotencyKey: params.idempotencyKey,
+      htmlContent: `<div style="font-family:Inter,Arial,sans-serif;color:#172033;max-width:580px;line-height:1.55">
+        <h2 style="color:#14213D">Welcome to FIC VYONEX, ${safeName}!</h2>
+        <p>Thank you for registering as <strong>${roleSummary}</strong>. Your <strong>${trialDays}-day FIC VYONEX Premium free trial</strong> is active so you can explore the full business ecosystem right away:</p>
+        <ul style="padding-left:20px;color:#334155">
+          <li><strong>Business Reels &amp; Stories:</strong> Share pitch videos, interactive 24-hour Stories, and curated Profile Highlights.</li>
+          <li><strong>11-Language AI Dubbing &amp; Subtitles:</strong> Reach buyers and collaborators across Indian and global languages.</li>
+          <li><strong>Projects, Leads CRM &amp; Sponsorships:</strong> Post or apply to verified freelance projects, brand deals, and direct business enquiries.</li>
+          <li><strong>Role Verification &amp; Loyalty Rewards:</strong> Earn points, unlock Metallic tiers, enter Travel Experiences, and scratch reward cards.</li>
+        </ul>
+        <p style="font-size:12px;color:#64748B">Where Ideas Meet Opportunities &bull; FIC VYONEX</p>
+      </div>`,
+      textContent: `Welcome to FIC VYONEX, ${params.fullName}! Your ${trialDays}-day Premium trial is now active. Explore Business Reels & Stories, 11-Language AI Translation, Projects & Sponsorships, Role Verification badges, and Loyalty Rewards.`,
+    });
+  },
+
+  async sendEmailOtpVerification(params: {
+    toEmail: string;
+    fullName: string;
+    otpCode: string;
+    expiresMinutes?: number;
+    idempotencyKey?: string;
+  }): Promise<EmailDeliveryResult> {
+    const safeName = escapeHtml(params.fullName.trim() || 'Member');
+    const mins = params.expiresMinutes ?? 10;
+    return this.sendTransactionalEmail({
+      templateType: 'AUTH_EMAIL_OTP',
+      to: { email: params.toEmail, name: params.fullName },
+      subject: `${params.otpCode} is your FIC VYONEX verification code`,
+      tags: ['auth', 'email-otp'],
+      idempotencyKey: params.idempotencyKey,
+      htmlContent: `<div style="font-family:Inter,Arial,sans-serif;color:#172033;max-width:540px">
+        <h2 style="color:#14213D">Confirm Your Email with OTP</h2>
+        <p>Hello ${safeName}, enter this 6-digit verification code in the FIC VYONEX app within ${mins} minutes:</p>
+        <div style="margin:16px 0;padding:14px 20px;background:#F4F7FC;border:1px solid #CBD5E1;border-radius:10px;font-family:monospace;font-size:28px;font-weight:800;letter-spacing:6px;text-align:center;color:#14213D">${escapeHtml(params.otpCode)}</div>
+        <p style="font-size:12px;color:#64748B">Never share this code with anyone. You may also verify anytime via Profile &rarr; Verify Email.</p>
+      </div>`,
+      textContent: `Your FIC VYONEX 6-digit email verification code is ${params.otpCode}. Valid for ${mins} minutes.`,
+    });
+  },
+
+  async sendSubscriptionInvoiceEmail(params: {
+    toEmail: string;
+    customerName: string;
+    invoiceNumber: string;
+    planName: string;
+    subtotalPaise: number;
+    taxPercent: number;
+    taxAmountPaise: number;
+    totalAmountPaise: number;
+    currency: string;
+    paymentReference: string;
+    issuedAt: Date;
+    billingPeriodEnd?: Date;
+    idempotencyKey?: string;
+  }): Promise<EmailDeliveryResult> {
+    const fmt = (paise: number) => `${params.currency} ${(paise / 100).toFixed(2)}`;
+    const nextValidText = params.billingPeriodEnd
+      ? params.billingPeriodEnd.toUTCString()
+      : 'Active current cycle';
+    return this.sendTransactionalEmail({
+      templateType: 'SUBSCRIPTION_INVOICE',
+      to: { email: params.toEmail, name: params.customerName },
+      subject: `FIC VYONEX Payment Receipt & Invoice ${params.invoiceNumber}`,
+      tags: ['subscription', 'invoice'],
+      idempotencyKey: params.idempotencyKey,
+      htmlContent: `<div style="font-family:Inter,Arial,sans-serif;color:#172033;max-width:580px;line-height:1.5">
+        <h2 style="color:#14213D">Payment Confirmed — Tax Invoice / Receipt</h2>
+        <p>Hello ${escapeHtml(params.customerName)}, thank you for your <strong>${escapeHtml(params.planName)}</strong> payment.</p>
+        <table style="width:100%;border-collapse:collapse;margin:14px 0;font-size:13px">
+          <tr><td style="padding:6px 0;color:#64748B">Invoice Number</td><td style="text-align:right;font-weight:700">${escapeHtml(params.invoiceNumber)}</td></tr>
+          <tr><td style="padding:6px 0;color:#64748B">Payment Reference</td><td style="text-align:right;font-family:monospace">${escapeHtml(params.paymentReference)}</td></tr>
+          <tr><td style="padding:6px 0;color:#64748B">Issued Date</td><td style="text-align:right">${escapeHtml(params.issuedAt.toUTCString())}</td></tr>
+          <tr><td style="padding:6px 0;color:#64748B">Valid Through</td><td style="text-align:right">${escapeHtml(nextValidText)}</td></tr>
+          <tr><td style="padding:6px 0;color:#64748B">Subtotal</td><td style="text-align:right">${escapeHtml(fmt(params.subtotalPaise))}</td></tr>
+          <tr><td style="padding:6px 0;color:#64748B">Tax (${params.taxPercent}%)</td><td style="text-align:right">${escapeHtml(fmt(params.taxAmountPaise))}</td></tr>
+          <tr style="border-top:1px solid #E2E8F0"><td style="padding:8px 0;font-weight:800">Total Paid</td><td style="text-align:right;font-weight:800;color:#14213D">${escapeHtml(fmt(params.totalAmountPaise))}</td></tr>
+        </table>
+        <p style="font-size:12px;color:#64748B">You can download the official PDF invoice anytime inside FIC VYONEX &rarr; Membership &rarr; Invoices (PDF).</p>
+      </div>`,
+      textContent: `FIC VYONEX Invoice ${params.invoiceNumber} confirmed for ${params.planName}. Total Paid: ${fmt(params.totalAmountPaise)} (Ref: ${params.paymentReference}). Valid through: ${nextValidText}.`,
+    });
+  },
+
+  async sendBillingReminderEmail(params: {
+    toEmail: string;
+    fullName: string;
+    title: string;
+    summary: string;
+    idempotencyKey?: string;
+  }): Promise<EmailDeliveryResult> {
+    return this.sendTransactionalEmail({
+      templateType: 'SUBSCRIPTION_REMINDER',
+      to: { email: params.toEmail, name: params.fullName },
+      subject: `FIC VYONEX Membership: ${params.title}`,
+      tags: ['subscription', 'reminder'],
+      idempotencyKey: params.idempotencyKey,
+      htmlContent: `<div style="font-family:Inter,Arial,sans-serif;color:#172033;max-width:560px">
+        <h2 style="color:#14213D">${escapeHtml(params.title)}</h2>
+        <p>${escapeHtml(params.summary)}</p>
+        <p style="font-size:12px;color:#64748B">Manage your plan &amp; AutoPay mandate inside the Membership Hub in FIC VYONEX.</p>
+      </div>`,
+      textContent: `${params.title}: ${params.summary}`,
+    });
+  },
 };

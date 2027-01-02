@@ -6,8 +6,12 @@ import { sendMessageSchema } from '@vyonex/validation';
 import { getEnv } from '../../config/env';
 import { logger } from '../../config/logger';
 import { AccessTokenPayload } from '../auth/auth.types';
+import { FollowModel } from '../interactions/follow.model';
+import { UserBlockModel } from '../interactions/userBlock.model';
+import { buildConnectionPairKey, ConnectionModel } from '../network/connection.model';
+import { ProfileModel } from '../profiles/profile.model';
 import { UserModel } from '../users/user.model';
-import { UserPresenceModel } from './models/userPresence.model';
+import { UserPresenceDocument, UserPresenceModel } from './models/userPresence.model';
 import { messagingService, toPresenceDTO } from './messaging.service';
 import { setSocketServer } from './socketBus';
 
@@ -34,6 +38,98 @@ function createSocketRateLimiter(maxEvents = 25, windowMs = 10000) {
     buckets.set(socketId, recent);
     return true;
   };
+}
+
+async function emitAuthorizedPresenceUpdate(
+  io: SocketIOServer,
+  subjectUserId: string,
+  presence: UserPresenceDocument,
+  profileOverride?: {
+    privacy?: { profileVisibility?: string; showAvailability?: boolean };
+    statusMessage?: string;
+    statusEmoji?: string;
+    statusExpiresAt?: Date;
+  } | null,
+): Promise<void> {
+  const prof =
+    profileOverride !== undefined
+      ? profileOverride
+      : await ProfileModel.findOne({ userId: subjectUserId })
+          .select('privacy statusMessage statusEmoji statusExpiresAt')
+          .lean();
+
+  const dto = toPresenceDTO(presence, subjectUserId, prof ?? undefined);
+  const vis = prof?.privacy?.profileVisibility ?? 'PUBLIC';
+  const showAvailability =
+    prof?.privacy?.showAvailability !== false && presence.showOnlineStatus !== false;
+
+  const selfRoom = `user:${subjectUserId}`;
+  if (!showAvailability || vis === 'PRIVATE') {
+    io.to(selfRoom).emit(SOCKET_EVENTS.PRESENCE_UPDATE, dto);
+    return;
+  }
+
+  const viewerSet = new Set<string>();
+  for (const s of io.sockets.sockets.values()) {
+    const uid = (s.data as { auth?: SocketAuthData } | undefined)?.auth?.userId;
+    if (uid && uid !== subjectUserId) {
+      viewerSet.add(uid);
+    }
+  }
+  const viewerIds = Array.from(viewerSet);
+  if (viewerIds.length === 0) {
+    io.to(selfRoom).emit(SOCKET_EVENTS.PRESENCE_UPDATE, dto);
+    return;
+  }
+
+  const blockDocs = await UserBlockModel.find({
+    $or: [
+      { blockerId: subjectUserId, blockedId: { $in: viewerIds } },
+      { blockerId: { $in: viewerIds }, blockedId: subjectUserId },
+    ],
+  })
+    .select('blockerId blockedId')
+    .lean();
+
+  const blockedSet = new Set<string>();
+  for (const b of blockDocs) {
+    const b1 = b.blockerId.toString();
+    const b2 = b.blockedId.toString();
+    blockedSet.add(b1 === subjectUserId ? b2 : b1);
+  }
+
+  const unblockedViewerIds = viewerIds.filter((id) => !blockedSet.has(id));
+  let authorizedViewerIds: string[] = [];
+
+  if (unblockedViewerIds.length > 0) {
+    if (vis === 'PUBLIC') {
+      authorizedViewerIds = unblockedViewerIds;
+    } else if (vis === 'FOLLOWERS_ONLY') {
+      const followers = await FollowModel.find({
+        followingId: subjectUserId,
+        followerId: { $in: unblockedViewerIds },
+      })
+        .select('followerId')
+        .lean();
+      authorizedViewerIds = followers.map((f) => f.followerId.toString());
+    } else if (vis === 'CONNECTIONS_ONLY') {
+      const pairToViewer = new Map<string, string>();
+      for (const vid of unblockedViewerIds) {
+        pairToViewer.set(buildConnectionPairKey(subjectUserId, vid), vid);
+      }
+      const conns = await ConnectionModel.find({
+        pairKey: { $in: Array.from(pairToViewer.keys()) },
+      })
+        .select('pairKey')
+        .lean();
+      authorizedViewerIds = conns
+        .map((c) => pairToViewer.get(c.pairKey))
+        .filter((id): id is string => Boolean(id));
+    }
+  }
+
+  const targetRooms = [selfRoom, ...authorizedViewerIds.map((vid) => `user:${vid}`)];
+  io.to(targetRooms).emit(SOCKET_EVENTS.PRESENCE_UPDATE, dto);
 }
 
 export function initializeSocketServer(httpServer: http.Server): SocketIOServer {
@@ -104,15 +200,33 @@ export function initializeSocketServer(httpServer: http.Server): SocketIOServer 
 
     void (async () => {
       try {
-        const presence = await UserPresenceModel.findOneAndUpdate(
-          { userId },
-          {
-            $inc: { activeSocketCount: 1 },
-            $set: { isOnline: true, availability: 'AVAILABLE', lastSeenAt: new Date() },
-          },
-          { upsert: true, new: true },
-        );
-        io.emit(SOCKET_EVENTS.PRESENCE_UPDATE, toPresenceDTO(presence, userId));
+        const existing = await UserPresenceModel.findOne({ userId })
+          .select('availability dndUntil')
+          .lean();
+        const keepManualAvailability =
+          existing?.availability === 'BUSY' ||
+          existing?.availability === 'ON_LEAVE' ||
+          (existing?.availability === 'DO_NOT_DISTURB' &&
+            (!existing.dndUntil || existing.dndUntil.getTime() > Date.now()));
+
+        const [presence, prof] = await Promise.all([
+          UserPresenceModel.findOneAndUpdate(
+            { userId },
+            {
+              $inc: { activeSocketCount: 1 },
+              $set: {
+                isOnline: true,
+                lastSeenAt: new Date(),
+                ...(keepManualAvailability ? {} : { availability: 'AVAILABLE', dndUntil: null }),
+              },
+            },
+            { upsert: true, new: true },
+          ),
+          ProfileModel.findOne({ userId })
+            .select('privacy statusMessage statusEmoji statusExpiresAt')
+            .lean(),
+        ]);
+        await emitAuthorizedPresenceUpdate(io, userId, presence, prof ?? null);
       } catch (err) {
         logger.warn('Failed to update presence on connect', {
           userId,
@@ -293,7 +407,7 @@ export function initializeSocketServer(httpServer: http.Server): SocketIOServer 
             updated.activeConversationId = null;
             updated.lastSeenAt = new Date();
             await updated.save();
-            io.emit(SOCKET_EVENTS.PRESENCE_UPDATE, toPresenceDTO(updated, userId));
+            await emitAuthorizedPresenceUpdate(io, userId, updated);
           }
         } catch {
           // Ignore disconnect cleanup errors during shutdown

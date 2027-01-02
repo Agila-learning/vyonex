@@ -1,8 +1,16 @@
 import { App as FirebaseApp, cert, getApps, initializeApp } from 'firebase-admin/app';
 import { BatchResponse, getMessaging, MulticastMessage } from 'firebase-admin/messaging';
-import { getEnv } from '../../config/env';
+import {
+  getEnv,
+  normalizeFirebasePrivateKey,
+  validateFirebaseCredentials,
+} from '../../config/env';
 import { logger } from '../../config/logger';
 import { DevicePushTokenModel } from './devicePushToken.model';
+
+export { normalizeFirebasePrivateKey };
+
+export const FCM_MULTICAST_MAX_BATCH = 500;
 
 export interface PushDispatchPayload {
   recipientId: string;
@@ -11,13 +19,17 @@ export interface PushDispatchPayload {
   data?: Record<string, string>;
 }
 
+export interface PushDispatchOutcome {
+  sentCount: number;
+  failureCount: number;
+  deactivatedCount: number;
+  targetedCount: number;
+  errorCodes: string[];
+}
+
 export interface PushNotificationProvider {
   readonly providerName: 'fcm' | 'noop';
-  sendPush(params: PushDispatchPayload): Promise<{
-    sentCount: number;
-    failureCount: number;
-    deactivatedCount: number;
-  }>;
+  sendPush(params: PushDispatchPayload): Promise<PushDispatchOutcome>;
 }
 
 const PERMANENT_INVALID_TOKEN_CODES = new Set([
@@ -33,20 +45,70 @@ const TRANSIENT_FCM_ERROR_CODES = new Set([
   'messaging/quota-exceeded',
 ]);
 
-export function normalizeFirebasePrivateKey(rawKey?: string): string | undefined {
-  if (!rawKey) return undefined;
-  const trimmed = rawKey.trim().replace(/^"(.*)"$/s, '$1');
-  return trimmed.includes('\\n') ? trimmed.replace(/\\n/g, '\n') : trimmed;
+export function chunkArray<T>(items: T[], size = FCM_MULTICAST_MAX_BATCH): T[][] {
+  const safeSize = Math.max(1, size);
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += safeSize) {
+    chunks.push(items.slice(i, i + safeSize));
+  }
+  return chunks;
+}
+
+export function isIncompatibleFcmToken(token: string): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return true;
+  if (/^(ExponentPushToken|ExpoPushToken)\[[^\]]+\]$/.test(trimmed)) return true;
+  if (/^[a-fA-F0-9]{64}$/.test(trimmed)) return true;
+  return false;
+}
+
+export function buildFcmMulticastPayload(
+  tokens: string[],
+  params: Pick<PushDispatchPayload, 'title' | 'message'>,
+  sanitizedData: Record<string, string>,
+): MulticastMessage {
+  const safeTitle = params.title.slice(0, 120);
+  const safeBody = params.message.slice(0, 240);
+  return {
+    tokens,
+    notification: {
+      title: safeTitle,
+      body: safeBody,
+    },
+    data: sanitizedData,
+    android: {
+      priority: 'high',
+      notification: {
+        channelId: 'vyonex_default',
+        sound: 'default',
+      },
+    },
+    apns: {
+      headers: {
+        'apns-priority': '10',
+        'apns-push-type': 'alert',
+      },
+      payload: {
+        aps: {
+          alert: {
+            title: safeTitle,
+            body: safeBody,
+          },
+          sound: 'default',
+          badge: 1,
+        },
+      },
+    },
+  };
 }
 
 export function isFirebaseConfigured(): boolean {
   const env = getEnv();
-  const privateKey = normalizeFirebasePrivateKey(env.FIREBASE_PRIVATE_KEY);
-  return Boolean(
-    env.FIREBASE_PROJECT_ID?.trim() &&
-      env.FIREBASE_CLIENT_EMAIL?.trim() &&
-      privateKey?.includes('BEGIN PRIVATE KEY'),
-  );
+  return validateFirebaseCredentials({
+    projectId: env.FIREBASE_PROJECT_ID,
+    clientEmail: env.FIREBASE_CLIENT_EMAIL,
+    privateKey: env.FIREBASE_PRIVATE_KEY,
+  }).valid;
 }
 
 let cachedFirebaseApp: FirebaseApp | null = null;
@@ -83,12 +145,14 @@ function getOrInitializeFirebaseApp(): FirebaseApp {
 export class NoopPushProvider implements PushNotificationProvider {
   public readonly providerName = 'noop' as const;
 
-  async sendPush(): Promise<{
-    sentCount: number;
-    failureCount: number;
-    deactivatedCount: number;
-  }> {
-    return { sentCount: 0, failureCount: 0, deactivatedCount: 0 };
+  async sendPush(): Promise<PushDispatchOutcome> {
+    return {
+      sentCount: 0,
+      failureCount: 0,
+      deactivatedCount: 0,
+      targetedCount: 0,
+      errorCodes: [],
+    };
   }
 }
 
@@ -112,11 +176,7 @@ export class FcmPushProvider implements PushNotificationProvider {
     return getMessaging(app).sendEachForMulticast(message);
   }
 
-  async sendPush(params: PushDispatchPayload): Promise<{
-    sentCount: number;
-    failureCount: number;
-    deactivatedCount: number;
-  }> {
+  async sendPush(params: PushDispatchPayload): Promise<PushDispatchOutcome> {
     const activeDevices = await DevicePushTokenModel.find({
       userId: params.recipientId,
       isActive: true,
@@ -126,7 +186,50 @@ export class FcmPushProvider implements PushNotificationProvider {
       .lean();
 
     if (activeDevices.length === 0) {
-      return { sentCount: 0, failureCount: 0, deactivatedCount: 0 };
+      return {
+        sentCount: 0,
+        failureCount: 0,
+        deactivatedCount: 0,
+        targetedCount: 0,
+        errorCodes: [],
+      };
+    }
+
+    const compatibleTokens: string[] = [];
+    const incompatibleTokens: string[] = [];
+    for (const d of activeDevices) {
+      if (isIncompatibleFcmToken(d.token)) {
+        incompatibleTokens.push(d.token);
+      } else {
+        compatibleTokens.push(d.token);
+      }
+    }
+
+    let totalSent = 0;
+    let totalFailed = incompatibleTokens.length;
+    let deactivatedCount = 0;
+    const errorCodeSet = new Set<string>();
+
+    if (incompatibleTokens.length > 0) {
+      deactivatedCount += incompatibleTokens.length;
+      errorCodeSet.add('INCOMPATIBLE_TOKEN_FORMAT');
+      await DevicePushTokenModel.updateMany(
+        { token: { $in: incompatibleTokens } },
+        {
+          $set: { isActive: false, lastErrorCode: 'INCOMPATIBLE_TOKEN_FORMAT' },
+          $inc: { failureCount: 1 },
+        },
+      ).catch(() => {});
+    }
+
+    if (compatibleTokens.length === 0) {
+      return {
+        sentCount: 0,
+        failureCount: totalFailed,
+        deactivatedCount,
+        targetedCount: activeDevices.length,
+        errorCodes: Array.from(errorCodeSet),
+      };
     }
 
     const sanitizedData: Record<string, string> = {};
@@ -138,71 +241,77 @@ export class FcmPushProvider implements PushNotificationProvider {
       }
     }
 
-    let pendingTokens = activeDevices.map((d) => d.token);
-    let totalSent = 0;
-    let totalFailed = 0;
-    let deactivatedCount = 0;
+    const chunks = chunkArray(compatibleTokens, FCM_MULTICAST_MAX_BATCH);
+    for (const chunk of chunks) {
+      let pendingTokens = chunk;
+      for (let attempt = 1; attempt <= 2 && pendingTokens.length > 0; attempt++) {
+        const response = await this.sendMulticast(
+          buildFcmMulticastPayload(pendingTokens, params, sanitizedData),
+        );
 
-    for (let attempt = 1; attempt <= 2 && pendingTokens.length > 0; attempt++) {
-      const response = await this.sendMulticast({
-        tokens: pendingTokens,
-        notification: {
-          title: params.title.slice(0, 120),
-          body: params.message.slice(0, 240),
-        },
-        data: sanitizedData,
-        android: {
-          priority: 'high',
-          notification: {
-            channelId: 'vyonex_default',
-          },
-        },
-      });
+        const retryTokens: string[] = [];
+        const succeededTokens: string[] = [];
+        const permInvalidByCode = new Map<string, string[]>();
+        const failedByCode = new Map<string, string[]>();
 
-      const retryTokens: string[] = [];
+        for (let i = 0; i < response.responses.length; i++) {
+          const res = response.responses[i];
+          const token = pendingTokens[i];
+          if (!token) continue;
 
-      for (let i = 0; i < response.responses.length; i++) {
-        const res = response.responses[i];
-        const token = pendingTokens[i];
-        if (!token) continue;
+          if (res.success) {
+            totalSent += 1;
+            succeededTokens.push(token);
+            continue;
+          }
 
-        if (res.success) {
-          totalSent += 1;
-          await DevicePushTokenModel.updateOne(
-            { token },
-            { $set: { lastSeenAt: new Date(), failureCount: 0 }, $unset: { lastErrorCode: 1 } },
-          ).catch(() => {});
-          continue;
+          const errCode = res.error?.code ?? 'messaging/unknown-error';
+          errorCodeSet.add(errCode);
+          if (PERMANENT_INVALID_TOKEN_CODES.has(errCode)) {
+            deactivatedCount += 1;
+            totalFailed += 1;
+            const list = permInvalidByCode.get(errCode) ?? [];
+            list.push(token);
+            permInvalidByCode.set(errCode, list);
+          } else if (TRANSIENT_FCM_ERROR_CODES.has(errCode) && attempt < 2) {
+            retryTokens.push(token);
+          } else {
+            totalFailed += 1;
+            const list = failedByCode.get(errCode) ?? [];
+            list.push(token);
+            failedByCode.set(errCode, list);
+          }
         }
 
-        const errCode = res.error?.code ?? 'messaging/unknown-error';
-        if (PERMANENT_INVALID_TOKEN_CODES.has(errCode)) {
-          deactivatedCount += 1;
-          totalFailed += 1;
-          await DevicePushTokenModel.updateOne(
-            { token },
+        if (succeededTokens.length > 0) {
+          await DevicePushTokenModel.updateMany(
+            { token: { $in: succeededTokens } },
+            { $set: { lastSeenAt: new Date(), failureCount: 0 }, $unset: { lastErrorCode: 1 } },
+          ).catch(() => {});
+        }
+        for (const [errCode, tokensForCode] of permInvalidByCode.entries()) {
+          await DevicePushTokenModel.updateMany(
+            { token: { $in: tokensForCode } },
             {
               $set: { isActive: false, lastErrorCode: errCode },
               $inc: { failureCount: 1 },
             },
           ).catch(() => {});
-        } else if (TRANSIENT_FCM_ERROR_CODES.has(errCode) && attempt < 2) {
-          retryTokens.push(token);
-        } else {
-          totalFailed += 1;
-          await DevicePushTokenModel.updateOne(
-            { token },
+        }
+        for (const [errCode, tokensForCode] of failedByCode.entries()) {
+          await DevicePushTokenModel.updateMany(
+            { token: { $in: tokensForCode } },
             {
               $set: { lastErrorCode: errCode },
               $inc: { failureCount: 1 },
             },
           ).catch(() => {});
         }
-      }
 
-      pendingTokens = retryTokens;
-      if (pendingTokens.length > 0) {
-        await new Promise((r) => setTimeout(r, 150));
+        pendingTokens = retryTokens;
+        if (pendingTokens.length > 0) {
+          await new Promise((r) => setTimeout(r, 150));
+        }
       }
     }
 
@@ -215,7 +324,13 @@ export class FcmPushProvider implements PushNotificationProvider {
       });
     }
 
-    return { sentCount: totalSent, failureCount: totalFailed, deactivatedCount };
+    return {
+      sentCount: totalSent,
+      failureCount: totalFailed,
+      deactivatedCount,
+      targetedCount: activeDevices.length,
+      errorCodes: Array.from(errorCodeSet),
+    };
   }
 }
 

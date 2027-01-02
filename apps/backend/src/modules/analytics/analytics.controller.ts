@@ -28,4 +28,16 @@ export const analyticsController = {
     );
     return sendSuccess(res, summary, 'Video analytics retrieved');
   }),
+
+  getMyOverview: asyncHandler(async (req: Request, res: Response) => {
+    const rawDays = Number(req.query.days ?? 14);
+    const periodDays = Number.isFinite(rawDays)
+      ? Math.min(30, Math.max(7, Math.round(rawDays)))
+      : 14;
+    const overview = await analyticsService.getUserAnalyticsOverview(
+      req.auth!.userId,
+      periodDays,
+    );
+    return sendSuccess(res, overview, 'User analytics overview retrieved');
+  }),
 };

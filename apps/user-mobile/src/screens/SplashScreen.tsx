@@ -2,6 +2,7 @@ import React from 'react';
 import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { GRADIENTS, VYONEX_BRAND } from '@vyonex/design-tokens';
+import { AnimatedConceptArtwork } from '../components/AnimatedConceptArtwork';
 
 const BRAND_LOGO = require('../../assets/brand-logo.png');
 
@@ -13,6 +14,9 @@ export const SplashScreen: React.FC = () => {
       </View>
       <Text style={styles.title}>{VYONEX_BRAND.name}</Text>
       <Text style={styles.tagline}>{VYONEX_BRAND.tagline}</Text>
+      <View style={{ width: '100%', maxWidth: 360, marginTop: 18 }}>
+        <AnimatedConceptArtwork compact darkSurface />
+      </View>
       <ActivityIndicator color="#35C9D0" size="large" style={styles.spinner} />
     </LinearGradient>
   );

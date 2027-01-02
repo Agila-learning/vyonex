@@ -11,20 +11,36 @@ describe('VYONEX Mongoose Model Initialization & Index Registration Regression T
     vi.restoreAllMocks();
   });
 
-  it('loads all backend models via loadAllRegisteredModels() without OverwriteModelError and registers 116 unique models', async () => {
+  it('loads all backend models via loadAllRegisteredModels() without OverwriteModelError and registers unique models including Stage 16 schemas', async () => {
     const modelNames = await loadAllRegisteredModels();
 
-    expect(modelNames.length).toBe(116);
-    expect(new Set(modelNames).size).toBe(116);
+    expect(modelNames.length).toBeGreaterThanOrEqual(116);
+    expect(new Set(modelNames).size).toBe(modelNames.length);
     expect(modelNames).toContain('VideoTranslation');
     expect(modelNames).toContain('VideoTranscript');
     expect(modelNames).toContain('VideoTranslationSegment');
     expect(modelNames).toContain('UserVideoHistory');
+    expect(modelNames).toContain('VideoDailyStat');
     expect(modelNames).toContain('RoleVerification');
+    expect(modelNames).toContain('Story');
+    expect(modelNames).toContain('StoryHighlight');
+    expect(modelNames).toContain('RewardScratchCampaign');
+    expect(modelNames).toContain('UserScratchCard');
+    expect(modelNames).toContain('Connection');
+    expect(modelNames).toContain('ConnectionRequest');
+    expect(modelNames).toContain('ProfileView');
+    expect(modelNames).toContain('JobPosting');
+    expect(modelNames).toContain('JobApplication');
+    expect(modelNames).toContain('FeedPost');
+    expect(modelNames).toContain('FeedPostLike');
+    expect(modelNames).toContain('FeedPostComment');
+    expect(modelNames).toContain('DevicePushToken');
+    expect(modelNames).toContain('PushDispatchLog');
+    expect(modelNames).toContain('RecommendationFeedback');
 
     // Repeated call remains idempotent
     const secondLoad = await loadAllRegisteredModels();
-    expect(secondLoad.length).toBe(116);
+    expect(secondLoad.length).toBe(modelNames.length);
   });
 
   it('reuses the authoritative Phase 6B VideoTranslation schema cleanly across legacy and Phase 6B import paths', async () => {

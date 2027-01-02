@@ -5,6 +5,8 @@ export interface AccessTokenPayload {
   email: string;
   roles: AccountRole[];
   scope: TokenScope;
+  sid?: string;
+  iat?: number;
   type: 'access';
 }
 

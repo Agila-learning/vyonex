@@ -1,4 +1,6 @@
 import { Request, Response } from 'express';
+import { deleteMessageSchema } from '@vyonex/validation';
+import { BadRequestError } from '../../common/errors/AppError';
 import { sendSuccess } from '../../common/utils/apiResponse';
 import { asyncHandler } from '../../common/utils/asyncHandler';
 import { messagingService } from './messaging.service';
@@ -55,10 +57,17 @@ export const messagingController = {
   }),
 
   uploadAttachment: asyncHandler(async (req: Request, res: Response) => {
+    const rawDur = req.body?.durationSeconds;
+    const durationSeconds =
+      rawDur !== undefined && Number.isFinite(Number(rawDur))
+        ? Math.min(600, Math.max(0, Number(rawDur)))
+        : undefined;
     const attachment = await messagingService.uploadConversationAttachment({
       conversationId: String(req.params.id),
       senderId: req.auth!.userId,
       file: req.file,
+      durationSeconds,
+      senderSessionFamily: req.auth?.sessionFamily,
     });
     return sendSuccess(res, attachment, 'Attachment uploaded securely', 201);
   }),
@@ -71,6 +80,7 @@ export const messagingController = {
       req.auth!.userId,
       page,
       limit,
+      req.auth?.sessionFamily,
     );
     return sendSuccess(res, result, 'Shared media & documents retrieved');
   }),
@@ -106,6 +116,7 @@ export const messagingController = {
       String(req.params.id),
       req.auth!.userId,
       q,
+      req.auth?.sessionFamily,
     );
     return sendSuccess(res, result, 'Messages retrieved');
   }),
@@ -119,6 +130,7 @@ export const messagingController = {
       replyToMessageId: req.body.replyToMessageId,
       clientMessageId: req.body.clientMessageId,
       attachments: req.body.attachments,
+      senderSessionFamily: req.auth?.sessionFamily,
     });
     return sendSuccess(res, msg, 'Message sent', 201);
   }),
@@ -146,16 +158,36 @@ export const messagingController = {
       String(req.params.messageId),
       req.auth!.userId,
       req.body.content,
+      req.auth?.sessionFamily,
     );
     return sendSuccess(res, msg, 'Message edited');
   }),
 
   deleteMessage: asyncHandler(async (req: Request, res: Response) => {
+    const rawMode =
+      typeof req.query?.mode === 'string'
+        ? req.query.mode
+        : typeof req.body?.mode === 'string'
+          ? req.body.mode
+          : undefined;
+    const parsed = deleteMessageSchema.safeParse(rawMode !== undefined ? { mode: rawMode } : {});
+    if (!parsed.success) {
+      throw new BadRequestError(
+        parsed.error.issues[0]?.message ?? 'Invalid message deletion mode',
+        'INVALID_DELETE_MODE',
+      );
+    }
     const msg = await messagingService.deleteMessage(
       String(req.params.messageId),
       req.auth!.userId,
+      parsed.data.mode,
+      req.auth?.sessionFamily,
     );
-    return sendSuccess(res, msg, 'Message deleted');
+    return sendSuccess(
+      res,
+      msg,
+      parsed.data.mode === 'FOR_ME' ? 'Message hidden for you' : 'Message deleted for everyone',
+    );
   }),
 
   addReaction: asyncHandler(async (req: Request, res: Response) => {
@@ -208,7 +240,7 @@ export const messagingController = {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    const list = await messagingService.getPresenceForUsers(userIds);
+    const list = await messagingService.getPresenceForUsers(userIds, req.auth!.userId);
     return sendSuccess(res, list, 'Presence retrieved');
   }),
 

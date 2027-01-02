@@ -87,6 +87,7 @@ import {
   LeadSource,
   LeadStatus,
   MessageAttachment,
+  MessageDeleteMode,
   MessageItem,
   MessageReportItem,
   MessageType,
@@ -144,6 +145,7 @@ import {
   RewardPlatformConfig,
   RewardPointRule,
   RewardRedemption,
+  RewardScratchCampaignItem,
   RewardTransaction,
   RewardWallet,
   RoleDefinition,
@@ -156,6 +158,13 @@ import {
   SocialPlatform,
   SponsorshipCampaignItem,
   SponsorshipPlatformConfigItem,
+  StoryFeedGroup,
+  StoryHighlightItem,
+  StoryItem,
+  StoryMediaType,
+  StoryPrivacy,
+  StoryStatus,
+  StoryViewerItem,
   SubscriptionHistoryEntry,
   SubscriptionInvoiceItem,
   SubscriptionMandateItem,
@@ -179,11 +188,38 @@ import {
   TranslationUsageHistoryItem,
   TranslationUsageSummary,
   TtsVoiceProfile,
+  UserAnalyticsOverviewResponse,
   UserEntitlementSnapshot,
   UserPresenceInfo,
   UserProfile,
   UserRewardAchievement,
+  UserScratchCardItem,
   UserSubscriptionItem,
+  AvailabilityStatus,
+  ConnectionRequestItem,
+  ConnectionStatus,
+  FeedPostAttachment,
+  FeedPostCommentItem,
+  FeedPostFormat,
+  FeedPostItem,
+  FeedPostStatus,
+  JobApplicationItem,
+  JobApplicationStatus,
+  JobEmploymentType,
+  JobExperienceLevel,
+  JobPostingItem,
+  JobSalaryPeriod,
+  JobStatus,
+  JobWorkMode,
+  NetworkUserItem,
+  ProfileViewVisibility,
+  ProfileViewsOverviewResponse,
+  ProfileVisibilityMode,
+  RecommendationDismissTarget,
+  RecommendationOverviewResponse,
+  RecommendationSection,
+  RecommendationSectionPage,
+  UserSelectableAvailability,
   VideoAnalyticsEventType,
   VideoAnalyticsSummary,
   VideoCategory,
@@ -258,6 +294,7 @@ export interface RegisterPayload {
   phoneNumber?: string;
   preferredLanguage?: string;
   referralCode?: string;
+  sendEmailOtp?: boolean;
   roles?: AccountRole[];
 }
 
@@ -690,12 +727,15 @@ export class VyonexApiClient {
       await this.tokenStorage.setTokens(res.data);
       return res;
     },
-    logout: async () => {
+    logout: async (pushToken?: string) => {
       const existing = await this.tokenStorage.getTokens();
       try {
         return await this.request<{ loggedOut: boolean }>('/auth/logout', {
           method: 'POST',
-          body: existing?.refreshToken ? { refreshToken: existing.refreshToken } : {},
+          body: {
+            ...(existing?.refreshToken ? { refreshToken: existing.refreshToken } : {}),
+            ...(pushToken ? { pushToken } : {}),
+          },
         });
       } finally {
         await this.tokenStorage.clearTokens();
@@ -737,6 +777,21 @@ export class VyonexApiClient {
           body: email ? { email } : {},
         },
       ),
+    requestEmailOtp: () =>
+      this.request<{
+        accepted: boolean;
+        alreadyVerified: boolean;
+        cooldownActive?: boolean;
+        expiresMinutes?: number;
+      }>('/auth/email-otp/request', {
+        method: 'POST',
+        body: { purpose: 'EMAIL_VERIFICATION' },
+      }),
+    verifyEmailOtp: (otp: string) =>
+      this.request<{ verified: boolean }>('/auth/email-otp/verify', {
+        method: 'POST',
+        body: { otp },
+      }),
   };
 
   public readonly users = {
@@ -775,6 +830,21 @@ export class VyonexApiClient {
       this.request<ProfessionalProfile>('/profiles/me/request-verification', {
         method: 'POST',
         body: notes ? { notes } : {},
+      }),
+    updateStatusNote: (payload: {
+      statusMessage?: string;
+      statusEmoji?: string;
+      expiresInHours?: number;
+      clear?: boolean;
+    }) =>
+      this.request<ProfessionalProfile>('/profiles/me/status-note', {
+        method: 'PATCH',
+        body: payload,
+      }),
+    updateViewPrivacy: (profileViewVisibility: ProfileViewVisibility) =>
+      this.request<ProfessionalProfile>('/profiles/me/view-privacy', {
+        method: 'PATCH',
+        body: { profileViewVisibility },
       }),
   };
 
@@ -1048,6 +1118,19 @@ export class VyonexApiClient {
           lastSeenAt: string;
         }>
       >('/notifications/devices'),
+    getPushStatus: () =>
+      this.request<{
+        fcmConfigured: boolean;
+        activeDeviceCount: number;
+        devices?: Array<{
+          id: string;
+          platform: 'ANDROID' | 'IOS' | 'WEB';
+          appTarget: 'USER_MOBILE' | 'ADMIN_MOBILE' | 'ADMIN_WEB';
+          provider: 'FCM' | 'EXPO';
+          isActive: boolean;
+          lastSeenAt: string;
+        }>;
+      }>('/notifications/push-status'),
     registerDevice: (payload: {
       token: string;
       platform: 'ANDROID' | 'IOS' | 'WEB';
@@ -1169,6 +1252,17 @@ export class VyonexApiClient {
       this.request<ContentReportItem>(`/admin/reports/${reportId}/resolve`, {
         method: 'PATCH',
         body: { status, resolutionNotes },
+      }),
+    removeComment: (commentId: string, reason: string, reportId?: string) =>
+      this.request<{
+        commentId: string;
+        videoId: string;
+        isDeleted: boolean;
+        moderationReason: string;
+        resolvedReportIds: string[];
+      }>(`/admin/comments/${commentId}/remove`, {
+        method: 'POST',
+        body: { reason, ...(reportId ? { reportId } : {}) },
       }),
     listProjects: (
       query: { page?: number; limit?: number; search?: string; category?: string; status?: ProjectStatus } = {},
@@ -1684,6 +1778,70 @@ export class VyonexApiClient {
       }),
     exportRewardReport: () =>
       this.request<{ csv: string }>('/admin/rewards/reports'),
+    listScratchCampaigns: () =>
+      this.request<RewardScratchCampaignItem[]>('/admin/rewards/scratch-campaigns'),
+    createScratchCampaign: (payload: Record<string, unknown>) =>
+      this.request<RewardScratchCampaignItem>('/admin/rewards/scratch-campaigns', {
+        method: 'POST',
+        body: payload,
+      }),
+    updateScratchCampaign: (campaignId: string, payload: Record<string, unknown>) =>
+      this.request<RewardScratchCampaignItem>(`/admin/rewards/scratch-campaigns/${campaignId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    grantScratchCard: (payload: {
+      userId: string;
+      campaignId: string;
+      grantedReason?: string;
+      expiresHours?: number;
+    }) =>
+      this.request<UserScratchCardItem>('/admin/rewards/scratch-cards/grant', {
+        method: 'POST',
+        body: payload,
+      }),
+    listAdminStories: (status?: StoryStatus, page = 1, limit = 25, q?: string) => {
+      const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (status) qs.set('status', status);
+      if (q?.trim()) qs.set('q', q.trim());
+      return this.request<PaginatedResponse<StoryItem>>(`/admin/stories?${qs.toString()}`);
+    },
+    moderateAdminStory: (
+      storyId: string,
+      payload: { status: 'ACTIVE' | 'HIDDEN_BY_ADMIN'; reason: string },
+    ) =>
+      this.request<StoryItem>(`/admin/stories/${storyId}/moderate`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listAdminJobs: (status?: JobStatus, page = 1, limit = 25, q?: string) => {
+      const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (status) qs.set('status', status);
+      if (q?.trim()) qs.set('q', q.trim());
+      return this.request<PaginatedResponse<JobPostingItem>>(`/admin/jobs?${qs.toString()}`);
+    },
+    moderateAdminJob: (
+      jobId: string,
+      payload: { action: 'REMOVE' | 'RESTORE'; reason: string },
+    ) =>
+      this.request<JobPostingItem>(`/admin/jobs/${jobId}/moderate`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    listAdminPosts: (status?: FeedPostStatus, page = 1, limit = 25, q?: string) => {
+      const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (status) qs.set('status', status);
+      if (q?.trim()) qs.set('q', q.trim());
+      return this.request<PaginatedResponse<FeedPostItem>>(`/admin/posts?${qs.toString()}`);
+    },
+    moderateAdminPost: (
+      postId: string,
+      payload: { action: 'REMOVE' | 'RESTORE'; reason: string },
+    ) =>
+      this.request<FeedPostItem>(`/admin/posts/${postId}/moderate`, {
+        method: 'PATCH',
+        body: payload,
+      }),
     listBusinessCategories: (q?: string) => {
       const qs = q ? `?q=${encodeURIComponent(q)}` : '';
       return this.request<BusinessCategoryItem[]>(`/admin/platform/business-categories${qs}`);
@@ -1941,6 +2099,32 @@ export class VyonexApiClient {
       ),
     getOperationsHealth: () =>
       this.request<AdminOperationsHealthResponse>('/admin/operations/health'),
+    listPosts: (query: { status?: FeedPostStatus; page?: number; limit?: number } = {}) => {
+      const params = new URLSearchParams();
+      if (query.status) params.set('status', query.status);
+      if (query.page) params.set('page', String(query.page));
+      if (query.limit) params.set('limit', String(query.limit));
+      const qs = params.toString();
+      return this.request<PaginatedResponse<FeedPostItem>>(`/admin/posts${qs ? `?${qs}` : ''}`);
+    },
+    moderatePost: (postId: string, action: 'REMOVE' | 'RESTORE', reason: string) =>
+      this.request<FeedPostItem>(`/admin/posts/${postId}/moderate`, {
+        method: 'PATCH',
+        body: { action, reason },
+      }),
+    listJobs: (query: { status?: JobStatus; page?: number; limit?: number } = {}) => {
+      const params = new URLSearchParams();
+      if (query.status) params.set('status', query.status);
+      if (query.page) params.set('page', String(query.page));
+      if (query.limit) params.set('limit', String(query.limit));
+      const qs = params.toString();
+      return this.request<PaginatedResponse<JobPostingItem>>(`/admin/jobs${qs ? `?${qs}` : ''}`);
+    },
+    moderateJob: (jobId: string, action: 'REMOVE' | 'RESTORE', reason: string) =>
+      this.request<JobPostingItem>(`/admin/jobs/${jobId}/moderate`, {
+        method: 'PATCH',
+        body: { action, reason },
+      }),
   };
 
   public readonly projects = {
@@ -2280,8 +2464,11 @@ export class VyonexApiClient {
         method: 'PATCH',
         body: { content },
       }),
-    deleteMessage: (messageId: string) =>
-      this.request<MessageItem>(`/messages/${messageId}`, { method: 'DELETE' }),
+    deleteMessage: (messageId: string, mode: MessageDeleteMode = 'FOR_EVERYONE') =>
+      this.request<MessageItem>(`/messages/${messageId}?mode=${encodeURIComponent(mode)}`, {
+        method: 'DELETE',
+        body: { mode },
+      }),
     addReaction: (messageId: string, emoji: PredefinedReaction) =>
       this.request<MessageItem>(`/messages/${messageId}/reactions`, {
         method: 'POST',
@@ -2308,7 +2495,8 @@ export class VyonexApiClient {
         `/messages/presence?userIds=${encodeURIComponent(userIds.join(','))}`,
       ),
     updatePresencePrivacy: (payload: {
-      availability?: 'AVAILABLE' | 'BUSY' | 'AWAY';
+      availability?: UserSelectableAvailability | AvailabilityStatus;
+      dndUntil?: string | null;
       showOnlineStatus?: boolean;
       showLastSeen?: boolean;
     }) =>
@@ -2773,11 +2961,21 @@ export class VyonexApiClient {
       planCode?: string;
       preferredPaymentMethod?: PaymentMethodCategory;
       upiApp?: string;
+      replacePendingCheckout?: boolean;
       consentAccepted: boolean;
     }) =>
       this.request<CreateSubscriptionCheckoutResult>('/subscriptions/create', {
         method: 'POST',
         body: payload,
+      }),
+    refreshSubscriptionStatus: (subscriptionId: string) =>
+      this.request<{
+        subscription: UserSubscriptionItem;
+        reconciled: boolean;
+        outcome: string;
+        gatewayStatusReason?: string;
+      }>(`/subscriptions/${subscriptionId}/refresh`, {
+        method: 'POST',
       }),
     verifyCheckout: (
       subscriptionId: string,
@@ -2853,6 +3051,18 @@ export class VyonexApiClient {
       this.request<TranslationJobItem>(`/videos/${videoId}/translations`, {
         method: 'POST',
         body: payload,
+      }),
+    requestViewerTranslation: (
+      videoId: string,
+      targetLanguageCode: TranslationLanguageCode,
+    ) =>
+      this.request<{
+        outcome: 'QUEUED' | 'IN_PROGRESS' | 'ALREADY_READY' | 'ORIGINAL_LANGUAGE';
+        job?: TranslationJobItem;
+        translation?: VideoTranslationItem;
+      }>(`/videos/${videoId}/translations/on-demand`, {
+        method: 'POST',
+        body: { targetLanguageCode },
       }),
     getVideoTranslations: (videoId: string) =>
       this.request<VideoTranslationOverviewResponse>(`/videos/${videoId}/translations`),
@@ -3014,6 +3224,98 @@ export class VyonexApiClient {
       this.request<RewardWallet>('/rewards/preferences', {
         method: 'PATCH',
         body: { achievementsVisibleOnProfile },
+      }),
+    listScratchCards: () =>
+      this.request<UserScratchCardItem[]>('/rewards/scratch-cards'),
+    revealScratchCard: (cardId: string) =>
+      this.request<UserScratchCardItem>(`/rewards/scratch-cards/${cardId}/reveal`, {
+        method: 'POST',
+      }),
+  };
+
+  public readonly userAnalytics = {
+    getMyOverview: (days = 14) =>
+      this.request<UserAnalyticsOverviewResponse>(`/analytics/me/overview?days=${days}`),
+  };
+
+  public readonly stories = {
+    getFeed: () => this.request<StoryFeedGroup[]>('/stories/feed'),
+    uploadMedia: (file: { uri?: string; name: string; mimeType: string; file?: Blob }) => {
+      const form = new FormData();
+      if (file.file) {
+        form.append('media', file.file, file.name);
+      } else if (file.uri) {
+        form.append('media', { uri: file.uri, name: file.name, type: file.mimeType } as unknown as Blob);
+      }
+      return this.request<{
+        storageKey: string;
+        storageProvider: 'local' | 's3' | 'cloudinary';
+        mediaUrl: string;
+        mediaType: StoryMediaType;
+      }>('/stories/upload', {
+        method: 'POST',
+        body: form,
+      });
+    },
+    create: (payload: {
+      mediaType?: StoryMediaType;
+      storageKey?: string;
+      storageProvider?: 'local' | 's3' | 'cloudinary';
+      mediaUrl?: string;
+      thumbnailUrl?: string;
+      caption?: string;
+      category?: VideoCategory;
+      originalLanguage?: string;
+      linkUrl?: string;
+      privacy?: StoryPrivacy;
+    }) =>
+      this.request<StoryItem>('/stories', {
+        method: 'POST',
+        body: payload,
+      }),
+    recordView: (storyId: string) =>
+      this.request<{ viewed: boolean; viewsCount: number }>(`/stories/${storyId}/view`, {
+        method: 'POST',
+      }),
+    toggleLike: (storyId: string) =>
+      this.request<{ liked: boolean; likesCount: number }>(`/stories/${storyId}/like`, {
+        method: 'POST',
+      }),
+    getViewers: (storyId: string) =>
+      this.request<StoryViewerItem[]>(`/stories/${storyId}/viewers`),
+    remove: (storyId: string) =>
+      this.request<{ deleted: boolean }>(`/stories/${storyId}`, {
+        method: 'DELETE',
+      }),
+    listUserHighlights: (userId: string) =>
+      this.request<StoryHighlightItem[]>(`/stories/highlights/user/${userId}`),
+    createHighlight: (payload: {
+      title: string;
+      coverUrl?: string;
+      storyIds: string[];
+      isVisible?: boolean;
+    }) =>
+      this.request<StoryHighlightItem>('/stories/highlights', {
+        method: 'POST',
+        body: payload,
+      }),
+    updateHighlight: (
+      highlightId: string,
+      payload: Partial<{
+        title: string;
+        coverUrl: string;
+        storyIds: string[];
+        isVisible: boolean;
+        sortOrder: number;
+      }>,
+    ) =>
+      this.request<StoryHighlightItem>(`/stories/highlights/${highlightId}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    deleteHighlight: (highlightId: string) =>
+      this.request<{ deleted: boolean }>(`/stories/highlights/${highlightId}`, {
+        method: 'DELETE',
       }),
   };
 
@@ -3251,5 +3553,218 @@ export class VyonexApiClient {
         `/role-verifications/${verificationId}/evidence-links`,
         { method: 'POST' },
       ),
+  };
+
+  public readonly network = {
+    sendConnectionRequest: (recipientId: string, note?: string) =>
+      this.request<ConnectionRequestItem>('/network/connections/requests', {
+        method: 'POST',
+        body: { recipientId, ...(note ? { note } : {}) },
+      }),
+    respondConnectionRequest: (requestId: string, action: 'ACCEPT' | 'REJECT' | 'WITHDRAW') =>
+      this.request<{ request: ConnectionRequestItem; status: ConnectionStatus }>(
+        `/network/connections/requests/${requestId}/respond`,
+        {
+          method: 'POST',
+          body: { action },
+        },
+      ),
+    removeConnection: (peerUserId: string) =>
+      this.request<{ removed: boolean }>(`/network/connections/${peerUserId}`, {
+        method: 'DELETE',
+      }),
+    listConnections: (query: { search?: string; page?: number; limit?: number } = {}) => {
+      const params = new URLSearchParams();
+      if (query.search) params.set('search', query.search);
+      if (query.page) params.set('page', String(query.page));
+      if (query.limit) params.set('limit', String(query.limit));
+      const qs = params.toString();
+      return this.request<PaginatedResponse<NetworkUserItem>>(
+        `/network/connections${qs ? `?${qs}` : ''}`,
+      );
+    },
+    listConnectionRequests: (direction: 'incoming' | 'outgoing' = 'incoming', page = 1, limit = 20) =>
+      this.request<PaginatedResponse<ConnectionRequestItem>>(
+        `/network/connections/requests?direction=${direction}&page=${page}&limit=${limit}`,
+      ),
+    listFollowers: (userId?: string, page = 1, limit = 20) => {
+      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (userId) params.set('userId', userId);
+      return this.request<PaginatedResponse<NetworkUserItem>>(
+        `/network/followers?${params.toString()}`,
+      );
+    },
+    listFollowing: (userId?: string, page = 1, limit = 20) => {
+      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (userId) params.set('userId', userId);
+      return this.request<PaginatedResponse<NetworkUserItem>>(
+        `/network/following?${params.toString()}`,
+      );
+    },
+    getStatus: (peerUserId: string) =>
+      this.request<{
+        connectionStatus: ConnectionStatus;
+        connectionRequestId?: string;
+        isFollowing: boolean;
+        isFollower: boolean;
+        mutualConnectionsCount: number;
+      }>(`/network/status/${peerUserId}`),
+    recordProfileView: (userId: string) =>
+      this.request<{ recorded: boolean }>(`/network/profiles/${userId}/view`, {
+        method: 'POST',
+      }),
+    listMyProfileViews: (page = 1, limit = 20) =>
+      this.request<ProfileViewsOverviewResponse>(
+        `/network/profiles/me/views?page=${page}&limit=${limit}`,
+      ),
+  };
+
+  public readonly jobs = {
+    list: (
+      query: {
+        q?: string;
+        workMode?: JobWorkMode;
+        employmentType?: JobEmploymentType;
+        experienceLevel?: JobExperienceLevel;
+        category?: string;
+        location?: string;
+        skill?: string;
+        page?: number;
+        limit?: number;
+      } = {},
+    ) => {
+      const params = new URLSearchParams();
+      Object.entries(query).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') params.set(k, String(v));
+      });
+      const qs = params.toString();
+      return this.request<PaginatedResponse<JobPostingItem>>(`/jobs${qs ? `?${qs}` : ''}`);
+    },
+    create: (payload: {
+      companyName: string;
+      title: string;
+      description: string;
+      workMode?: JobWorkMode;
+      employmentType?: JobEmploymentType;
+      experienceLevel?: JobExperienceLevel;
+      category?: string;
+      requiredSkills?: string[];
+      salaryMin?: number;
+      salaryMax?: number;
+      salaryCurrency?: string;
+      salaryPeriod?: JobSalaryPeriod;
+      location?: { country?: string; state?: string; district?: string; city?: string };
+      expiresInDays?: number;
+    }) => this.request<JobPostingItem>('/jobs', { method: 'POST', body: payload }),
+    getById: (jobId: string) => this.request<JobPostingItem>(`/jobs/${jobId}`),
+    update: (jobId: string, payload: Record<string, unknown>) =>
+      this.request<JobPostingItem>(`/jobs/${jobId}`, { method: 'PATCH', body: payload }),
+    listMinePosted: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<JobPostingItem>>(`/jobs/me/posted?page=${page}&limit=${limit}`),
+    listMineApplied: (page = 1, limit = 20) =>
+      this.request<PaginatedResponse<JobApplicationItem>>(`/jobs/me/applied?page=${page}&limit=${limit}`),
+    uploadResume: (formData: FormData) =>
+      this.uploadFormData<{
+        resumeFileName: string;
+        resumeMimeType: string;
+        resumeSizeBytes: number;
+        resumeStorageKey: string;
+      }>('/jobs/resume/upload', formData),
+    apply: (
+      jobId: string,
+      payload: {
+        coverNote?: string;
+        portfolioUrl?: string;
+        expectedCompensation?: string;
+        resumeFileName?: string;
+        resumeMimeType?: string;
+        resumeSizeBytes?: number;
+        resumeStorageKey?: string;
+      },
+    ) => this.request<JobApplicationItem>(`/jobs/${jobId}/apply`, { method: 'POST', body: payload }),
+    listApplications: (jobId: string, page = 1, limit = 20) =>
+      this.request<PaginatedResponse<JobApplicationItem>>(
+        `/jobs/${jobId}/applications?page=${page}&limit=${limit}`,
+      ),
+    updateApplicationStatus: (
+      applicationId: string,
+      status: JobApplicationStatus,
+      posterNotes?: string,
+    ) =>
+      this.request<JobApplicationItem>(`/jobs/applications/${applicationId}/status`, {
+        method: 'PATCH',
+        body: { status, ...(posterNotes ? { posterNotes } : {}) },
+      }),
+  };
+
+  public readonly posts = {
+    getFeed: (
+      query: {
+        tab?: 'for_you' | 'following' | 'trending';
+        format?: FeedPostFormat;
+        category?: string;
+        authorId?: string;
+        q?: string;
+        cursor?: string;
+        limit?: number;
+      } = {},
+    ) => {
+      const params = new URLSearchParams();
+      Object.entries(query).forEach(([k, v]) => {
+        if (v !== undefined && v !== '') params.set(k, String(v));
+      });
+      const qs = params.toString();
+      return this.request<CursorPaginatedResponse<FeedPostItem>>(`/posts/feed${qs ? `?${qs}` : ''}`);
+    },
+    uploadMedia: (formData: FormData) =>
+      this.uploadFormData<FeedPostAttachment>('/posts/media', formData),
+    create: (payload: {
+      format: FeedPostFormat;
+      title?: string;
+      content: string;
+      category?: string;
+      hashtags?: string[];
+      externalUrl?: string;
+      attachments?: FeedPostAttachment[];
+    }) => this.request<FeedPostItem>('/posts', { method: 'POST', body: payload }),
+    getById: (postId: string) => this.request<FeedPostItem>(`/posts/${postId}`),
+    remove: (postId: string) =>
+      this.request<{ deleted: boolean }>(`/posts/${postId}`, { method: 'DELETE' }),
+    like: (postId: string) =>
+      this.request<{ liked: boolean; likesCount: number }>(`/posts/${postId}/like`, {
+        method: 'POST',
+      }),
+    unlike: (postId: string) =>
+      this.request<{ liked: boolean; likesCount: number }>(`/posts/${postId}/like`, {
+        method: 'DELETE',
+      }),
+    listComments: (postId: string, page = 1, limit = 20) =>
+      this.request<PaginatedResponse<FeedPostCommentItem>>(
+        `/posts/${postId}/comments?page=${page}&limit=${limit}`,
+      ),
+    addComment: (postId: string, content: string) =>
+      this.request<FeedPostCommentItem>(`/posts/${postId}/comments`, {
+        method: 'POST',
+        body: { content },
+      }),
+  };
+
+  public readonly recommendations = {
+    getOverview: (limit = 8) =>
+      this.request<RecommendationOverviewResponse>(`/recommendations/overview?limit=${limit}`),
+    listSection: <T = unknown>(
+      section: RecommendationSection,
+      params?: { cursor?: string | null; limit?: number },
+    ) => {
+      const qs = new URLSearchParams({ section });
+      if (params?.cursor) qs.set('cursor', params.cursor);
+      if (params?.limit) qs.set('limit', String(params.limit));
+      return this.request<RecommendationSectionPage<T>>(`/recommendations/section?${qs.toString()}`);
+    },
+    dismiss: (targetType: RecommendationDismissTarget, targetId: string) =>
+      this.request<{ dismissed: boolean }>('/recommendations/dismiss', {
+        method: 'POST',
+        body: { targetType, targetId },
+      }),
   };
 }

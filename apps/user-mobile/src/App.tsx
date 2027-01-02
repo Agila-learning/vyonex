@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, Platform, StyleSheet, View } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { VToastProvider } from './components/ui';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,7 +10,14 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import {
+  buildNotificationNavigationAction,
+  extractActiveMainTab,
+  MainTabName,
+} from './lib/navigationHelpers';
+import {
+  ensureUserNotificationChannel,
   parseVerificationDeepLink,
+  subscribeUserForegroundPushMessages,
   subscribeUserNotificationTaps,
   UserNotificationRouteTarget,
 } from './lib/pushNotifications';
@@ -24,10 +31,17 @@ import { ForgotPasswordScreen } from './screens/ForgotPasswordScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { LoginScreen } from './screens/LoginScreen';
 import { MessagesInboxScreen } from './screens/MessagesInboxScreen';
+import { NetworkHubScreen } from './screens/NetworkHubScreen';
 import { NotificationsScreen } from './screens/NotificationsScreen';
 import { OpportunitiesScreen } from './screens/OpportunitiesScreen';
 import { ProfileScreen } from './screens/ProfileScreen';
 import { ProfileSetupScreen } from './screens/ProfileSetupScreen';
+import { ProfileViewsScreen } from './screens/ProfileViewsScreen';
+import { JobsHubScreen } from './screens/jobs/JobsHubScreen';
+import { CreateJobScreen } from './screens/jobs/CreateJobScreen';
+import { JobDetailsScreen } from './screens/jobs/JobDetailsScreen';
+import { FeedPostsScreen } from './screens/FeedPostsScreen';
+import { CreatePostScreen } from './screens/CreatePostScreen';
 import { ProjectDetailsScreen } from './screens/ProjectDetailsScreen';
 import { ProjectProposalsScreen } from './screens/ProjectProposalsScreen';
 import { ProjectWorkspaceScreen } from './screens/ProjectWorkspaceScreen';
@@ -72,6 +86,8 @@ import { SubscriptionBillingScreen } from './screens/subscriptions/SubscriptionB
 import { SubscriptionCheckoutScreen } from './screens/subscriptions/SubscriptionCheckoutScreens';
 import { SubscriptionHubScreen } from './screens/subscriptions/SubscriptionHubScreen';
 import { UploadVideoScreen } from './screens/UploadVideoScreen';
+import { UploadStoryScreen } from './screens/UploadStoryScreen';
+import { UserAnalyticsScreen } from './screens/UserAnalyticsScreen';
 import { VerifyEmailScreen } from './screens/VerifyEmailScreen';
 import { VideoTranslationManagerScreen } from './screens/VideoTranslationManagerScreen';
 import { WelcomeScreen } from './screens/WelcomeScreen';
@@ -89,8 +105,23 @@ type OnboardingStackParamList = {
   ProfileSetup: undefined;
 };
 
+type RootAuthenticatedParamList = {
+  MainTabs:
+    | {
+        screen?: MainTabName;
+        params?: { screen?: string; params?: Record<string, unknown>; initial?: boolean };
+      }
+    | undefined;
+  UploadStory: undefined;
+  VerifyEmail: { initialToken?: string } | undefined;
+};
+
 type MainStackParamList = {
-  Tabs: undefined;
+  HomeRoot: undefined;
+  DiscoverRoot: undefined;
+  CreateRoot: undefined;
+  OpportunitiesRoot: undefined;
+  ProfileRoot: undefined;
   Settings: undefined;
   VerifyEmail: { initialToken?: string } | undefined;
   EditProfile: undefined;
@@ -126,39 +157,640 @@ type MainStackParamList = {
   SubscriptionCheckout: undefined;
   SubscriptionBilling: { initialTab?: 'payments' | 'invoices' | 'cancel' | 'recovery' } | undefined;
   VideoTranslationManager: { videoId?: string; initialTab?: 'tracks' | 'transcript' | 'preferences' | 'usage' } | undefined;
-  RewardsHub: undefined;
+  RewardsHub: { focusScratchCardId?: string } | undefined;
   BusinessLeads: undefined;
   LeadDetail: { leadId: string };
   LeadCrmSettings: undefined;
   MyEnquiries: undefined;
   RoleVerification: { initialRole?: string } | undefined;
+  UploadStory: undefined;
+  UserAnalytics: undefined;
+  NetworkHub: { initialTab?: 'connections' | 'requests' | 'followers' | 'following' } | undefined;
+  ProfileViews: undefined;
+  JobsHub: undefined;
+  CreateJob: undefined;
+  JobDetails: { jobId: string };
+  FeedPosts: undefined;
+  CreatePost: undefined;
 };
 
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
 const OnboardingStack = createNativeStackNavigator<OnboardingStackParamList>();
-const MainStack = createNativeStackNavigator<MainStackParamList>();
+const RootStack = createNativeStackNavigator<RootAuthenticatedParamList>();
+const HomeStack = createNativeStackNavigator<MainStackParamList>();
+const DiscoverStack = createNativeStackNavigator<MainStackParamList>();
+const CreateStack = createNativeStackNavigator<MainStackParamList>();
+const OpportunitiesStack = createNativeStackNavigator<MainStackParamList>();
+const ProfileStack = createNativeStackNavigator<MainStackParamList>();
 const Tab = createBottomTabNavigator();
 const rootNavRef = createNavigationContainerRef<Record<string, unknown>>();
 
-const MainTabs: React.FC<{
-  navigation: {
-    navigate: <K extends keyof MainStackParamList>(
-      name: K,
-      params?: MainStackParamList[K],
-    ) => void;
-  };
-}> = ({ navigation }) => {
+type TabStackCreator = ReturnType<typeof createNativeStackNavigator<MainStackParamList>>;
+
+/**
+ * Registers all shared authenticated detail and secondary screens inside each tab stack so
+ * navigating anywhere in the authenticated app preserves the active tab's back stack and keeps
+ * the bottom navigation bar consistently visible.
+ */
+function renderSharedDetailScreens(StackNav: TabStackCreator) {
+  return (
+    <>
+      <StackNav.Screen name="Settings">
+        {({ navigation }) => (
+          <SettingsScreen
+            onBack={() => navigation.goBack()}
+            onOpenSubscription={() => navigation.navigate('SubscriptionHub')}
+            onOpenLanguagePrefs={() =>
+              navigation.navigate('VideoTranslationManager', { initialTab: 'preferences' })
+            }
+            onOpenVerifyEmail={() => navigation.navigate('VerifyEmail')}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="EditProfile">
+        {({ navigation }) => (
+          <EditProfessionalProfileScreen onBack={() => navigation.goBack()} />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="EditRoles">
+        {({ navigation }) => (
+          <RoleSelectionScreen
+            onBack={() => navigation.goBack()}
+            onComplete={() => navigation.goBack()}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="Notifications">
+        {({ navigation }) => (
+          <NotificationsScreen
+            onBack={() => navigation.goBack()}
+            onNavigate={(screen, params) => {
+              if (screen === 'Tabs') {
+                (navigation.getParent() as { navigate?: (tab: MainTabName) => void } | undefined)?.navigate?.('Home');
+                return;
+              }
+              (navigation.navigate as (s: string, p?: Record<string, unknown>) => void)(
+                screen,
+                params,
+              );
+            }}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="SavedVideos">
+        {({ navigation }) => <SavedVideosScreen onBack={() => navigation.goBack()} />}
+      </StackNav.Screen>
+      <StackNav.Screen name="PublicProfile">
+        {({ navigation, route }) => (
+          <PublicProfileScreen
+            userId={route.params.userId}
+            onBack={() => navigation.goBack()}
+            onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
+            onOpenProfile={(targetUserId) => navigation.push('PublicProfile', { userId: targetUserId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CreateProject">
+        {({ navigation }) => (
+          <CreateProjectScreen
+            onBack={() => navigation.goBack()}
+            onCreated={(projectId) => navigation.replace('ProjectDetails', { projectId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="ProjectDetails">
+        {({ navigation, route }) => (
+          <ProjectDetailsScreen
+            projectId={route.params.projectId}
+            onBack={() => navigation.goBack()}
+            onOpenOwnerProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+            onOpenProposals={(projectId) => navigation.navigate('ProjectProposals', { projectId })}
+            onOpenWorkspace={(projectId) => navigation.navigate('ProjectWorkspace', { projectId })}
+            onOpenProject={(projectId) => navigation.push('ProjectDetails', { projectId })}
+            onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="ProjectProposals">
+        {({ navigation, route }) => (
+          <ProjectProposalsScreen
+            projectId={route.params.projectId}
+            onBack={() => navigation.goBack()}
+            onOpenApplicantProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+            onOpenWorkspace={(projectId) => navigation.navigate('ProjectWorkspace', { projectId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="ProjectWorkspace">
+        {({ navigation, route }) => (
+          <ProjectWorkspaceScreen
+            projectId={route.params.projectId}
+            onBack={() => navigation.goBack()}
+            onOpenTeamChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="MessagesInbox">
+        {({ navigation }) => (
+          <MessagesInboxScreen
+            onBack={() => navigation.goBack()}
+            onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
+            onOpenProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="Chat">
+        {({ navigation, route }) => (
+          <ChatScreen
+            conversationId={route.params.conversationId}
+            onBack={() => navigation.goBack()}
+            onOpenInfo={(conversationId) =>
+              navigation.navigate('ConversationInfo', { conversationId })
+            }
+            onOpenProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+            onOpenProject={(projectId) => navigation.navigate('ProjectDetails', { projectId })}
+            onOpenLead={(leadId) => navigation.navigate('LeadDetail', { leadId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="ConversationInfo">
+        {({ navigation, route }) => (
+          <ConversationInfoScreen
+            conversationId={route.params.conversationId}
+            onBack={() => navigation.goBack()}
+            onOpenProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+            onOpenProject={(projectId) => navigation.navigate('ProjectDetails', { projectId })}
+            onDeletedConversation={() => navigation.navigate('MessagesInbox')}
+          />
+        )}
+      </StackNav.Screen>
+
+      {/* Phase 5: Influencer & Sponsorship Marketplace */}
+      <StackNav.Screen name="CampaignMarketplace">
+        {({ navigation }) => (
+          <CampaignMarketplaceScreen
+            onBack={() => navigation.goBack()}
+            onOpenCampaign={(campaignId) => navigation.navigate('CampaignDetails', { campaignId })}
+            onCreateCampaign={() => navigation.navigate('CreateCampaign')}
+            onOpenCreatorHub={() => navigation.navigate('CreatorDashboard')}
+            onOpenCreatorDiscovery={() => navigation.navigate('CreatorDiscovery')}
+            onOpenBrandProfile={() => navigation.navigate('BrandProfile', {})}
+            onOpenMyCampaigns={() => navigation.navigate('MyCampaigns')}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CampaignDetails">
+        {({ navigation, route }) => (
+          <CampaignDetailsScreen
+            campaignId={route.params.campaignId}
+            onBack={() => navigation.goBack()}
+            onApply={(campaignId) => navigation.navigate('CampaignApply', { campaignId })}
+            onManageApplicants={(campaignId) =>
+              navigation.navigate('CampaignApplications', { campaignId })
+            }
+            onOpenBrand={(brandUserId) => navigation.navigate('BrandProfile', { brandUserId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CreateCampaign">
+        {({ navigation }) => (
+          <CreateCampaignScreen
+            onBack={() => navigation.goBack()}
+            onCreated={(campaignId) => navigation.replace('CampaignDetails', { campaignId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="MyCampaigns">
+        {({ navigation }) => (
+          <MyCampaignsScreen
+            onBack={() => navigation.goBack()}
+            onCreateCampaign={() => navigation.navigate('CreateCampaign')}
+            onOpenCampaign={(campaignId) => navigation.navigate('CampaignDetails', { campaignId })}
+            onManageApplicants={(campaignId) =>
+              navigation.navigate('CampaignApplications', { campaignId })
+            }
+            onOpenAnalytics={() => navigation.navigate('CampaignAnalytics', { mode: 'brand' })}
+            onOpenPayments={() => navigation.navigate('CampaignPaymentHistory')}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CampaignApply">
+        {({ navigation, route }) => (
+          <CampaignApplyScreen
+            campaignId={route.params.campaignId}
+            onBack={() => navigation.goBack()}
+            onSubmitted={() => navigation.replace('CampaignApplications', {})}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CampaignApplications">
+        {({ navigation, route }) => (
+          <CampaignApplicationsScreen
+            campaignId={route.params.campaignId}
+            onBack={() => navigation.goBack()}
+            onOpenNegotiation={(applicationId) =>
+              navigation.navigate('CampaignNegotiation', { applicationId })
+            }
+            onOpenCreatorProfile={(creatorUserId) =>
+              navigation.navigate('CreatorProfilePreview', { creatorUserId })
+            }
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CampaignNegotiation">
+        {({ navigation, route }) => (
+          <CampaignNegotiationScreen
+            applicationId={route.params.applicationId}
+            onBack={() => navigation.goBack()}
+            onOpenCollaboration={(collaborationId) =>
+              navigation.navigate('CampaignWorkspace', { collaborationId })
+            }
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CampaignWorkspace">
+        {({ navigation, route }) => (
+          <CampaignWorkspaceScreen
+            collaborationId={route.params.collaborationId}
+            onBack={() => navigation.goBack()}
+            onOpenSubmission={(collaborationId, deliverableId) =>
+              navigation.navigate('ContentSubmission', { collaborationId, deliverableId })
+            }
+            onOpenPayments={() => navigation.navigate('CampaignPaymentHistory')}
+            onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="ContentSubmission">
+        {({ navigation, route }) => (
+          <ContentSubmissionScreen
+            collaborationId={route.params.collaborationId}
+            initialDeliverableId={route.params.deliverableId}
+            onBack={() => navigation.goBack()}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CampaignAnalytics">
+        {({ navigation, route }) => (
+          <CampaignAnalyticsScreen
+            mode={route.params.mode}
+            onBack={() => navigation.goBack()}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="AffiliateDashboard">
+        {({ navigation }) => <AffiliateDashboardScreen onBack={() => navigation.goBack()} />}
+      </StackNav.Screen>
+      <StackNav.Screen name="CampaignPaymentHistory">
+        {({ navigation }) => (
+          <CampaignPaymentHistoryScreen onBack={() => navigation.goBack()} />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CreatorDashboard">
+        {({ navigation }) => (
+          <CreatorDashboardScreen
+            onBack={() => navigation.goBack()}
+            onEditProfile={() => navigation.navigate('CreatorProfileForm')}
+            onOpenAnalytics={() => navigation.navigate('CampaignAnalytics', { mode: 'creator' })}
+            onOpenAffiliate={() => navigation.navigate('AffiliateDashboard')}
+            onOpenPayments={() => navigation.navigate('CampaignPaymentHistory')}
+            onOpenCampaigns={() => navigation.navigate('CampaignMarketplace')}
+            onOpenApplications={() => navigation.navigate('CampaignApplications', {})}
+            onOpenWorkspace={(collaborationId) =>
+              navigation.navigate('CampaignWorkspace', { collaborationId })
+            }
+            onOpenRewards={() => navigation.navigate('RewardsHub')}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CreatorProfileForm">
+        {({ navigation }) => (
+          <CreatorProfileFormScreen
+            onBack={() => navigation.goBack()}
+            onSaved={() => navigation.goBack()}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CreatorDiscovery">
+        {({ navigation }) => (
+          <CreatorDiscoveryScreen
+            onBack={() => navigation.goBack()}
+            onOpenCreator={(creatorUserId) =>
+              navigation.navigate('CreatorProfilePreview', { creatorUserId })
+            }
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CreatorProfilePreview">
+        {({ navigation, route }) => (
+          <CreatorProfilePreviewScreen
+            creatorUserId={route.params.creatorUserId}
+            onBack={() => navigation.goBack()}
+            onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="BrandProfile">
+        {({ navigation, route }) => (
+          <BrandProfileScreen
+            brandUserId={route.params.brandUserId}
+            onBack={() => navigation.goBack()}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="SubscriptionHub">
+        {({ navigation }) => (
+          <SubscriptionHubScreen
+            onBack={() => navigation.goBack()}
+            onOpenCheckout={() => navigation.navigate('SubscriptionCheckout')}
+            onOpenBilling={(initialTab) =>
+              navigation.navigate('SubscriptionBilling', { initialTab })
+            }
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="SubscriptionCheckout">
+        {({ navigation }) => (
+          <SubscriptionCheckoutScreen
+            onBack={() => navigation.goBack()}
+            onCompleted={() => navigation.replace('SubscriptionHub')}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="SubscriptionBilling">
+        {({ navigation, route }) => (
+          <SubscriptionBillingScreen
+            initialTab={route.params?.initialTab}
+            onBack={() => navigation.goBack()}
+            onOpenCheckout={() => navigation.navigate('SubscriptionCheckout')}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="VideoTranslationManager">
+        {({ navigation, route }) => (
+          <VideoTranslationManagerScreen
+            videoId={route.params?.videoId}
+            initialTab={route.params?.initialTab}
+            onBack={() => navigation.goBack()}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="RewardsHub">
+        {({ navigation, route }) => (
+          <RewardsHubScreen
+            focusScratchCardId={route.params?.focusScratchCardId}
+            onBack={() => navigation.goBack()}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="BusinessLeads">
+        {({ navigation }) => (
+          <BusinessLeadsDashboardScreen
+            onBack={() => navigation.goBack()}
+            onOpenLead={(leadId) => navigation.navigate('LeadDetail', { leadId })}
+            onOpenSettings={() => navigation.navigate('LeadCrmSettings')}
+            onOpenSubscription={() => navigation.navigate('SubscriptionHub')}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="LeadDetail">
+        {({ navigation, route }) => (
+          <LeadDetailScreen
+            leadId={route.params.leadId}
+            onBack={() => navigation.goBack()}
+            onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="LeadCrmSettings">
+        {({ navigation }) => <LeadCrmSettingsScreen onBack={() => navigation.goBack()} />}
+      </StackNav.Screen>
+      <StackNav.Screen name="MyEnquiries">
+        {({ navigation }) => (
+          <MyEnquiriesScreen
+            onBack={() => navigation.goBack()}
+            onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
+            onOpenBusinessProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="RoleVerification">
+        {({ navigation, route }) => (
+          <RoleVerificationScreen
+            initialRole={route.params?.initialRole as never}
+            onBack={() => navigation.goBack()}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="UserAnalytics">
+        {({ navigation }) => <UserAnalyticsScreen onBack={() => navigation.goBack()} />}
+      </StackNav.Screen>
+      <StackNav.Screen name="NetworkHub">
+        {({ navigation, route }) => (
+          <NetworkHubScreen
+            initialTab={route.params?.initialTab}
+            onBack={() => navigation.goBack()}
+            onOpenPublicProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+            onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
+            onOpenProfileViews={() => navigation.navigate('ProfileViews')}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="ProfileViews">
+        {({ navigation }) => (
+          <ProfileViewsScreen
+            onBack={() => navigation.goBack()}
+            onOpenPublicProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="JobsHub">
+        {({ navigation }) => (
+          <JobsHubScreen
+            onBack={() => navigation.goBack()}
+            onOpenJob={(jobId) => navigation.navigate('JobDetails', { jobId })}
+            onCreateJob={() => navigation.navigate('CreateJob')}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CreateJob">
+        {({ navigation }) => (
+          <CreateJobScreen
+            onBack={() => navigation.goBack()}
+            onCreated={(jobId) => navigation.replace('JobDetails', { jobId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="JobDetails">
+        {({ navigation, route }) => (
+          <JobDetailsScreen
+            jobId={route.params.jobId}
+            onBack={() => navigation.goBack()}
+            onOpenPublicProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="FeedPosts">
+        {({ navigation }) => (
+          <FeedPostsScreen
+            onBack={() => navigation.goBack()}
+            onCreatePost={() => navigation.navigate('CreatePost')}
+            onOpenPublicProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+            onOpenJob={(jobId) => navigation.navigate('JobDetails', { jobId })}
+          />
+        )}
+      </StackNav.Screen>
+      <StackNav.Screen name="CreatePost">
+        {({ navigation }) => (
+          <CreatePostScreen
+            onBack={() => navigation.goBack()}
+            onCreated={() => navigation.replace('FeedPosts')}
+          />
+        )}
+      </StackNav.Screen>
+    </>
+  );
+}
+
+const HomeTabStackScreen: React.FC<{
+  navigation: { navigate: (tab: MainTabName) => void };
+}> = ({ navigation: tabNav }) => (
+  <HomeStack.Navigator screenOptions={{ headerShown: false }}>
+    <HomeStack.Screen name="HomeRoot">
+      {({ navigation }) => (
+        <HomeScreen
+          onOpenNotifications={() => navigation.navigate('Notifications')}
+          onOpenMessages={() => navigation.navigate('MessagesInbox')}
+          onOpenCreatorProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+          onOpenLanguagePrefs={() =>
+            navigation.navigate('VideoTranslationManager', { initialTab: 'preferences' })
+          }
+          onOpenDiscover={() => tabNav.navigate('Discover')}
+          onOpenOpportunities={() => tabNav.navigate('Opportunities')}
+          onOpenOwnProfile={() => tabNav.navigate('Profile')}
+          onOpenSubscription={() => navigation.navigate('SubscriptionHub')}
+          onOpenUploadStory={() => navigation.navigate('UploadStory')}
+          onOpenAnalytics={() => navigation.navigate('UserAnalytics')}
+          onOpenRewards={() => navigation.navigate('RewardsHub')}
+          onOpenRoleVerification={() => navigation.navigate('RoleVerification', {})}
+          onOpenBusinessLeads={() => navigation.navigate('BusinessLeads')}
+          onOpenSavedVideos={() => navigation.navigate('SavedVideos')}
+          onOpenSettings={() => navigation.navigate('Settings')}
+          onOpenNetworkHub={() => navigation.navigate('NetworkHub', {})}
+          onOpenProfileViews={() => navigation.navigate('ProfileViews')}
+          onOpenJobsHub={() => navigation.navigate('JobsHub')}
+          onOpenFeedPosts={() => navigation.navigate('FeedPosts')}
+        />
+      )}
+    </HomeStack.Screen>
+    {renderSharedDetailScreens(HomeStack)}
+  </HomeStack.Navigator>
+);
+
+const DiscoverTabStackScreen: React.FC = () => (
+  <DiscoverStack.Navigator screenOptions={{ headerShown: false }}>
+    <DiscoverStack.Screen name="DiscoverRoot">
+      {({ navigation }) => (
+        <DiscoverScreen
+          onOpenProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+        />
+      )}
+    </DiscoverStack.Screen>
+    {renderSharedDetailScreens(DiscoverStack)}
+  </DiscoverStack.Navigator>
+);
+
+const CreateTabStackScreen: React.FC<{
+  navigation: { navigate: (tab: MainTabName) => void };
+}> = ({ navigation: tabNav }) => (
+  <CreateStack.Navigator screenOptions={{ headerShown: false }}>
+    <CreateStack.Screen name="CreateRoot">
+      {({ navigation }) => (
+        <UploadVideoScreen
+          onOpenTranslationManager={(videoId) =>
+            navigation.navigate('VideoTranslationManager', { videoId })
+          }
+          onUploadSuccess={() => tabNav.navigate('Home')}
+        />
+      )}
+    </CreateStack.Screen>
+    {renderSharedDetailScreens(CreateStack)}
+  </CreateStack.Navigator>
+);
+
+const OpportunitiesTabStackScreen: React.FC = () => (
+  <OpportunitiesStack.Navigator screenOptions={{ headerShown: false }}>
+    <OpportunitiesStack.Screen name="OpportunitiesRoot">
+      {({ navigation }) => (
+        <OpportunitiesScreen
+          onOpenProject={(projectId) => navigation.navigate('ProjectDetails', { projectId })}
+          onCreateProject={() => navigation.navigate('CreateProject')}
+          onOpenWorkspace={(projectId) => navigation.navigate('ProjectWorkspace', { projectId })}
+          onOpenSponsorships={() => navigation.navigate('CampaignMarketplace')}
+          onOpenCreatorHub={() => navigation.navigate('CreatorDashboard')}
+          onOpenBrandCampaigns={() => navigation.navigate('MyCampaigns')}
+          onOpenJobsHub={() => navigation.navigate('JobsHub')}
+        />
+      )}
+    </OpportunitiesStack.Screen>
+    {renderSharedDetailScreens(OpportunitiesStack)}
+  </OpportunitiesStack.Navigator>
+);
+
+const ProfileTabStackScreen: React.FC = () => (
+  <ProfileStack.Navigator screenOptions={{ headerShown: false }}>
+    <ProfileStack.Screen name="ProfileRoot">
+      {({ navigation }) => (
+        <ProfileScreen
+          onOpenSettings={() => navigation.navigate('Settings')}
+          onEditProfile={() => navigation.navigate('EditProfile')}
+          onEditRoles={() => navigation.navigate('EditRoles')}
+          onOpenSavedVideos={() => navigation.navigate('SavedVideos')}
+          onOpenNotifications={() => navigation.navigate('Notifications')}
+          onOpenMessages={() => navigation.navigate('MessagesInbox')}
+          onOpenVerifyEmail={() => navigation.navigate('VerifyEmail')}
+          onOpenCreatorHub={() => navigation.navigate('CreatorDashboard')}
+          onOpenBrandProfile={() => navigation.navigate('BrandProfile', {})}
+          onOpenSubscription={() => navigation.navigate('SubscriptionHub')}
+          onOpenRewards={() => navigation.navigate('RewardsHub')}
+          onOpenBusinessLeads={() => navigation.navigate('BusinessLeads')}
+          onOpenMyEnquiries={() => navigation.navigate('MyEnquiries')}
+          onOpenRoleVerification={(initialRole) =>
+            navigation.navigate('RoleVerification', { initialRole })
+          }
+          onOpenPublicProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
+          onOpenAnalytics={() => navigation.navigate('UserAnalytics')}
+          onOpenUploadStory={() => navigation.navigate('UploadStory')}
+          onOpenNetworkHub={(initialTab) => navigation.navigate('NetworkHub', { initialTab })}
+          onOpenProfileViews={() => navigation.navigate('ProfileViews')}
+        />
+      )}
+    </ProfileStack.Screen>
+    {renderSharedDetailScreens(ProfileStack)}
+  </ProfileStack.Navigator>
+);
+
+const MainTabs: React.FC = () => {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const bottomInset = Platform.OS === 'web' ? 0 : Math.max(insets.bottom, 0);
 
   return (
     <Tab.Navigator
+      backBehavior="initialRoute"
       screenOptions={{
         headerShown: false,
+        tabBarHideOnKeyboard: Platform.OS !== 'web',
         tabBarActiveTintColor: theme.secondary,
         tabBarInactiveTintColor: theme.textMuted,
+        tabBarAllowFontScaling: true,
+        tabBarLabelStyle: {
+          fontSize: 10.5,
+          fontWeight: '700',
+        },
         tabBarStyle: {
-          height: 64,
-          paddingBottom: 8,
+          height: 64 + bottomInset,
+          paddingBottom: 8 + bottomInset,
           paddingTop: 6,
           backgroundColor: theme.surface,
           borderTopColor: theme.border,
@@ -167,111 +799,64 @@ const MainTabs: React.FC<{
     >
       <Tab.Screen
         name="Home"
+        component={HomeTabStackScreen}
         options={{
+          tabBarAccessibilityLabel: 'Home',
+          tabBarButtonTestID: 'tab-home',
           tabBarIcon: ({ color, size }) => <Ionicons name="home-outline" color={color} size={size} />,
         }}
-      >
-        {({ navigation: tabNav }) => (
-          <HomeScreen
-            onOpenNotifications={() => navigation.navigate('Notifications')}
-            onOpenMessages={() => navigation.navigate('MessagesInbox')}
-            onOpenCreatorProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
-            onOpenLanguagePrefs={() =>
-              navigation.navigate('VideoTranslationManager', { initialTab: 'preferences' })
-            }
-            onOpenDiscover={() => tabNav.navigate('Discover')}
-            onOpenOpportunities={() => tabNav.navigate('Opportunities')}
-            onOpenOwnProfile={() => tabNav.navigate('Profile')}
-          />
-        )}
-      </Tab.Screen>
+      />
 
       <Tab.Screen
         name="Discover"
+        component={DiscoverTabStackScreen}
         options={{
+          tabBarAccessibilityLabel: 'Discover',
+          tabBarButtonTestID: 'tab-discover',
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="compass-outline" color={color} size={size} />
           ),
         }}
-      >
-        {() => (
-          <DiscoverScreen
-            onOpenProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
-          />
-        )}
-      </Tab.Screen>
+      />
 
       <Tab.Screen
         name="Create"
+        component={CreateTabStackScreen}
         options={{
           tabBarLabel: '',
+          tabBarAccessibilityLabel: 'Create',
+          tabBarButtonTestID: 'tab-create',
           tabBarIcon: () => (
             <View style={[styles.createBtn, { backgroundColor: theme.secondary }]}>
               <Ionicons name="add" size={26} color="#FFFFFF" />
             </View>
           ),
         }}
-      >
-        {({ navigation: tabNav }) => (
-          <UploadVideoScreen
-            onOpenTranslationManager={(videoId) =>
-              navigation.navigate('VideoTranslationManager', { videoId })
-            }
-            onUploadSuccess={() => tabNav.navigate('Home')}
-          />
-        )}
-      </Tab.Screen>
+      />
 
       <Tab.Screen
         name="Opportunities"
+        component={OpportunitiesTabStackScreen}
         options={{
+          tabBarAccessibilityLabel: 'Opportunities',
+          tabBarButtonTestID: 'tab-opportunities',
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="briefcase-outline" color={color} size={size} />
           ),
         }}
-      >
-        {() => (
-          <OpportunitiesScreen
-            onOpenProject={(projectId) => navigation.navigate('ProjectDetails', { projectId })}
-            onCreateProject={() => navigation.navigate('CreateProject')}
-            onOpenWorkspace={(projectId) => navigation.navigate('ProjectWorkspace', { projectId })}
-            onOpenSponsorships={() => navigation.navigate('CampaignMarketplace')}
-            onOpenCreatorHub={() => navigation.navigate('CreatorDashboard')}
-            onOpenBrandCampaigns={() => navigation.navigate('MyCampaigns')}
-          />
-        )}
-      </Tab.Screen>
+      />
 
       <Tab.Screen
         name="Profile"
+        component={ProfileTabStackScreen}
         options={{
+          tabBarAccessibilityLabel: 'Profile',
+          tabBarButtonTestID: 'tab-profile',
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="person-outline" color={color} size={size} />
           ),
         }}
-      >
-        {() => (
-          <ProfileScreen
-            onOpenSettings={() => navigation.navigate('Settings')}
-            onEditProfile={() => navigation.navigate('EditProfile')}
-            onEditRoles={() => navigation.navigate('EditRoles')}
-            onOpenSavedVideos={() => navigation.navigate('SavedVideos')}
-            onOpenNotifications={() => navigation.navigate('Notifications')}
-            onOpenMessages={() => navigation.navigate('MessagesInbox')}
-            onOpenVerifyEmail={() => navigation.navigate('VerifyEmail')}
-            onOpenCreatorHub={() => navigation.navigate('CreatorDashboard')}
-            onOpenBrandProfile={() => navigation.navigate('BrandProfile', {})}
-            onOpenSubscription={() => navigation.navigate('SubscriptionHub')}
-            onOpenRewards={() => navigation.navigate('RewardsHub')}
-            onOpenBusinessLeads={() => navigation.navigate('BusinessLeads')}
-            onOpenMyEnquiries={() => navigation.navigate('MyEnquiries')}
-            onOpenRoleVerification={(initialRole) =>
-              navigation.navigate('RoleVerification', { initialRole })
-            }
-            onOpenPublicProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
-          />
-        )}
-      </Tab.Screen>
+      />
     </Tab.Navigator>
   );
 };
@@ -302,10 +887,23 @@ const RootNavigator: React.FC = () => {
     const notifTarget = pendingNotificationRef.current;
     if (notifTarget && canAccessMainStack) {
       pendingNotificationRef.current = null;
-      (rootNavRef.navigate as (screen: string, params?: Record<string, unknown>) => void)(
-        notifTarget.screen,
-        notifTarget.params,
-      );
+      const activeTab = extractActiveMainTab(rootNavRef.getRootState());
+      const action = buildNotificationNavigationAction(notifTarget, activeTab);
+      const nav = rootNavRef.navigate as (screen: string, params?: Record<string, unknown>) => void;
+      if (action.type === 'ROOT') {
+        nav(action.screen, action.params);
+      } else if (action.type === 'TAB') {
+        nav('MainTabs', { screen: action.tab });
+      } else {
+        nav(action.rootScreen, {
+          screen: action.tab,
+          params: {
+            screen: action.screen,
+            params: action.params,
+            initial: action.initial,
+          },
+        });
+      }
     }
   }, [canAccessMainStack, isAuthenticated, navReady]);
 
@@ -318,6 +916,8 @@ const RootNavigator: React.FC = () => {
   }, [isAuthenticated]);
 
   useEffect(() => {
+    void ensureUserNotificationChannel();
+
     const handleIncomingUrl = (url: string | null | undefined) => {
       const token = parseVerificationDeepLink(url);
       if (!token) return;
@@ -330,6 +930,7 @@ const RootNavigator: React.FC = () => {
       .catch(() => {});
 
     const linkSub = Linking.addEventListener('url', ({ url }) => handleIncomingUrl(url));
+    const foregroundPushCleanup = subscribeUserForegroundPushMessages();
     const pushSubCleanup = subscribeUserNotificationTaps((target) => {
       pendingNotificationRef.current = target;
       flushPendingNavigation();
@@ -337,6 +938,7 @@ const RootNavigator: React.FC = () => {
 
     return () => {
       linkSub.remove();
+      foregroundPushCleanup();
       pushSubCleanup();
     };
   }, [flushPendingNavigation]);
@@ -413,385 +1015,25 @@ const RootNavigator: React.FC = () => {
           </OnboardingStack.Screen>
         </OnboardingStack.Navigator>
       ) : (
-        <MainStack.Navigator screenOptions={{ headerShown: false }}>
-          <MainStack.Screen name="Tabs" component={MainTabs} />
-          <MainStack.Screen name="Settings">
+        <RootStack.Navigator screenOptions={{ headerShown: false }}>
+          <RootStack.Screen name="MainTabs" component={MainTabs} />
+          <RootStack.Screen name="UploadStory">
             {({ navigation }) => (
-              <SettingsScreen
+              <UploadStoryScreen
                 onBack={() => navigation.goBack()}
-                onOpenSubscription={() => navigation.navigate('SubscriptionHub')}
-                onOpenLanguagePrefs={() =>
-                  navigation.navigate('VideoTranslationManager', { initialTab: 'preferences' })
-                }
-                onOpenVerifyEmail={() => navigation.navigate('VerifyEmail')}
+                onPublished={() => navigation.goBack()}
               />
             )}
-          </MainStack.Screen>
-          <MainStack.Screen name="VerifyEmail">
+          </RootStack.Screen>
+          <RootStack.Screen name="VerifyEmail">
             {({ navigation, route }) => (
               <VerifyEmailScreen
                 initialToken={route.params?.initialToken}
                 onBack={() => navigation.goBack()}
               />
             )}
-          </MainStack.Screen>
-          <MainStack.Screen name="EditProfile">
-            {({ navigation }) => (
-              <EditProfessionalProfileScreen onBack={() => navigation.goBack()} />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="EditRoles">
-            {({ navigation }) => (
-              <RoleSelectionScreen
-                onBack={() => navigation.goBack()}
-                onComplete={() => navigation.goBack()}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="Notifications">
-            {({ navigation }) => <NotificationsScreen onBack={() => navigation.goBack()} />}
-          </MainStack.Screen>
-          <MainStack.Screen name="SavedVideos">
-            {({ navigation }) => <SavedVideosScreen onBack={() => navigation.goBack()} />}
-          </MainStack.Screen>
-          <MainStack.Screen name="PublicProfile">
-            {({ navigation, route }) => (
-              <PublicProfileScreen
-                userId={route.params.userId}
-                onBack={() => navigation.goBack()}
-                onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
-                onOpenProfile={(targetUserId) => navigation.push('PublicProfile', { userId: targetUserId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="CreateProject">
-            {({ navigation }) => (
-              <CreateProjectScreen
-                onBack={() => navigation.goBack()}
-                onCreated={(projectId) => navigation.replace('ProjectDetails', { projectId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="ProjectDetails">
-            {({ navigation, route }) => (
-              <ProjectDetailsScreen
-                projectId={route.params.projectId}
-                onBack={() => navigation.goBack()}
-                onOpenOwnerProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
-                onOpenProposals={(projectId) => navigation.navigate('ProjectProposals', { projectId })}
-                onOpenWorkspace={(projectId) => navigation.navigate('ProjectWorkspace', { projectId })}
-                onOpenProject={(projectId) => navigation.push('ProjectDetails', { projectId })}
-                onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="ProjectProposals">
-            {({ navigation, route }) => (
-              <ProjectProposalsScreen
-                projectId={route.params.projectId}
-                onBack={() => navigation.goBack()}
-                onOpenApplicantProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
-                onOpenWorkspace={(projectId) => navigation.navigate('ProjectWorkspace', { projectId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="ProjectWorkspace">
-            {({ navigation, route }) => (
-              <ProjectWorkspaceScreen
-                projectId={route.params.projectId}
-                onBack={() => navigation.goBack()}
-                onOpenTeamChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="MessagesInbox">
-            {({ navigation }) => (
-              <MessagesInboxScreen
-                onBack={() => navigation.goBack()}
-                onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
-                onOpenProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="Chat">
-            {({ navigation, route }) => (
-              <ChatScreen
-                conversationId={route.params.conversationId}
-                onBack={() => navigation.goBack()}
-                onOpenInfo={(conversationId) =>
-                  navigation.navigate('ConversationInfo', { conversationId })
-                }
-                onOpenProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
-                onOpenProject={(projectId) => navigation.navigate('ProjectDetails', { projectId })}
-                onOpenLead={(leadId) => navigation.navigate('LeadDetail', { leadId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="ConversationInfo">
-            {({ navigation, route }) => (
-              <ConversationInfoScreen
-                conversationId={route.params.conversationId}
-                onBack={() => navigation.goBack()}
-                onOpenProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
-                onOpenProject={(projectId) => navigation.navigate('ProjectDetails', { projectId })}
-                onDeletedConversation={() => navigation.navigate('MessagesInbox')}
-              />
-            )}
-          </MainStack.Screen>
-
-          {/* Phase 5: Influencer & Sponsorship Marketplace */}
-          <MainStack.Screen name="CampaignMarketplace">
-            {({ navigation }) => (
-              <CampaignMarketplaceScreen
-                onBack={() => navigation.goBack()}
-                onOpenCampaign={(campaignId) => navigation.navigate('CampaignDetails', { campaignId })}
-                onCreateCampaign={() => navigation.navigate('CreateCampaign')}
-                onOpenCreatorHub={() => navigation.navigate('CreatorDashboard')}
-                onOpenCreatorDiscovery={() => navigation.navigate('CreatorDiscovery')}
-                onOpenBrandProfile={() => navigation.navigate('BrandProfile', {})}
-                onOpenMyCampaigns={() => navigation.navigate('MyCampaigns')}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="CampaignDetails">
-            {({ navigation, route }) => (
-              <CampaignDetailsScreen
-                campaignId={route.params.campaignId}
-                onBack={() => navigation.goBack()}
-                onApply={(campaignId) => navigation.navigate('CampaignApply', { campaignId })}
-                onManageApplicants={(campaignId) =>
-                  navigation.navigate('CampaignApplications', { campaignId })
-                }
-                onOpenBrand={(brandUserId) => navigation.navigate('BrandProfile', { brandUserId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="CreateCampaign">
-            {({ navigation }) => (
-              <CreateCampaignScreen
-                onBack={() => navigation.goBack()}
-                onCreated={(campaignId) => navigation.replace('CampaignDetails', { campaignId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="MyCampaigns">
-            {({ navigation }) => (
-              <MyCampaignsScreen
-                onBack={() => navigation.goBack()}
-                onCreateCampaign={() => navigation.navigate('CreateCampaign')}
-                onOpenCampaign={(campaignId) => navigation.navigate('CampaignDetails', { campaignId })}
-                onManageApplicants={(campaignId) =>
-                  navigation.navigate('CampaignApplications', { campaignId })
-                }
-                onOpenAnalytics={() => navigation.navigate('CampaignAnalytics', { mode: 'brand' })}
-                onOpenPayments={() => navigation.navigate('CampaignPaymentHistory')}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="CampaignApply">
-            {({ navigation, route }) => (
-              <CampaignApplyScreen
-                campaignId={route.params.campaignId}
-                onBack={() => navigation.goBack()}
-                onSubmitted={() => navigation.replace('CampaignApplications', {})}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="CampaignApplications">
-            {({ navigation, route }) => (
-              <CampaignApplicationsScreen
-                campaignId={route.params.campaignId}
-                onBack={() => navigation.goBack()}
-                onOpenNegotiation={(applicationId) =>
-                  navigation.navigate('CampaignNegotiation', { applicationId })
-                }
-                onOpenCreatorProfile={(creatorUserId) =>
-                  navigation.navigate('CreatorProfilePreview', { creatorUserId })
-                }
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="CampaignNegotiation">
-            {({ navigation, route }) => (
-              <CampaignNegotiationScreen
-                applicationId={route.params.applicationId}
-                onBack={() => navigation.goBack()}
-                onOpenCollaboration={(collaborationId) =>
-                  navigation.navigate('CampaignWorkspace', { collaborationId })
-                }
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="CampaignWorkspace">
-            {({ navigation, route }) => (
-              <CampaignWorkspaceScreen
-                collaborationId={route.params.collaborationId}
-                onBack={() => navigation.goBack()}
-                onOpenSubmission={(collaborationId, deliverableId) =>
-                  navigation.navigate('ContentSubmission', { collaborationId, deliverableId })
-                }
-                onOpenPayments={() => navigation.navigate('CampaignPaymentHistory')}
-                onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="ContentSubmission">
-            {({ navigation, route }) => (
-              <ContentSubmissionScreen
-                collaborationId={route.params.collaborationId}
-                initialDeliverableId={route.params.deliverableId}
-                onBack={() => navigation.goBack()}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="CampaignAnalytics">
-            {({ navigation, route }) => (
-              <CampaignAnalyticsScreen
-                mode={route.params.mode}
-                onBack={() => navigation.goBack()}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="AffiliateDashboard">
-            {({ navigation }) => <AffiliateDashboardScreen onBack={() => navigation.goBack()} />}
-          </MainStack.Screen>
-          <MainStack.Screen name="CampaignPaymentHistory">
-            {({ navigation }) => (
-              <CampaignPaymentHistoryScreen onBack={() => navigation.goBack()} />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="CreatorDashboard">
-            {({ navigation }) => (
-              <CreatorDashboardScreen
-                onBack={() => navigation.goBack()}
-                onEditProfile={() => navigation.navigate('CreatorProfileForm')}
-                onOpenAnalytics={() => navigation.navigate('CampaignAnalytics', { mode: 'creator' })}
-                onOpenAffiliate={() => navigation.navigate('AffiliateDashboard')}
-                onOpenPayments={() => navigation.navigate('CampaignPaymentHistory')}
-                onOpenCampaigns={() => navigation.navigate('CampaignMarketplace')}
-                onOpenApplications={() => navigation.navigate('CampaignApplications', {})}
-                onOpenWorkspace={(collaborationId) =>
-                  navigation.navigate('CampaignWorkspace', { collaborationId })
-                }
-                onOpenRewards={() => navigation.navigate('RewardsHub')}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="CreatorProfileForm">
-            {({ navigation }) => (
-              <CreatorProfileFormScreen
-                onBack={() => navigation.goBack()}
-                onSaved={() => navigation.goBack()}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="CreatorDiscovery">
-            {({ navigation }) => (
-              <CreatorDiscoveryScreen
-                onBack={() => navigation.goBack()}
-                onOpenCreator={(creatorUserId) =>
-                  navigation.navigate('CreatorProfilePreview', { creatorUserId })
-                }
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="CreatorProfilePreview">
-            {({ navigation, route }) => (
-              <CreatorProfilePreviewScreen
-                creatorUserId={route.params.creatorUserId}
-                onBack={() => navigation.goBack()}
-                onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="BrandProfile">
-            {({ navigation, route }) => (
-              <BrandProfileScreen
-                brandUserId={route.params.brandUserId}
-                onBack={() => navigation.goBack()}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="SubscriptionHub">
-            {({ navigation }) => (
-              <SubscriptionHubScreen
-                onBack={() => navigation.goBack()}
-                onOpenCheckout={() => navigation.navigate('SubscriptionCheckout')}
-                onOpenBilling={(initialTab) =>
-                  navigation.navigate('SubscriptionBilling', { initialTab })
-                }
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="SubscriptionCheckout">
-            {({ navigation }) => (
-              <SubscriptionCheckoutScreen
-                onBack={() => navigation.goBack()}
-                onCompleted={() => navigation.replace('SubscriptionHub')}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="SubscriptionBilling">
-            {({ navigation, route }) => (
-              <SubscriptionBillingScreen
-                initialTab={route.params?.initialTab}
-                onBack={() => navigation.goBack()}
-                onOpenCheckout={() => navigation.navigate('SubscriptionCheckout')}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="VideoTranslationManager">
-            {({ navigation, route }) => (
-              <VideoTranslationManagerScreen
-                videoId={route.params?.videoId}
-                initialTab={route.params?.initialTab}
-                onBack={() => navigation.goBack()}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="RewardsHub">
-            {({ navigation }) => <RewardsHubScreen onBack={() => navigation.goBack()} />}
-          </MainStack.Screen>
-          <MainStack.Screen name="BusinessLeads">
-            {({ navigation }) => (
-              <BusinessLeadsDashboardScreen
-                onBack={() => navigation.goBack()}
-                onOpenLead={(leadId) => navigation.navigate('LeadDetail', { leadId })}
-                onOpenSettings={() => navigation.navigate('LeadCrmSettings')}
-                onOpenSubscription={() => navigation.navigate('SubscriptionHub')}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="LeadDetail">
-            {({ navigation, route }) => (
-              <LeadDetailScreen
-                leadId={route.params.leadId}
-                onBack={() => navigation.goBack()}
-                onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="LeadCrmSettings">
-            {({ navigation }) => <LeadCrmSettingsScreen onBack={() => navigation.goBack()} />}
-          </MainStack.Screen>
-          <MainStack.Screen name="MyEnquiries">
-            {({ navigation }) => (
-              <MyEnquiriesScreen
-                onBack={() => navigation.goBack()}
-                onOpenChat={(conversationId) => navigation.navigate('Chat', { conversationId })}
-                onOpenBusinessProfile={(userId) => navigation.navigate('PublicProfile', { userId })}
-              />
-            )}
-          </MainStack.Screen>
-          <MainStack.Screen name="RoleVerification">
-            {({ navigation, route }) => (
-              <RoleVerificationScreen
-                initialRole={route.params?.initialRole as never}
-                onBack={() => navigation.goBack()}
-              />
-            )}
-          </MainStack.Screen>
-        </MainStack.Navigator>
+          </RootStack.Screen>
+        </RootStack.Navigator>
       )}
     </NavigationContainer>
   );

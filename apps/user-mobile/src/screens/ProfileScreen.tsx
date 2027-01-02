@@ -15,6 +15,9 @@ import {
   BUSINESS_SERVICE_SCOPE_LABELS,
   ProfessionalProfile,
   RewardWallet,
+  SubscriptionTrialItem,
+  UserSelectableAvailability,
+  UserSubscriptionItem,
   VideoItem,
 } from '@vyonex/shared-types';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -25,13 +28,16 @@ import {
 } from '@vyonex/shared-utils';
 import { RewardBadge } from '../components/RewardBadge';
 import { FollowListModal } from '../components/FollowListModal';
+import { StoryHighlightsStrip } from '../components/StoryHighlightsStrip';
 import {
   VAvatar,
   VBadge,
   VButton,
   VCard,
+  VInput,
   VSegmentedControl,
   VTintedBand,
+  useVToast,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -53,7 +59,19 @@ interface ProfileScreenProps {
   onOpenMyEnquiries?: () => void;
   onOpenRoleVerification?: (initialRole?: string) => void;
   onOpenPublicProfile?: (userId: string) => void;
+  onOpenAnalytics?: () => void;
+  onOpenUploadStory?: () => void;
+  onOpenNetworkHub?: (initialTab?: 'connections' | 'requests' | 'followers' | 'following') => void;
+  onOpenProfileViews?: () => void;
 }
+
+const AVAILABILITY_PILLS: Array<{ key: UserSelectableAvailability; label: string }> = [
+  { key: 'AVAILABLE', label: 'Available' },
+  { key: 'BUSY', label: 'Busy' },
+  { key: 'DO_NOT_DISTURB', label: 'Do Not Disturb' },
+  { key: 'AWAY', label: 'Away' },
+  { key: 'ON_LEAVE', label: 'On Leave' },
+];
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onOpenSettings,
@@ -71,27 +89,48 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onOpenMyEnquiries,
   onOpenRoleVerification,
   onOpenPublicProfile,
+  onOpenAnalytics,
+  onOpenUploadStory,
+  onOpenNetworkHub,
+  onOpenProfileViews,
 }) => {
   const { user, switchRole } = useAuth();
   const { theme } = useTheme();
+  const { showToast } = useVToast();
   const [profile, setProfile] = useState<ProfessionalProfile | null>(null);
   const [wallet, setWallet] = useState<RewardWallet | null>(null);
+  const [trial, setTrial] = useState<SubscriptionTrialItem | null>(null);
+  const [subscription, setSubscription] = useState<UserSubscriptionItem | null>(null);
   const [myVideos, setMyVideos] = useState<VideoItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [profileTab, setProfileTab] = useState<'overview' | 'work' | 'hub'>('overview');
   const [followModalTab, setFollowModalTab] = useState<'followers' | 'following' | null>(null);
+  const [editingStatusNote, setEditingStatusNote] = useState(false);
+  const [statusMessageDraft, setStatusMessageDraft] = useState('');
+  const [statusEmojiDraft, setStatusEmojiDraft] = useState('');
+  const [savingStatus, setSavingStatus] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [profRes, vidRes, walRes] = await Promise.all([
+      const [profRes, vidRes, walRes, subRes, unreadRes] = await Promise.all([
         userApi.profiles.getMine(),
         userApi.videos.getMine(1, 10),
         userApi.rewards.getWallet().catch(() => null),
+        userApi.subscriptions.getMySubscription().catch(() => null),
+        userApi.notifications.unreadCount().catch(() => null),
       ]);
       setProfile(profRes.data);
+      setStatusMessageDraft(profRes.data.statusMessage ?? '');
+      setStatusEmojiDraft(profRes.data.statusEmoji ?? '');
       setMyVideos(vidRes.data.items);
       if (walRes) setWallet(walRes.data);
+      if (subRes) {
+        setTrial(subRes.data.trial);
+        setSubscription(subRes.data.subscription);
+      }
+      if (unreadRes) setUnreadCount(unreadRes.data.unreadCount);
     } catch {
       // Ignore transient errors
     } finally {
@@ -106,6 +145,42 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   if (!user) return null;
 
   const activeRole = user.activeRole;
+
+  const handleSetAvailability = async (next: UserSelectableAvailability) => {
+    try {
+      await userApi.messages.updatePresencePrivacy({
+        availability: next,
+        ...(next === 'DO_NOT_DISTURB'
+          ? { dndUntil: new Date(Date.now() + 8 * 3600_000).toISOString() }
+          : { dndUntil: null }),
+      });
+      if (profile) {
+        setProfile({ ...profile, availability: next });
+      }
+      showToast(`Status set to ${next.replace(/_/g, ' ')}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to update availability', 'error');
+    }
+  };
+
+  const handleSaveStatusNote = async (clear = false) => {
+    setSavingStatus(true);
+    try {
+      const res = await userApi.profiles.updateStatusNote({
+        statusMessage: clear ? '' : statusMessageDraft.trim(),
+        statusEmoji: clear ? '' : statusEmojiDraft.trim() || undefined,
+        expiresInHours: 24,
+        clear,
+      });
+      setProfile(res.data);
+      setEditingStatusNote(false);
+      showToast(clear ? 'Status note cleared' : 'Status note updated', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to update status note', 'error');
+    } finally {
+      setSavingStatus(false);
+    }
+  };
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
@@ -123,6 +198,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               style={[styles.iconBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}
             >
               <Ionicons name="notifications-outline" size={20} color={theme.textPrimary} />
+              {unreadCount > 0 && (
+                <View style={styles.badgeDot}>
+                  <Text style={styles.badgeDotText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+                </View>
+              )}
             </TouchableOpacity>
             <TouchableOpacity
               onPress={onOpenSettings}
@@ -211,8 +291,22 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </View>
           </View>
 
-          {/* Followers / Following / Videos Stats */}
+          {/* Connections / Followers / Following / Videos Stats */}
           <View style={[styles.statsBar, { borderColor: theme.divider, backgroundColor: theme.surfaceSubtle, borderRadius: 12 }]}>
+            <TouchableOpacity
+              style={styles.statCell}
+              activeOpacity={0.75}
+              onPress={() => onOpenNetworkHub?.('connections')}
+              accessibilityRole="button"
+              accessibilityLabel="View mutual connections"
+            >
+              <Text style={[styles.statVal, { color: theme.textPrimary }]}>
+                {formatCompactCount(profile?.connectionsCount ?? 0)}
+              </Text>
+              <Text style={[styles.statLbl, { color: theme.secondary, fontWeight: '600' }]}>
+                Connections
+              </Text>
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.statCell}
               activeOpacity={0.75}
@@ -249,17 +343,186 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </View>
           </View>
 
-          {(profile?.bio || user.bio) && (
-            <Text style={[styles.bio, { color: theme.textSecondary }]}>
-              {profile?.bio ?? user.bio}
+          {profile?.headline && (
+            <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+              {profile.headline}
             </Text>
           )}
+          {profile?.openToWork && (
+            <View style={{ flexDirection: 'row' }}>
+              <VBadge label="Open to Opportunities & Projects" tone="success" />
+            </View>
+          )}
+          {(profile?.about || profile?.bio || user.bio) && (
+            <Text style={[styles.bio, { color: theme.textSecondary }]}>
+              {profile?.about ?? profile?.bio ?? user.bio}
+            </Text>
+          )}
+
+          {/* Availability & WhatsApp-style Status Note */}
+          <View style={{ gap: 8, paddingTop: 4 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {AVAILABILITY_PILLS.map((pill) => {
+                const active = (profile?.availability ?? 'AVAILABLE') === pill.key;
+                return (
+                  <TouchableOpacity
+                    key={pill.key}
+                    onPress={() => void handleSetAvailability(pill.key)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: active ? theme.secondary : theme.border,
+                      backgroundColor: active ? theme.secondary : theme.surfaceSubtle,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '700',
+                        color: active ? '#FFF' : theme.textSecondary,
+                      }}
+                    >
+                      {pill.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TouchableOpacity
+              onPress={() => setEditingStatusNote((v) => !v)}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                borderRadius: 10,
+                backgroundColor: theme.surfaceSubtle,
+              }}
+            >
+              <Text style={{ fontSize: 12, color: theme.textPrimary, flex: 1 }}>
+                {profile?.statusMessage
+                  ? `${profile.statusEmoji ? `${profile.statusEmoji} ` : ''}${profile.statusMessage}`
+                  : 'Set a short About / Status note (24h)'}
+              </Text>
+              <Ionicons name="create-outline" size={16} color={theme.secondary} />
+            </TouchableOpacity>
+
+            {editingStatusNote && (
+              <VCard style={{ gap: 8 }}>
+                <VInput
+                  label="Emoji (optional)"
+                  value={statusEmojiDraft}
+                  onChangeText={setStatusEmojiDraft}
+                  placeholder="💼 / 🚀"
+                  maxLength={8}
+                />
+                <VInput
+                  label="Short Status / About Note"
+                  value={statusMessageDraft}
+                  onChangeText={setStatusMessageDraft}
+                  placeholder="Available for cloud architecture consulting"
+                  maxLength={140}
+                />
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <VButton
+                    title="Save Note"
+                    loading={savingStatus}
+                    onPress={() => void handleSaveStatusNote(false)}
+                    style={{ flex: 1 }}
+                  />
+                  <VButton
+                    title="Clear"
+                    variant="outline"
+                    loading={savingStatus}
+                    onPress={() => void handleSaveStatusNote(true)}
+                  />
+                </View>
+              </VCard>
+            )}
+          </View>
 
           <View style={styles.actionRow}>
             <VButton title="Edit Profile" variant="outline" onPress={onEditProfile} style={{ flex: 1 }} />
             <VButton title="Manage Roles" onPress={onEditRoles} style={{ flex: 1 }} />
           </View>
+          {(onOpenNetworkHub || onOpenProfileViews) && (
+            <View style={styles.actionRow}>
+              {onOpenNetworkHub && (
+                <VButton
+                  title="Network Hub"
+                  variant="outline"
+                  onPress={() => onOpenNetworkHub('connections')}
+                  style={{ flex: 1 }}
+                  leftIcon={<Ionicons name="people-outline" size={16} color={theme.secondary} />}
+                />
+              )}
+              {onOpenProfileViews && (
+                <VButton
+                  title="Profile Views"
+                  variant="outline"
+                  onPress={onOpenProfileViews}
+                  style={{ flex: 1 }}
+                  leftIcon={<Ionicons name="eye-outline" size={16} color={theme.secondary} />}
+                />
+              )}
+            </View>
+          )}
         </VCard>
+
+        <StoryHighlightsStrip
+          userId={user.id}
+          creatorName={user.fullName}
+          creatorAvatarUrl={profile?.avatarUrl ?? user.avatarUrl}
+          creatorVerified={user.isVerified}
+          isOwnProfile
+          onAddStory={onOpenUploadStory}
+        />
+
+        {onOpenSubscription &&
+          (trial?.status === 'ACTIVE' || trial?.status === 'EXPIRED' || subscription) && (
+            <VTintedBand tone="blue" style={{ gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                  {subscription?.status === 'ACTIVE' || subscription?.status === 'CANCEL_PENDING'
+                    ? 'FIC VYONEX Premium Membership'
+                    : trial?.status === 'ACTIVE'
+                    ? `Free Trial · ${trial.remainingDays} ${trial.remainingDays === 1 ? 'Day' : 'Days'} Pending`
+                    : 'Free Trial Expired'}
+                </Text>
+                <VBadge
+                  label={
+                    subscription?.status === 'ACTIVE' || subscription?.status === 'CANCEL_PENDING'
+                      ? subscription.status
+                      : trial?.status === 'ACTIVE'
+                      ? `${trial.remainingDays}d left`
+                      : 'RENEW'
+                  }
+                  tone={trial?.status === 'EXPIRED' && !subscription?.hasActiveEntitlement ? 'warning' : 'cyan'}
+                />
+              </View>
+              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                {subscription?.status === 'ACTIVE' && subscription.nextBillingAt
+                  ? `Next billing on ${new Date(subscription.nextBillingAt).toUTCString()}`
+                  : trial?.status === 'ACTIVE' && trial.expiresAt
+                  ? `Your 7-day trial runs until ${new Date(trial.expiresAt).toUTCString()}.`
+                  : 'Subscribe for ₹149/month to keep Pro Analytics and AI Translation benefits.'}
+              </Text>
+              <VButton
+                title={
+                  trial?.status === 'ACTIVE' && !['ACTIVE', 'CANCEL_PENDING'].includes(subscription?.status ?? '')
+                    ? `Manage Membership (${trial.remainingDays}d trial left)`
+                    : 'Manage Membership & AutoPay'
+                }
+                variant="outline"
+                onPress={onOpenSubscription}
+                leftIcon={<Ionicons name="card-outline" size={16} color={theme.secondary} />}
+              />
+            </VTintedBand>
+          )}
 
         <VSegmentedControl
           options={[
@@ -409,9 +672,20 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
               Ecosystem Tools &amp; Billing
             </Text>
+            {onOpenAnalytics && (
+              <VButton
+                title="Creator & Business Analytics"
+                onPress={onOpenAnalytics}
+                leftIcon={<Ionicons name="bar-chart-outline" size={16} color="#FFFFFF" />}
+              />
+            )}
             {onOpenSubscription && (
               <VButton
-                title="FIC VYONEX Premium & UPI AutoPay"
+                title={
+                  trial?.status === 'ACTIVE'
+                    ? `FIC VYONEX Premium (${trial.remainingDays}d trial pending)`
+                    : 'FIC VYONEX Premium & UPI AutoPay'
+                }
                 onPress={onOpenSubscription}
                 leftIcon={<Ionicons name="card-outline" size={16} color="#FFFFFF" />}
               />
@@ -478,6 +752,7 @@ const styles = StyleSheet.create({
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   screenTitle: { fontSize: 20, fontWeight: '800' },
   iconBtn: {
+    position: 'relative',
     width: 40,
     height: 40,
     borderRadius: 12,
@@ -485,6 +760,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  badgeDot: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    backgroundColor: '#EF4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  badgeDotText: { color: '#FFFFFF', fontSize: 9, fontWeight: '800' },
   profileCard: { gap: 12, overflow: 'hidden' },
   coverImg: { width: '100%', height: 96, borderRadius: 12 },
   coverFallback: { width: '100%', height: 74, borderRadius: 12 },

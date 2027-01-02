@@ -23,6 +23,7 @@ import {
   RoleVerificationRecordItem,
 } from '@vyonex/shared-types';
 import { getRoleLabel } from '@vyonex/shared-utils';
+import { isSafeHttpUrl, normalizeHttpUrlString } from '@vyonex/validation';
 import {
   VBadge,
   VButton,
@@ -109,6 +110,73 @@ export const RoleVerificationScreen: React.FC<RoleVerificationScreenProps> = ({
   const activeRecord = records.find((r) => r.accountRole === selectedRole) ?? null;
   const activeStatus: RoleVerificationDisplayStatus =
     activeRecord?.verificationStatus ?? 'NOT_SUBMITTED';
+
+  const getRoleFieldHints = (role: AccountRole) => {
+    switch (role) {
+      case 'INFLUENCER':
+        return {
+          orgLabel: 'Primary Creator Handle / Channel Name *',
+          orgPlaceholder: 'e.g., @techfounder_in',
+          urlLabel: 'Public Creator Channel URL *',
+          urlPlaceholder: 'https://youtube.com/@handle or instagram.com/...',
+          requireOrg: true,
+          requireUrl: true,
+          requireUrlOrFile: true,
+        };
+      case 'CONTENT_CREATOR':
+        return {
+          orgLabel: 'Creator Brand / Channel Name *',
+          orgPlaceholder: 'e.g., FinTech Weekly Studio',
+          urlLabel: 'Channel or Portfolio URL * (or attach file)',
+          urlPlaceholder: 'https://...',
+          requireOrg: true,
+          requireUrl: false,
+          requireUrlOrFile: true,
+        };
+      case 'FREELANCER':
+        return {
+          orgLabel: 'Practice Name / Domain Specialty (Optional)',
+          orgPlaceholder: 'e.g., Full-Stack React & Node Consultant',
+          urlLabel: 'Portfolio / GitHub / LinkedIn URL * (or attach sample)',
+          urlPlaceholder: 'https://github.com/username or portfolio site',
+          requireOrg: false,
+          requireUrl: false,
+          requireUrlOrFile: true,
+        };
+      case 'COMPANY_OWNER':
+        return {
+          orgLabel: 'Registered Company / Trade Name *',
+          orgPlaceholder: 'e.g., Forge India Connect Pvt. Ltd.',
+          urlLabel: 'Official Company Website URL * (or attach GST/CIN)',
+          urlPlaceholder: 'https://www.company.com',
+          requireOrg: true,
+          requireUrl: false,
+          requireUrlOrFile: true,
+        };
+      case 'BRAND_ADVERTISER':
+      case 'SPONSOR':
+        return {
+          orgLabel: 'Brand or Sponsoring Organization *',
+          orgPlaceholder: 'e.g., Acme Enterprises India',
+          urlLabel: 'Official Brand / Domain URL * (or attach doc)',
+          urlPlaceholder: 'https://www.brand.com',
+          requireOrg: true,
+          requireUrl: false,
+          requireUrlOrFile: true,
+        };
+      default:
+        return {
+          orgLabel: 'Organization, Agency, or Initiative Name *',
+          orgPlaceholder: 'e.g., Apex Growth Partners',
+          urlLabel: 'Supporting Website or Case Study URL * (or attach file)',
+          urlPlaceholder: 'https://...',
+          requireOrg: true,
+          requireUrl: false,
+          requireUrlOrFile: true,
+        };
+    }
+  };
+  const roleHints = getRoleFieldHints(selectedRole);
 
   // Populate editor cleanly whenever the selected role or fetched record changes
   useEffect(() => {
@@ -206,13 +274,30 @@ export const RoleVerificationScreen: React.FC<RoleVerificationScreenProps> = ({
       note: r.note,
     }));
 
-    if (externalUrl.trim()) {
-      refs.push({ externalUrl: externalUrl.trim(), fileName: 'Supporting Web Reference' });
+    const normalizedExtUrl = externalUrl.trim() ? normalizeHttpUrlString(externalUrl.trim()) : '';
+    if (normalizedExtUrl) {
+      if (!isSafeHttpUrl(normalizedExtUrl)) {
+        setError('Enter a valid http:// or https:// reference URL.');
+        return;
+      }
+      refs.push({ externalUrl: normalizedExtUrl, fileName: 'Supporting Web Reference' });
     }
 
-    if (submitForReview && refs.length === 0 && !organizationOrHandle.trim()) {
-      setError('Attach at least one private evidence file, public URL, or organization/handle before submitting.');
-      return;
+    if (submitForReview) {
+      if (roleHints.requireOrg && organizationOrHandle.trim().length < 2) {
+        setError(`${roleHints.orgLabel.replace(' *', '')} is required for ${getRoleLabel(selectedRole)}.`);
+        return;
+      }
+      if (roleHints.requireUrl && !normalizedExtUrl) {
+        setError(`${roleHints.urlLabel.replace(' *', '')} is required for ${getRoleLabel(selectedRole)}.`);
+        return;
+      }
+      if (roleHints.requireUrlOrFile && uploadedRefs.length === 0 && !normalizedExtUrl) {
+        setError(
+          `Attach at least one private evidence file or enter a valid public URL for ${getRoleLabel(selectedRole)}.`,
+        );
+        return;
+      }
     }
 
     setBusy(true);
@@ -466,10 +551,10 @@ export const RoleVerificationScreen: React.FC<RoleVerificationScreenProps> = ({
                 </View>
 
                 <VInput
-                  label="Organization, Brand, or Public Handle (Optional)"
+                  label={roleHints.orgLabel}
                   value={organizationOrHandle}
                   onChangeText={setOrganizationOrHandle}
-                  placeholder="e.g., Acorn Tech LLP or @handle"
+                  placeholder={roleHints.orgPlaceholder}
                 />
 
                 <VInput
@@ -481,10 +566,10 @@ export const RoleVerificationScreen: React.FC<RoleVerificationScreenProps> = ({
                 />
 
                 <VInput
-                  label="Public Portfolio / Website URL (Optional)"
+                  label={roleHints.urlLabel}
                   value={externalUrl}
                   onChangeText={setExternalUrl}
-                  placeholder="https://..."
+                  placeholder={roleHints.urlPlaceholder}
                   autoCapitalize="none"
                 />
 

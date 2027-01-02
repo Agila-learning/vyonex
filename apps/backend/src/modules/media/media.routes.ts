@@ -5,7 +5,9 @@ import { PERMISSIONS } from '@vyonex/shared-types';
 import { verifyLocalMediaToken } from '../../common/storage/mediaAccessToken';
 import { getLocalStorageAdapter } from '../../common/storage/storage.factory';
 import { asyncHandler } from '../../common/utils/asyncHandler';
+import { logger } from '../../config/logger';
 import { optionalAuthenticate } from '../auth/auth.middleware';
+import { RefreshTokenModel } from '../auth/refreshToken.model';
 import { ProjectCollaboratorModel } from '../projects/models/projectCollaborator.model';
 import { ProjectModel } from '../projects/models/project.model';
 import {
@@ -16,6 +18,12 @@ import { SponsorshipCampaignModel } from '../sponsorships/models/campaign.model'
 import { messagingService } from '../messaging/messaging.service';
 import { MessageModel } from '../messaging/models/message.model';
 import { RoleVerificationModel } from '../roleVerifications/roleVerification.model';
+import { blockService } from '../interactions/block.service';
+import { FollowModel } from '../interactions/follow.model';
+import { JobApplicationModel, JobPostingModel } from '../jobs/job.model';
+import { FeedPostModel } from '../posts/feedPost.model';
+import { StoryModel } from '../stories/story.model';
+import { UserModel } from '../users/user.model';
 import { VideoModel } from '../videos/video.model';
 import {
   VideoDubbedAudioAssetModel,
@@ -36,6 +44,9 @@ const MIME_MAP: Record<string, string> = {
   '.vtt': 'text/vtt; charset=utf-8',
   '.srt': 'application/x-subrip; charset=utf-8',
   '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg',
   '.wav': 'audio/wav',
   '.doc': 'application/msword',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -51,6 +62,9 @@ const VALID_FOLDERS = new Set([
   'campaigns',
   'messages',
   'role-verifications',
+  'job-resumes',
+  'posts',
+  'stories',
   'subtitles',
   'dubbed-audio',
 ]);
@@ -69,6 +83,19 @@ function isAdminAuthorized(req: Request): boolean {
   );
 }
 
+function denyPrivateMedia(
+  folder: string,
+  reason: string,
+): { allowed: false; statusCode: number; code: string; message: string } {
+  logger.warn('Private media access denied', { folder, reason });
+  return {
+    allowed: false,
+    statusCode: 404,
+    code: 'MEDIA_NOT_FOUND',
+    message: 'Media asset unavailable',
+  };
+}
+
 async function authorizeMediaAccess(
   req: Request,
   folder: string,
@@ -77,10 +104,13 @@ async function authorizeMediaAccess(
   const tokenParam = typeof req.query.token === 'string' ? req.query.token : undefined;
   let verifiedTokenUid: string | undefined;
   let verifiedTokenScope: 'USER' | 'ADMIN' | undefined;
+  let verifiedTokenIat: number | undefined;
+  let verifiedTokenSid: string | undefined;
 
   if (tokenParam) {
     const check = verifyLocalMediaToken(tokenParam, key);
     if (!check.valid) {
+      logger.warn('Private media token rejected', { folder, reason: check.reason ?? 'invalid_token' });
       return {
         allowed: false,
         statusCode: 401,
@@ -90,15 +120,80 @@ async function authorizeMediaAccess(
     }
     verifiedTokenUid = check.payload?.uid;
     verifiedTokenScope = check.payload?.scope;
+    verifiedTokenIat = check.payload?.iat;
+    verifiedTokenSid = check.payload?.sid;
+  }
+
+  // Avatars & covers are public profile media
+  if (folder === 'avatars' || folder === 'covers') {
+    return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
   }
 
   const callerUserId = req.auth?.userId ?? verifiedTokenUid;
   const callerIsAdmin =
     isAdminAuthorized(req) || verifiedTokenScope === 'ADMIN';
 
-  // Avatars & covers are public profile media
-  if (folder === 'avatars' || folder === 'covers') {
-    return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
+  if (callerUserId) {
+    const actor = await UserModel.findById(callerUserId)
+      .select('status deletionRequestedAt privacyAnonymizedAt tokenValidAfter')
+      .lean();
+    if (
+      !actor ||
+      actor.status === 'BLOCKED' ||
+      actor.status === 'SUSPENDED' ||
+      Boolean(actor.deletionRequestedAt) ||
+      Boolean(actor.privacyAnonymizedAt)
+    ) {
+      logger.warn('Private media access revoked for unavailable account', {
+        folder,
+        reason: 'account_unavailable',
+      });
+      return {
+        allowed: false,
+        statusCode: 401,
+        code: 'MEDIA_TOKEN_REVOKED',
+        message: 'Media access revoked or account unavailable',
+      };
+    }
+    if (
+      tokenParam &&
+      verifiedTokenIat !== undefined &&
+      actor.tokenValidAfter &&
+      verifiedTokenIat < Math.floor(actor.tokenValidAfter.getTime() / 1000)
+    ) {
+      logger.warn('Private media token revoked by logout-all timestamp', {
+        folder,
+        reason: 'token_valid_after',
+      });
+      return {
+        allowed: false,
+        statusCode: 401,
+        code: 'MEDIA_TOKEN_REVOKED',
+        message: 'Signed media link expired due to session revocation',
+      };
+    }
+
+    const sessionFamily = verifiedTokenSid ?? req.auth?.sessionFamily;
+    if (sessionFamily) {
+      const activeSession = await RefreshTokenModel.exists({
+        userId: callerUserId,
+        tokenFamily: sessionFamily,
+        revokedAt: { $exists: false },
+        expiresAt: { $gt: new Date() },
+      });
+      if (!activeSession) {
+        logger.warn('Private media access revoked for logged-out device session', {
+          folder,
+          reason: 'session_revoked',
+        });
+        return {
+          allowed: false,
+          statusCode: 401,
+          code: 'MEDIA_TOKEN_REVOKED',
+          message: 'Signed media link expired due to session logout',
+        };
+      }
+    }
   }
 
   // Videos & thumbnails: check parent video moderation state + ownership
@@ -110,12 +205,7 @@ async function authorizeMediaAccess(
       .lean();
 
     if (!video || video.status === 'REMOVED' || video.status === 'FAILED') {
-      return {
-        allowed: false,
-        statusCode: 404,
-        code: 'MEDIA_NOT_FOUND',
-        message: 'Media asset unavailable or removed',
-      };
+      return denyPrivateMedia(folder, 'record_unavailable');
     }
 
     if (video.status === 'PUBLISHED') {
@@ -126,12 +216,7 @@ async function authorizeMediaAccess(
       return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
     }
 
-    return {
-      allowed: false,
-      statusCode: callerUserId || tokenParam ? 403 : 401,
-      code: 'MEDIA_FORBIDDEN',
-      message: 'Unpublished media requires owner or moderator authorization',
-    };
+    return denyPrivateMedia(folder, callerUserId || tokenParam ? 'unauthorized' : 'unauthenticated');
   }
 
   // Subtitles & dubbed audio: inherit authorization from parent VideoModel
@@ -142,22 +227,12 @@ async function authorizeMediaAccess(
         : await VideoDubbedAudioAssetModel.findOne({ storageKey: key }).select('videoId').lean();
 
     if (!asset) {
-      return {
-        allowed: false,
-        statusCode: 404,
-        code: 'MEDIA_NOT_FOUND',
-        message: 'Translation media asset not found',
-      };
+      return denyPrivateMedia(folder, 'record_unavailable');
     }
 
     const video = await VideoModel.findById(asset.videoId).select('creatorId status').lean();
     if (!video || video.status === 'REMOVED' || video.status === 'FAILED') {
-      return {
-        allowed: false,
-        statusCode: 404,
-        code: 'MEDIA_NOT_FOUND',
-        message: 'Parent video unavailable',
-      };
+      return denyPrivateMedia(folder, 'parent_unavailable');
     }
 
     if (video.status === 'PUBLISHED') {
@@ -168,12 +243,7 @@ async function authorizeMediaAccess(
       return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
     }
 
-    return {
-      allowed: false,
-      statusCode: callerUserId || tokenParam ? 403 : 401,
-      code: 'MEDIA_FORBIDDEN',
-      message: 'Private translation media requires owner or moderator authorization',
-    };
+    return denyPrivateMedia(folder, callerUserId || tokenParam ? 'unauthorized' : 'unauthenticated');
   }
 
   // Projects attachments: allow public published projects; guard private/invite-only/draft attachments
@@ -183,12 +253,7 @@ async function authorizeMediaAccess(
       .lean();
 
     if (!project || project.status === 'ARCHIVED') {
-      return {
-        allowed: false,
-        statusCode: 404,
-        code: 'MEDIA_NOT_FOUND',
-        message: 'Project attachment unavailable',
-      };
+      return denyPrivateMedia(folder, 'record_unavailable');
     }
 
     if (
@@ -216,12 +281,7 @@ async function authorizeMediaAccess(
       }
     }
 
-    return {
-      allowed: false,
-      statusCode: callerUserId || tokenParam ? 403 : 401,
-      code: 'MEDIA_FORBIDDEN',
-      message: 'Private project attachment requires owner or collaborator authorization',
-    };
+    return denyPrivateMedia(folder, callerUserId || tokenParam ? 'unauthorized' : 'unauthenticated');
   }
 
   // Sponsorship campaign & collaboration submission files
@@ -252,12 +312,7 @@ async function authorizeMediaAccess(
         }
       }
 
-      return {
-        allowed: false,
-        statusCode: callerUserId || tokenParam ? 403 : 401,
-        code: 'MEDIA_FORBIDDEN',
-        message: 'Private campaign deliverable requires collaboration participant authorization',
-      };
+      return denyPrivateMedia(folder, callerUserId || tokenParam ? 'unauthorized' : 'unauthenticated');
     }
 
     const campaign = await SponsorshipCampaignModel.findOne({ 'attachments.url': keyRegex })
@@ -265,12 +320,7 @@ async function authorizeMediaAccess(
       .lean();
 
     if (!campaign || campaign.status === 'CANCELLED') {
-      return {
-        allowed: false,
-        statusCode: 404,
-        code: 'MEDIA_NOT_FOUND',
-        message: 'Campaign attachment unavailable',
-      };
+      return denyPrivateMedia(folder, 'record_unavailable');
     }
 
     if (['APPROVED', 'ACTIVE', 'COMPLETED'].includes(campaign.status)) {
@@ -281,56 +331,41 @@ async function authorizeMediaAccess(
       return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
     }
 
-    return {
-      allowed: false,
-      statusCode: callerUserId || tokenParam ? 403 : 401,
-      code: 'MEDIA_FORBIDDEN',
-      message: 'Unpublished campaign attachment requires brand owner or admin authorization',
-    };
+    return denyPrivateMedia(folder, callerUserId || tokenParam ? 'unauthorized' : 'unauthenticated');
   }
 
   // Stage 4: Business & collaboration chat attachments (strict participant + DEF-019 verification)
   if (folder === 'messages') {
+    if (!callerUserId) {
+      return denyPrivateMedia(folder, 'unauthenticated');
+    }
+
     const msg = await MessageModel.findOne({
       'attachments.storageKey': key,
       isDeleted: false,
+      deletedForUserIds: { $ne: callerUserId },
     })
       .select('conversationId')
       .lean();
 
     if (!msg) {
-      return {
-        allowed: false,
-        statusCode: 404,
-        code: 'MEDIA_NOT_FOUND',
-        message: 'Conversation attachment unavailable',
-      };
-    }
-
-    if (!callerUserId) {
-      return {
-        allowed: false,
-        statusCode: 401,
-        code: 'MEDIA_UNAUTHORIZED',
-        message: 'Authentication or signed token required for conversation attachments',
-      };
+      return denyPrivateMedia(folder, 'record_unavailable');
     }
 
     try {
       await messagingService.assertConversationAccess(msg.conversationId.toString(), callerUserId);
       return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
     } catch {
-      return {
-        allowed: false,
-        statusCode: 403,
-        code: 'MEDIA_FORBIDDEN',
-        message: 'Access denied: only active conversation participants may view attachments',
-      };
+      return denyPrivateMedia(folder, 'unauthorized');
     }
   }
 
   // Stage 13 Phase D: Role verification evidence (strict applicant-owner or authorized admin only)
   if (folder === 'role-verifications') {
+    if (!callerUserId) {
+      return denyPrivateMedia(folder, 'unauthenticated');
+    }
+
     const doc = await RoleVerificationModel.findOne({
       'evidenceReferences.storageKey': key,
     })
@@ -338,41 +373,109 @@ async function authorizeMediaAccess(
       .lean();
 
     if (!doc) {
-      return {
-        allowed: false,
-        statusCode: 404,
-        code: 'MEDIA_NOT_FOUND',
-        message: 'Role verification evidence not found',
-      };
-    }
-
-    if (!callerUserId) {
-      return {
-        allowed: false,
-        statusCode: 401,
-        code: 'MEDIA_UNAUTHORIZED',
-        message: 'Authentication or signed token required for verification evidence',
-      };
+      return denyPrivateMedia(folder, 'record_unavailable');
     }
 
     if (callerIsAdmin || doc.userId.toString() === callerUserId) {
       return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
     }
 
-    return {
-      allowed: false,
-      statusCode: 403,
-      code: 'MEDIA_FORBIDDEN',
-      message: 'Access denied: verification evidence belongs exclusively to the applicant and authorized reviewers',
-    };
+    return denyPrivateMedia(folder, 'unauthorized');
   }
 
-  return {
-    allowed: false,
-    statusCode: 403,
-    code: 'MEDIA_FORBIDDEN',
-    message: 'Unauthorized media access',
-  };
+  if (folder === 'stories') {
+    const story = await StoryModel.findOne({ storageKey: key })
+      .select('creatorId status privacy expiresAt isHighlightArchived')
+      .lean();
+    if (!story || story.status === 'DELETED' || story.status === 'HIDDEN_BY_ADMIN') {
+      return denyPrivateMedia(folder, 'record_unavailable');
+    }
+
+    const isOwner = Boolean(callerUserId && story.creatorId.toString() === callerUserId);
+    if (callerUserId && !isOwner && !callerIsAdmin) {
+      const blocked = await blockService.isBlockedEitherWay(
+        callerUserId,
+        story.creatorId.toString(),
+      );
+      if (blocked) {
+        return denyPrivateMedia(folder, 'blocked');
+      }
+    }
+
+    const isStillActiveOrHighlight =
+      (story.status === 'ACTIVE' && story.expiresAt > new Date()) || story.isHighlightArchived;
+    if (!isStillActiveOrHighlight && !callerIsAdmin && !isOwner) {
+      return denyPrivateMedia(folder, 'expired');
+    }
+    if (story.privacy === 'PUBLIC' || callerIsAdmin || isOwner) {
+      return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
+    }
+    if (story.privacy === 'FOLLOWERS' && callerUserId) {
+      const isFollower = await FollowModel.exists({
+        followerId: callerUserId,
+        followingId: story.creatorId,
+      });
+      if (isFollower) {
+        return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
+      }
+    }
+    return denyPrivateMedia(folder, callerUserId ? 'unauthorized' : 'unauthenticated');
+  }
+
+  if (folder === 'job-resumes') {
+    if (!callerUserId) {
+      return denyPrivateMedia(folder, 'unauthenticated');
+    }
+    const appDoc = await JobApplicationModel.findOne({ resumeStorageKey: key })
+      .select('jobId applicantId status')
+      .lean();
+    if (!appDoc) {
+      return denyPrivateMedia(folder, 'record_unavailable');
+    }
+    if (callerIsAdmin || appDoc.applicantId.toString() === callerUserId) {
+      return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
+    }
+    if (appDoc.status === 'WITHDRAWN') {
+      return denyPrivateMedia(folder, 'withdrawn');
+    }
+    const blocked = await blockService.isBlockedEitherWay(
+      callerUserId,
+      appDoc.applicantId.toString(),
+    );
+    if (blocked) {
+      return denyPrivateMedia(folder, 'blocked');
+    }
+    const job = await JobPostingModel.findById(appDoc.jobId).select('posterId').lean();
+    if (job && job.posterId.toString() === callerUserId) {
+      return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
+    }
+    return denyPrivateMedia(folder, 'unauthorized');
+  }
+
+  if (folder === 'posts') {
+    const post = await FeedPostModel.findOne({ 'attachments.storageKey': key })
+      .select('authorId status')
+      .lean();
+    if (!post) {
+      return denyPrivateMedia(folder, 'record_unavailable');
+    }
+    const isOwner = Boolean(callerUserId && post.authorId.toString() === callerUserId);
+    if (callerUserId && !isOwner && !callerIsAdmin) {
+      const blocked = await blockService.isBlockedEitherWay(
+        callerUserId,
+        post.authorId.toString(),
+      );
+      if (blocked) {
+        return denyPrivateMedia(folder, 'blocked');
+      }
+    }
+    if (post.status === 'PUBLISHED' || isOwner || callerIsAdmin) {
+      return { allowed: true, statusCode: 200, code: 'OK', message: 'OK' };
+    }
+    return denyPrivateMedia(folder, 'unauthorized');
+  }
+
+  return denyPrivateMedia(folder, 'unsupported_folder');
 }
 
 export const mediaRouter = Router();
@@ -410,7 +513,8 @@ mediaRouter.get(
     const filePath = adapter.getAbsoluteFilePath(key);
 
     if (!fs.existsSync(filePath)) {
-      res.status(404).json({ success: false, code: 'MEDIA_NOT_FOUND', message: 'Media file not found' });
+      logger.warn('Media asset missing on storage disk', { folder, reason: 'file_missing' });
+      res.status(404).json({ success: false, code: 'MEDIA_NOT_FOUND', message: 'Media asset unavailable' });
       return;
     }
 
@@ -421,7 +525,12 @@ mediaRouter.get(
 
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader(
+      'Cache-Control',
+      folder === 'job-resumes' || folder === 'messages' || folder === 'role-verifications'
+        ? 'no-store, private'
+        : 'private, max-age=300',
+    );
     res.setHeader('Accept-Ranges', 'bytes');
 
     if (range) {

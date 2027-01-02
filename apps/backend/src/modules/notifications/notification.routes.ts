@@ -23,6 +23,7 @@ notificationRouter.patch(
   notificationController.updatePreferences,
 );
 notificationRouter.get('/devices', notificationController.listDevices);
+notificationRouter.get('/push-status', notificationController.getPushStatus);
 notificationRouter.post(
   '/devices',
   validateRequest({ body: registerPushDeviceSchema }),

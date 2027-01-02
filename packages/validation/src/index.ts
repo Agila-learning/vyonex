@@ -9,7 +9,13 @@ import { allRoleSchema, userAssignableRoleSchema } from './roles';
 import { optionalHttpUrlSchema } from './url';
 
 export { allRoleSchema, userAssignableRoleSchema } from './roles';
-export { isSafeHttpUrl, httpUrlSchema, optionalHttpUrlSchema } from './url';
+export {
+  isSafeHttpUrl,
+  normalizeHttpUrlString,
+  httpUrlSchema,
+  optionalHttpUrlSchema,
+  normalizedOptionalHttpUrlSchema,
+} from './url';
 
 export const passwordSchema = z
   .string()
@@ -31,6 +37,7 @@ export const registerSchema = z.object({
   phoneNumber: phoneNumberSchema.optional().or(z.literal('')).transform((v) => (v ? v : undefined)),
   preferredLanguage: z.string().trim().min(2).max(40).default('English'),
   referralCode: z.string().trim().max(32).optional(),
+  sendEmailOtp: z.boolean().optional(),
   roles: z
     .array(userAssignableRoleSchema)
     .min(1, 'Select at least one business role')
@@ -76,6 +83,14 @@ export const verifyEmailSchema = z.object({
 
 export const resendVerificationSchema = z.object({
   email: z.string().trim().email('Valid email is required').toLowerCase().optional(),
+});
+
+export const requestEmailOtpSchema = z.object({
+  purpose: z.enum(['EMAIL_VERIFICATION']).default('EMAIL_VERIFICATION'),
+});
+
+export const verifyEmailOtpSchema = z.object({
+  otp: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit email verification OTP'),
 });
 
 export const updateProfileSchema = z.object({
@@ -205,4 +220,6 @@ export * from './phase5';
 export * from './phase6a';
 export * from './phase6b';
 export * from './phase6c';
+export * from './stories';
 export * from './phase3Crm';
+export * from './stage17Networking';

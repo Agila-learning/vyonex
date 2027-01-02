@@ -41,7 +41,7 @@ const NAV_ITEMS: Array<{
   { to: '/users', label: 'User Management', icon: Users },
   { to: '/role-verifications', label: 'Role Verifications', icon: BadgeCheck },
   { to: '/roles', label: 'Role & RBAC', icon: Shield },
-  { to: '/videos', label: 'Video Approvals', icon: Video },
+  { to: '/videos', label: 'Content Moderation', icon: Video },
   { to: '/translations', label: 'Translations', icon: Languages },
   { to: '/projects', label: 'Projects', icon: Briefcase },
   { to: '/project-commissions', label: 'Project Commissions', icon: Percent },

@@ -3,8 +3,14 @@ import { BadRequestError, NotFoundError } from '../../common/errors/AppError';
 import { AdminAuditLogModel } from '../admin/adminAuditLog.model';
 import { RefreshTokenModel } from '../auth/refreshToken.model';
 import { NotificationModel } from '../notifications/notification.model';
+import { notificationService } from '../notifications/notification.service';
 import { ProfileModel } from '../profiles/profile.model';
+import { ConnectionModel, ConnectionRequestModel } from '../network/connection.model';
+import { ProfileViewModel } from '../network/profileView.model';
+import { JobApplicationModel, JobPostingModel } from '../jobs/job.model';
+import { FeedPostModel } from '../posts/feedPost.model';
 import { RoleVerificationModel } from '../roleVerifications/roleVerification.model';
+import { StoryHighlightModel, StoryModel } from '../stories/story.model';
 import { ProjectModel } from '../projects/models/project.model';
 import {
   RewardRedemptionModel,
@@ -168,6 +174,9 @@ export const privacyService = {
       { userId: user._id, revokedAt: { $exists: false } },
       { $set: { revokedAt: now, revokedReason: 'ACCOUNT_DELETION_REQUESTED' } },
     );
+    await notificationService
+      .deactivateAllUserPushTokens(userId, 'ACCOUNT_DELETION_REQUESTED')
+      .catch(() => {});
 
     await AdminAuditLogModel.create({
       actorId: user._id,
@@ -237,13 +246,69 @@ export const privacyService = {
             companyDetails: {},
             socialLinks: {},
             portfolio: [],
+            servicesOffered: [],
+            openToWork: false,
+            connectionsCount: 0,
           },
           $unset: {
             coverImageUrl: 1,
             operatingAddress: 1,
+            headline: 1,
+            about: 1,
+            statusMessage: 1,
+            statusEmoji: 1,
+            statusUpdatedAt: 1,
+            statusExpiresAt: 1,
           },
         },
       );
+      const userConns = await ConnectionModel.find({
+        $or: [{ userAId: u._id }, { userBId: u._id }],
+      })
+        .select('userAId userBId')
+        .lean();
+      if (userConns.length > 0) {
+        const peerIds = userConns.map((c) =>
+          c.userAId.toString() === uid ? c.userBId : c.userAId,
+        );
+        await ConnectionModel.deleteMany({ $or: [{ userAId: u._id }, { userBId: u._id }] });
+        await ProfileModel.updateMany(
+          { userId: { $in: peerIds }, connectionsCount: { $gt: 0 } },
+          { $inc: { connectionsCount: -1 } },
+        );
+      }
+      await ConnectionRequestModel.deleteMany({ $or: [{ senderId: u._id }, { recipientId: u._id }] });
+      await ProfileViewModel.deleteMany({ $or: [{ profileOwnerId: u._id }, { viewerId: u._id }] });
+      await JobPostingModel.updateMany(
+        { posterId: u._id, status: { $in: ['OPEN', 'PAUSED'] } },
+        { $set: { status: 'CLOSED' } },
+      );
+      await notificationService
+        .deactivateAllUserPushTokens(uid, 'DPDP_ANONYMIZED')
+        .catch(() => {});
+      await JobApplicationModel.updateMany(
+        { applicantId: u._id },
+        {
+          $set: { coverNote: '[Anonymized after DPDP deletion period]', status: 'WITHDRAWN' },
+          $unset: {
+            portfolioUrl: 1,
+            expectedCompensation: 1,
+            resumeFileName: 1,
+            resumeMimeType: 1,
+            resumeSizeBytes: 1,
+            resumeStorageKey: 1,
+          },
+        },
+      );
+      await FeedPostModel.updateMany(
+        { authorId: u._id, status: 'PUBLISHED' },
+        { $set: { status: 'REMOVED_BY_ADMIN', moderationReason: 'Account anonymized' } },
+      );
+      await StoryModel.updateMany(
+        { creatorId: u._id, status: { $ne: 'DELETED' } },
+        { $set: { status: 'DELETED', isHighlightArchived: false } },
+      );
+      await StoryHighlightModel.deleteMany({ ownerId: u._id });
       await RoleVerificationModel.updateMany(
         { userId: u._id },
         {

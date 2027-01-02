@@ -14,9 +14,14 @@ import { getEnv } from './config/env';
 import { logger } from './config/logger';
 import { monitoringService } from './config/monitoring';
 import { adminRouter } from './modules/admin/admin.routes';
-import { videoAnalyticsRouter } from './modules/analytics/analytics.routes';
+import {
+  myAnalyticsRouter,
+  videoAnalyticsRouter,
+} from './modules/analytics/analytics.routes';
 import { authRouter } from './modules/auth/auth.routes';
 import { discoverRouter } from './modules/discover/discover.routes';
+import { recommendationRouter } from './modules/discover/recommendation.routes';
+import { feedPostRouter } from './modules/posts/feedPost.routes';
 import {
   commentRouter,
   socialUserRouter,
@@ -24,6 +29,8 @@ import {
 } from './modules/interactions/interaction.routes';
 import { mediaRouter } from './modules/media/media.routes';
 import { messagingRouter } from './modules/messaging/messaging.routes';
+import { networkRouter } from './modules/network/network.routes';
+import { jobRouter } from './modules/jobs/job.routes';
 import { notificationRouter } from './modules/notifications/notification.routes';
 import { platformRouter } from './modules/platform/platform.routes';
 import { profileRouter } from './modules/profiles/profile.routes';
@@ -32,6 +39,7 @@ import { reportRouter } from './modules/reports/report.routes';
 import { rewardRouter } from './modules/rewards/routes/reward.routes';
 import { roleRouter } from './modules/roles/role.routes';
 import { sponsorshipRouter } from './modules/sponsorships/sponsorship.routes';
+import { storyRouter } from './modules/stories/story.routes';
 import { leadRouter } from './modules/leads/lead.routes';
 import { roleVerificationRouter } from './modules/roleVerifications/roleVerification.routes';
 import { subscriptionRouter } from './modules/subscriptions/subscription.routes';
@@ -165,9 +173,15 @@ export function createApp(): Express {
   apiV1.use('/video-translations', videoTranslationMetaRouter);
   apiV1.use('/videos', videoInteractionRouter);
   apiV1.use('/videos', videoAnalyticsRouter);
+  apiV1.use('/analytics', myAnalyticsRouter);
+  apiV1.use('/stories', storyRouter);
   apiV1.use('/comments', commentRouter);
   apiV1.use('/discover', discoverRouter);
   apiV1.use('/reports', reportRouter);
+  apiV1.use('/network', networkRouter);
+  apiV1.use('/jobs', jobRouter);
+  apiV1.use('/posts', feedPostRouter);
+  apiV1.use('/recommendations', recommendationRouter);
   apiV1.use('/notifications', notificationRouter);
   apiV1.use('/messages', messagingRouter);
   apiV1.use('/sponsorships', sponsorshipRouter);

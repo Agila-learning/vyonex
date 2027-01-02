@@ -30,7 +30,13 @@ export const authController = {
   }),
 
   logout: asyncHandler(async (req: Request, res: Response) => {
-    const result = await authService.logout(req.auth!.userId, req.body?.refreshToken);
+    const pushToken = typeof req.body?.pushToken === 'string' ? req.body.pushToken : undefined;
+    const result = await authService.logout(
+      req.auth!.userId,
+      req.body?.refreshToken,
+      pushToken,
+      req.auth?.sessionFamily,
+    );
     return sendSuccess(res, result, 'Logged out successfully');
   }),
 
@@ -77,6 +83,16 @@ export const authController = {
       result,
       'If your account email requires verification, verification instructions have been prepared',
     );
+  }),
+
+  requestEmailOtp: asyncHandler(async (req: Request, res: Response) => {
+    const result = await authService.requestEmailOtp(req.auth!.userId);
+    return sendSuccess(res, result, 'Email verification OTP processed');
+  }),
+
+  verifyEmailOtp: asyncHandler(async (req: Request, res: Response) => {
+    const result = await authService.verifyEmailOtp(req.auth!.userId, req.body.otp);
+    return sendSuccess(res, result, 'Email verified with OTP successfully');
   }),
 
   requestMobileOtp: asyncHandler(async (req: Request, res: Response) => {

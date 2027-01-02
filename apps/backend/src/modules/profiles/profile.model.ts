@@ -17,6 +17,10 @@ export interface ProfileDocument extends Document {
   userId: mongoose.Types.ObjectId;
   username: string;
   coverImageUrl?: string;
+  headline?: string;
+  about?: string;
+  servicesOffered: string[];
+  openToWork: boolean;
   professionalCategory?: string;
   businessProfileType?: BusinessProfileType;
   businessCategorySlug?: string;
@@ -33,7 +37,12 @@ export interface ProfileDocument extends Document {
   portfolio: PortfolioItem[];
   followersCount: number;
   followingCount: number;
+  connectionsCount: number;
   publishedVideosCount: number;
+  statusMessage?: string;
+  statusEmoji?: string;
+  statusUpdatedAt?: Date;
+  statusExpiresAt?: Date;
   privacy: ProfilePrivacySettings;
   createdAt: Date;
   updatedAt: Date;
@@ -126,15 +135,38 @@ const profileSchema = new Schema<ProfileDocument>(
     },
     followersCount: { type: Number, default: 0, min: 0 },
     followingCount: { type: Number, default: 0, min: 0 },
+    connectionsCount: { type: Number, default: 0, min: 0 },
     publishedVideosCount: { type: Number, default: 0, min: 0 },
+    headline: { type: String, trim: true, maxlength: 140 },
+    about: { type: String, trim: true, maxlength: 3000 },
+    servicesOffered: { type: [String], default: [] },
+    openToWork: { type: Boolean, default: false, index: true },
+    statusMessage: { type: String, trim: true, maxlength: 140 },
+    statusEmoji: { type: String, trim: true, maxlength: 8 },
+    statusUpdatedAt: { type: Date },
+    statusExpiresAt: { type: Date },
     privacy: {
       showEmail: { type: Boolean, default: false },
       showPhone: { type: Boolean, default: false },
       allowMessagesFrom: {
         type: String,
-        enum: ['EVERYONE', 'FOLLOWERS', 'NONE'],
+        enum: ['EVERYONE', 'CONNECTIONS_ONLY', 'FOLLOWERS', 'NONE'],
         default: 'EVERYONE',
       },
+      profileViewVisibility: {
+        type: String,
+        enum: ['FULL', 'ROLE_SUMMARY', 'PRIVATE'],
+        default: 'FULL',
+      },
+      profileVisibility: {
+        type: String,
+        enum: ['PUBLIC', 'FOLLOWERS_ONLY', 'CONNECTIONS_ONLY', 'PRIVATE'],
+        default: 'PUBLIC',
+      },
+      showPortfolio: { type: Boolean, default: true },
+      showServices: { type: Boolean, default: true },
+      showAvailability: { type: Boolean, default: true },
+      showLocationDetails: { type: Boolean, default: true },
     },
   },
   {

@@ -5,6 +5,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -12,6 +13,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { MOTION, RADII, SHADOWS, VYONEX_BRAND } from '@vyonex/design-tokens';
 import { VyonexLogoBadge } from '../components/auth/MobileAuthVisuals';
+import { AnimatedConceptArtwork } from '../components/AnimatedConceptArtwork';
 import { useReducedMotion, VBadge } from '../components/ui';
 import { useTheme } from '../context/ThemeContext';
 
@@ -110,6 +112,8 @@ const PILLARS = [
 
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onLogin, onRegister }) => {
   const { theme } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const isCompactPhone = windowWidth < 360;
   const reducedMotion = useReducedMotion();
   const fadeAnim = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
   const slideAnim = useRef(new Animated.Value(reducedMotion ? 0 : 14)).current;
@@ -117,6 +121,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onLogin, onRegiste
 
   const [carouselWidth, setCarouselWidth] = useState(0);
   const [activeSlide, setActiveSlide] = useState(0);
+  const [isDraggingCarousel, setIsDraggingCarousel] = useState(false);
   const [expandedPillar, setExpandedPillar] = useState<string | null>(null);
 
   useEffect(() => {
@@ -132,7 +137,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onLogin, onRegiste
   }, [fadeAnim, slideAnim, reducedMotion]);
 
   useEffect(() => {
-    if (reducedMotion || carouselWidth <= 0) return;
+    if (reducedMotion || carouselWidth <= 0 || isDraggingCarousel) return;
     const timer = setInterval(() => {
       setActiveSlide((prev) => {
         const next = (prev + 1) % HERO_SLIDES.length;
@@ -141,12 +146,13 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onLogin, onRegiste
       });
     }, 5200);
     return () => clearInterval(timer);
-  }, [carouselWidth, reducedMotion]);
+  }, [carouselWidth, isDraggingCarousel, reducedMotion]);
 
   const jumpToSlide = (index: number) => {
-    setActiveSlide(index);
+    const safeIdx = Math.max(0, Math.min(HERO_SLIDES.length - 1, index));
+    setActiveSlide(safeIdx);
     if (carouselWidth > 0) {
-      carouselRef.current?.scrollTo({ x: index * carouselWidth, animated: !reducedMotion });
+      carouselRef.current?.scrollTo({ x: safeIdx * carouselWidth, animated: !reducedMotion });
     }
   };
 
@@ -175,20 +181,34 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onLogin, onRegiste
         {/* Top Brand Header Bar */}
         <View style={styles.topHeader}>
           <View style={styles.topHeaderLeft}>
-            <VyonexLogoBadge variant="blueGold" size={44} withDarkBox />
-            <View style={{ flexShrink: 1 }}>
-              <Text style={styles.headerBrand}>{VYONEX_BRAND.name}</Text>
-              <Text style={styles.headerTagline} numberOfLines={1}>
-                {VYONEX_BRAND.tagline}.
+            <VyonexLogoBadge variant="blueGold" size={isCompactPhone ? 40 : 44} withDarkBox />
+            <View style={styles.topHeaderCopy}>
+              <Text
+                style={[styles.headerBrand, isCompactPhone && { fontSize: 15, lineHeight: 18 }]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.2}
+              >
+                {VYONEX_BRAND.name}
+              </Text>
+              <Text
+                style={[styles.headerTagline, isCompactPhone && { fontSize: 10.5, lineHeight: 13 }]}
+                numberOfLines={2}
+                maxFontSizeMultiplier={1.2}
+              >
+                {VYONEX_BRAND.tagline}
               </Text>
             </View>
           </View>
 
-          <View style={styles.globalPill}>
-            <Ionicons name="globe-outline" size={16} color="#2563EB" />
+          <View style={[styles.globalPill, isCompactPhone && { paddingHorizontal: 8, paddingVertical: 5 }]}>
+            <Ionicons name="globe-outline" size={isCompactPhone ? 14 : 16} color="#2563EB" />
             <View>
-              <Text style={styles.globalPillText}>GLOBAL BUSINESS</Text>
-              <Text style={styles.globalPillText}>PLATFORM</Text>
+              <Text style={styles.globalPillText} maxFontSizeMultiplier={1.15}>
+                GLOBAL BUSINESS
+              </Text>
+              <Text style={styles.globalPillText} maxFontSizeMultiplier={1.15}>
+                PLATFORM
+              </Text>
             </View>
           </View>
         </View>
@@ -199,7 +219,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onLogin, onRegiste
             style={[styles.carouselShell, SHADOWS.lg]}
             onLayout={(e) => {
               const w = Math.round(e.nativeEvent.layout.width);
-              if (w > 0 && w !== carouselWidth) setCarouselWidth(w);
+              if (w > 0 && w !== carouselWidth) {
+                setCarouselWidth(w);
+                carouselRef.current?.scrollTo({ x: activeSlide * w, animated: false });
+              }
             }}
           >
             <ScrollView
@@ -208,7 +231,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onLogin, onRegiste
               pagingEnabled
               showsHorizontalScrollIndicator={false}
               scrollEventThrottle={16}
+              onScrollBeginDrag={() => setIsDraggingCarousel(true)}
+              onScrollEndDrag={() => setIsDraggingCarousel(false)}
               onMomentumScrollEnd={(e) => {
+                setIsDraggingCarousel(false);
                 if (carouselWidth <= 0) return;
                 const idx = Math.round(e.nativeEvent.contentOffset.x / carouselWidth);
                 setActiveSlide(Math.max(0, Math.min(HERO_SLIDES.length - 1, idx)));
@@ -220,40 +246,98 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onLogin, onRegiste
                   colors={slide.gradient}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
-                  style={[styles.heroSlide, carouselWidth > 0 ? { width: carouselWidth } : null]}
+                  style={[
+                    styles.heroSlide,
+                    isCompactPhone && styles.heroSlideCompact,
+                    carouselWidth > 0 ? { width: carouselWidth } : { width: '100%' },
+                  ]}
                 >
-                  {/* Decorative City Skyline + Globe / Play Graphic */}
-                  <View pointerEvents="none" style={styles.slideVisualRight}>
-                    <View style={styles.slideSkylineRow}>
-                      {[24, 38, 52, 32, 46, 28, 36].map((h, i) => (
-                        <View key={i} style={[styles.slideSkylineBar, { height: h }]} />
-                      ))}
+                  {/* Top Split: Crisp Non-Overlapping Copy + Right Visual Box */}
+                  <View style={styles.slideTopRow}>
+                    <View style={styles.slideContent}>
+                      <Text
+                        style={[
+                          styles.slideBrandTitle,
+                          isCompactPhone && { fontSize: 20, lineHeight: 24 },
+                        ]}
+                        maxFontSizeMultiplier={1.25}
+                      >
+                        {slide.titleTop}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.slideHeadlineSub,
+                          isCompactPhone && { fontSize: 15, lineHeight: 20 },
+                        ]}
+                        maxFontSizeMultiplier={1.25}
+                      >
+                        {slide.titleSub}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.slideHeadlineGold,
+                          isCompactPhone && { fontSize: 17.5, lineHeight: 22 },
+                        ]}
+                        maxFontSizeMultiplier={1.25}
+                      >
+                        {slide.titleAccent}
+                      </Text>
                     </View>
-                    <View style={styles.globeGlow} />
-                    <View style={styles.globeSphere}>
-                      <Ionicons name="globe" size={56} color="#60A5FA" style={{ opacity: 0.72 }} />
-                    </View>
-                    <View style={styles.orbitArc} />
-                    <LinearGradient
-                      colors={['#60A5FA', '#2563EB']}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={[styles.floatingPlayBtn, SHADOWS.md]}
+
+                    {/* Dedicated Right Skyline + Globe Visual (never overlaps text) */}
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.slideVisualBox,
+                        isCompactPhone && styles.slideVisualBoxCompact,
+                      ]}
                     >
-                      <Ionicons name={slide.badgeIcon} size={22} color="#FFFFFF" />
-                    </LinearGradient>
-                    <View style={styles.goldTrendArrow}>
-                      <Ionicons name="trending-up" size={20} color="#F7C95C" />
+                      <View style={styles.slideSkylineRow}>
+                        {[20, 32, 42, 26, 36, 22].map((h, i) => (
+                          <View key={i} style={[styles.slideSkylineBar, { height: h }]} />
+                        ))}
+                      </View>
+                      <View style={styles.globeGlow} />
+                      <View
+                        style={[
+                          styles.globeSphere,
+                          isCompactPhone && { width: 54, height: 54, borderRadius: 27 },
+                        ]}
+                      >
+                        <Ionicons
+                          name="globe"
+                          size={isCompactPhone ? 40 : 48}
+                          color="#60A5FA"
+                          style={{ opacity: 0.72 }}
+                        />
+                      </View>
+                      <View
+                        style={[
+                          styles.orbitArc,
+                          isCompactPhone && { width: 84, height: 26 },
+                        ]}
+                      />
+                      <LinearGradient
+                        colors={['#60A5FA', '#2563EB']}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={[styles.floatingPlayBtn, SHADOWS.md]}
+                      >
+                        <Ionicons name={slide.badgeIcon} size={18} color="#FFFFFF" />
+                      </LinearGradient>
                     </View>
                   </View>
 
-                  {/* Left Copy Block */}
-                  <View style={styles.slideContent}>
-                    <Text style={styles.slideBrandTitle}>{slide.titleTop}</Text>
-                    <Text style={styles.slideHeadlineSub}>{slide.titleSub}</Text>
-                    <Text style={styles.slideHeadlineGold}>{slide.titleAccent}</Text>
-                    <Text style={styles.slideDesc}>{slide.desc}</Text>
-                  </View>
+                  {/* Full-Width Card Copy (never collides with artwork) */}
+                  <Text
+                    style={[
+                      styles.slideDesc,
+                      isCompactPhone && { fontSize: 12, lineHeight: 17.5 },
+                    ]}
+                    maxFontSizeMultiplier={1.3}
+                  >
+                    {slide.desc}
+                  </Text>
 
                   {/* Bottom Interactive Trial / Feature Pill */}
                   <TouchableOpacity
@@ -264,7 +348,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onLogin, onRegiste
                     <View style={styles.crownIconCircle}>
                       <Ionicons name={slide.ctaIcon} size={14} color="#F7C95C" />
                     </View>
-                    <Text style={styles.trialStripText} numberOfLines={2}>
+                    <Text
+                      style={styles.trialStripText}
+                      maxFontSizeMultiplier={1.25}
+                    >
                       {slide.ctaLabel}
                     </Text>
                     <Ionicons name="chevron-forward" size={16} color="#E2E8F0" />
@@ -273,8 +360,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onLogin, onRegiste
               ))}
             </ScrollView>
 
-            {/* Interactive Pagination Dots Overlay */}
-            <View style={styles.dotsRow}>
+            {/* Dedicated Pagination Footer Bar (never overlaps slide pill or copy) */}
+            <View style={styles.dotsFooter}>
               {HERO_SLIDES.map((s, idx) => {
                 const isActive = idx === activeSlide;
                 return (
@@ -296,6 +383,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onLogin, onRegiste
         </Animated.View>
 
         {/* Built for Modern Business Section Header */}
+        <AnimatedConceptArtwork compact />
+
         <View style={styles.sectionHeader}>
           <View style={styles.sectionTitleRow}>
             <View style={styles.sectionAccentBar} />
@@ -457,9 +546,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     flex: 1,
+    minWidth: 0,
+  },
+  topHeaderCopy: {
+    flex: 1,
+    minWidth: 0,
   },
   headerBrand: {
-    fontSize: 20,
+    fontSize: 19.5,
     fontWeight: '800',
     color: '#0F1E42',
     letterSpacing: 0.4,
@@ -470,6 +564,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: '#475569',
     marginTop: 1,
+    lineHeight: 14,
   },
   globalPill: {
     flexDirection: 'row',
@@ -481,6 +576,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: RADII.pill,
+    flexShrink: 0,
   },
   globalPillText: {
     fontSize: 8.5,
@@ -492,53 +588,69 @@ const styles = StyleSheet.create({
   carouselShell: {
     borderRadius: 24,
     overflow: 'hidden',
-    backgroundColor: '#06143B',
+    backgroundColor: '#0A256E',
     position: 'relative',
   },
   heroSlide: {
-    padding: 20,
-    paddingBottom: 34,
-    gap: 12,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 14,
+    gap: 10,
     position: 'relative',
     overflow: 'hidden',
-    minHeight: 248,
+    minHeight: 238,
     justifyContent: 'space-between',
   },
-  slideVisualRight: {
-    position: 'absolute',
-    right: -4,
-    top: 16,
-    bottom: 48,
-    width: 150,
+  heroSlideCompact: {
+    paddingHorizontal: 14,
+    paddingTop: 15,
+    paddingBottom: 12,
+    gap: 8,
+  },
+  slideTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  slideVisualBox: {
+    width: 96,
+    height: 92,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+    flexShrink: 0,
+  },
+  slideVisualBoxCompact: {
+    width: 78,
+    height: 78,
   },
   slideSkylineRow: {
     position: 'absolute',
     bottom: 0,
-    right: 12,
+    right: 6,
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: 4,
+    gap: 3,
     opacity: 0.25,
   },
   slideSkylineBar: {
-    width: 12,
+    width: 9,
     borderTopLeftRadius: 3,
     borderTopRightRadius: 3,
     backgroundColor: '#93C5FD',
   },
   globeGlow: {
     position: 'absolute',
-    width: 96,
-    height: 96,
-    borderRadius: 48,
+    width: 82,
+    height: 82,
+    borderRadius: 41,
     backgroundColor: 'rgba(59, 130, 246, 0.28)',
   },
   globeSphere: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     backgroundColor: 'rgba(37, 99, 235, 0.35)',
     borderWidth: 1,
     borderColor: 'rgba(147, 197, 253, 0.5)',
@@ -547,67 +659,55 @@ const styles = StyleSheet.create({
   },
   orbitArc: {
     position: 'absolute',
-    width: 118,
-    height: 36,
-    borderRadius: 59,
+    width: 98,
+    height: 30,
+    borderRadius: 49,
     borderWidth: 1.5,
     borderColor: 'rgba(147, 197, 253, 0.6)',
     transform: [{ rotate: '-20deg' }],
   },
   floatingPlayBtn: {
     position: 'absolute',
-    width: 44,
-    height: 34,
-    borderRadius: 11,
+    width: 36,
+    height: 28,
+    borderRadius: 9,
     borderWidth: 1,
     borderColor: 'rgba(224, 242, 254, 0.75)',
     alignItems: 'center',
     justifyContent: 'center',
-    transform: [{ translateY: 16 }, { translateX: -4 }],
-  },
-  goldTrendArrow: {
-    position: 'absolute',
-    bottom: 8,
-    right: 18,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(247, 201, 92, 0.2)',
-    borderWidth: 1,
-    borderColor: 'rgba(247, 201, 92, 0.6)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    transform: [{ translateY: 12 }, { translateX: -2 }],
   },
   slideContent: {
-    maxWidth: '66%',
+    flex: 1,
+    minWidth: 0,
     gap: 2,
     zIndex: 2,
   },
   slideBrandTitle: {
     color: '#FFFFFF',
-    fontSize: 25,
+    fontSize: 23,
     fontWeight: '800',
-    letterSpacing: 0.5,
-    lineHeight: 28,
+    letterSpacing: 0.4,
+    lineHeight: 27,
   },
   slideHeadlineSub: {
     color: '#FFFFFF',
     fontSize: 16.5,
     fontWeight: '700',
-    lineHeight: 20,
+    lineHeight: 21,
     marginTop: 2,
   },
   slideHeadlineGold: {
     color: '#F5C44E',
-    fontSize: 20,
+    fontSize: 19.5,
     fontWeight: '800',
     lineHeight: 24,
   },
   slideDesc: {
     color: '#DCE7FC',
-    fontSize: 11.8,
-    lineHeight: 16.5,
-    marginTop: 6,
+    fontSize: 12.5,
+    lineHeight: 18,
+    flexShrink: 1,
   },
   trialStrip: {
     flexDirection: 'row',
@@ -628,19 +728,19 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(245, 196, 78, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   trialStripText: {
     flex: 1,
+    minWidth: 0,
     color: '#F8FAFC',
     fontSize: 11.5,
     fontWeight: '700',
-    lineHeight: 15,
+    lineHeight: 15.5,
   },
-  dotsRow: {
-    position: 'absolute',
-    bottom: 11,
-    left: 0,
-    right: 0,
+  dotsFooter: {
+    backgroundColor: 'rgba(6, 18, 56, 0.92)',
+    paddingVertical: 9,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',

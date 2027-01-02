@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,6 +20,7 @@ import {
   VTintedBand,
 } from '../components/ui';
 import { FollowListModal } from '../components/FollowListModal';
+import { StoryHighlightsStrip } from '../components/StoryHighlightsStrip';
 import { useAuth } from '../context/AuthContext';
 import { EnquiryFormModal } from '../components/EnquiryFormModal';
 import { useTheme } from '../context/ThemeContext';
@@ -62,6 +63,51 @@ export const PublicProfileScreen: React.FC<{
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (profile && user && profile.userId !== user.id && !profile.isBlockedByMe) {
+      void userApi.network.recordProfileView(profile.userId).catch(() => {});
+    }
+  }, [profile?.userId, profile?.isBlockedByMe, user?.id]);
+
+  const handleConnectionAction = async (
+    action: 'CONNECT' | 'ACCEPT' | 'REJECT' | 'WITHDRAW' | 'DISCONNECT',
+  ) => {
+    if (!profile) return;
+    setError(null);
+    try {
+      if (action === 'CONNECT') {
+        const res = await userApi.network.sendConnectionRequest(profile.userId);
+        setProfile({
+          ...profile,
+          connectionStatus: res.data.status === 'ACCEPTED' ? 'CONNECTED' : 'PENDING_SENT',
+          connectionRequestId: res.data.id,
+        });
+      } else if (action === 'DISCONNECT') {
+        await userApi.network.removeConnection(profile.userId);
+        setProfile({
+          ...profile,
+          connectionStatus: 'NONE',
+          connectionRequestId: undefined,
+          connectionsCount: Math.max(0, (profile.connectionsCount ?? 1) - 1),
+        });
+      } else if (profile.connectionRequestId) {
+        const res = await userApi.network.respondConnectionRequest(
+          profile.connectionRequestId,
+          action,
+        );
+        setProfile({
+          ...profile,
+          connectionStatus: res.data.status,
+          ...(action === 'ACCEPT'
+            ? { connectionsCount: (profile.connectionsCount ?? 0) + 1 }
+            : {}),
+        });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update connection status');
+    }
+  };
 
   const toggleFollow = async () => {
     if (!profile) return;
@@ -127,12 +173,16 @@ export const PublicProfileScreen: React.FC<{
         {profile && (
           <>
             <VCard style={{ gap: 12, overflow: 'hidden' }}>
-              <LinearGradient
-                colors={['#14213D', '#234287', '#356DF3']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.coverBanner}
-              />
+              {profile.coverImageUrl ? (
+                <Image source={{ uri: profile.coverImageUrl }} style={styles.coverBannerImg} />
+              ) : (
+                <LinearGradient
+                  colors={['#14213D', '#234287', '#356DF3']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.coverBanner}
+                />
+              )}
 
               <View style={styles.row}>
                 <View style={{ marginTop: -32 }}>
@@ -174,11 +224,40 @@ export const PublicProfileScreen: React.FC<{
                 </View>
               </View>
 
-              {profile.bio && (
-                <Text style={{ color: theme.textSecondary, fontSize: 13, lineHeight: 19 }}>
-                  {profile.bio}
+              {profile.headline && (
+                <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: '700' }}>
+                  {profile.headline}
                 </Text>
               )}
+
+              {(profile.openToWork || profile.availability || profile.statusMessage) && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                  {profile.openToWork && <VBadge label="Open to Work / Projects" tone="success" />}
+                  {profile.availability && profile.availability !== 'OFFLINE' && (
+                    <VBadge label={profile.availability.replace(/_/g, ' ')} tone="cyan" />
+                  )}
+                  {profile.statusMessage && (
+                    <Text style={{ fontSize: 12, color: theme.accent }}>
+                      {profile.statusEmoji ? `${profile.statusEmoji} ` : ''}
+                      {profile.statusMessage}
+                    </Text>
+                  )}
+                </View>
+              )}
+
+              {(profile.about || profile.bio) && (
+                <Text style={{ color: theme.textSecondary, fontSize: 13, lineHeight: 19 }}>
+                  {profile.about ?? profile.bio}
+                </Text>
+              )}
+
+              {typeof profile.mutualConnectionsCount === 'number' &&
+                profile.mutualConnectionsCount > 0 && (
+                  <Text style={{ fontSize: 12, color: theme.textMuted }}>
+                    {profile.mutualConnectionsCount} mutual connection
+                    {profile.mutualConnectionsCount === 1 ? '' : 's'}
+                  </Text>
+                )}
 
               <View
                 style={[
@@ -186,6 +265,12 @@ export const PublicProfileScreen: React.FC<{
                   { backgroundColor: theme.surfaceSubtle, borderRadius: 12 },
                 ]}
               >
+                <View style={styles.statCell}>
+                  <Text style={[styles.statVal, { color: theme.textPrimary }]}>
+                    {formatCompactCount(profile.connectionsCount ?? 0)}
+                  </Text>
+                  <Text style={[styles.statLbl, { color: theme.textSecondary }]}>Connections</Text>
+                </View>
                 <TouchableOpacity
                   style={styles.statCell}
                   activeOpacity={0.75}
@@ -234,12 +319,41 @@ export const PublicProfileScreen: React.FC<{
                   ) : (
                     <>
                       <View style={{ flexDirection: 'row', gap: 10 }}>
+                        {profile.connectionStatus === 'CONNECTED' ? (
+                          <VButton
+                            title="Connected ✓"
+                            variant="outline"
+                            onPress={() => void handleConnectionAction('DISCONNECT')}
+                            style={{ flex: 1 }}
+                          />
+                        ) : profile.connectionStatus === 'PENDING_SENT' ? (
+                          <VButton
+                            title="Pending (Withdraw)"
+                            variant="outline"
+                            onPress={() => void handleConnectionAction('WITHDRAW')}
+                            style={{ flex: 1 }}
+                          />
+                        ) : profile.connectionStatus === 'PENDING_RECEIVED' ? (
+                          <VButton
+                            title="Accept Connection"
+                            onPress={() => void handleConnectionAction('ACCEPT')}
+                            style={{ flex: 1 }}
+                          />
+                        ) : (
+                          <VButton
+                            title="Connect"
+                            onPress={() => void handleConnectionAction('CONNECT')}
+                            style={{ flex: 1 }}
+                          />
+                        )}
                         <VButton
-                          title={profile.isFollowing ? 'Following' : 'Follow Creator'}
-                          variant={profile.isFollowing ? 'outline' : 'primary'}
+                          title={profile.isFollowing ? 'Following' : 'Follow'}
+                          variant={profile.isFollowing ? 'outline' : 'secondary'}
                           onPress={() => void toggleFollow()}
                           style={{ flex: 1 }}
                         />
+                      </View>
+                      <View style={{ flexDirection: 'row', gap: 10 }}>
                         {onOpenChat && (
                           <VButton
                             title="Message"
@@ -284,6 +398,37 @@ export const PublicProfileScreen: React.FC<{
                 </View>
               )}
             </VCard>
+
+            {profile.privacyRestricted && (
+              <VTintedBand tone="violet" style={{ gap: 6 }}>
+                <Text style={{ fontSize: 14, fontWeight: '700', color: theme.textPrimary }}>
+                  Limited Profile Visibility ({(profile.privacy?.profileVisibility ?? 'PRIVATE').replace(/_/g, ' ')})
+                </Text>
+                <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                  This member restricts detailed bio, portfolio, services, contact info, and
+                  availability according to their privacy settings.
+                </Text>
+              </VTintedBand>
+            )}
+
+            {(profile.email || profile.phoneNumber || profile.website) && !profile.privacyRestricted && (
+              <VTintedBand tone="cyan" style={{ gap: 4 }}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>
+                  Contact Information
+                </Text>
+                {profile.email && (
+                  <Text style={{ fontSize: 12, color: theme.textSecondary }}>Email: {profile.email}</Text>
+                )}
+                {profile.phoneNumber && (
+                  <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                    Phone: {profile.phoneNumber}
+                  </Text>
+                )}
+                {profile.website && (
+                  <Text style={{ fontSize: 12, color: theme.secondary }}>{profile.website}</Text>
+                )}
+              </VTintedBand>
+            )}
 
             {profile.productsAndServices && profile.productsAndServices.length > 0 && (
               <VTintedBand tone="blue" style={{ gap: 8 }}>
@@ -334,6 +479,14 @@ export const PublicProfileScreen: React.FC<{
                 </View>
               </VTintedBand>
             )}
+
+            <StoryHighlightsStrip
+              userId={profile.userId}
+              creatorName={profile.fullName}
+              creatorAvatarUrl={profile.avatarUrl}
+              creatorVerified={profile.isVerified}
+              isOwnProfile={isOwn}
+            />
           </>
         )}
       </ScrollView>
@@ -381,6 +534,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: { padding: 16, gap: 14 },
   coverBanner: { width: '100%', height: 74, borderRadius: 12 },
+  coverBannerImg: { width: '100%', height: 96, borderRadius: 12 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   name: { fontSize: 19, fontWeight: '700' },
   statsRow: {

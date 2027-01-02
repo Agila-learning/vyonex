@@ -145,6 +145,12 @@ export const MessagesInboxScreen: React.FC<MessagesInboxScreenProps> = ({
       sock.on('connect', () => mounted && setSocketConnected(true));
       sock.on('disconnect', () => mounted && setSocketConnected(false));
       sock.on(SOCKET_EVENTS.NEW_MESSAGE, handleNewMessage);
+      sock.on(SOCKET_EVENTS.MESSAGE_UPDATED, () => {
+        if (mounted) void loadConversations();
+      });
+      sock.on(SOCKET_EVENTS.MESSAGE_DELETED, () => {
+        if (mounted) void loadConversations();
+      });
       sock.on(SOCKET_EVENTS.PRESENCE_UPDATE, handlePresence);
     })();
 
@@ -152,6 +158,8 @@ export const MessagesInboxScreen: React.FC<MessagesInboxScreenProps> = ({
       mounted = false;
       if (activeSocket) {
         activeSocket.off(SOCKET_EVENTS.NEW_MESSAGE, handleNewMessage);
+        activeSocket.off(SOCKET_EVENTS.MESSAGE_UPDATED);
+        activeSocket.off(SOCKET_EVENTS.MESSAGE_DELETED);
         activeSocket.off(SOCKET_EVENTS.PRESENCE_UPDATE, handlePresence);
       }
     };

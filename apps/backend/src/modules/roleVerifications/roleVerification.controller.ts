@@ -45,6 +45,7 @@ export const roleVerificationController = {
         permissions: req.auth!.permissions,
         email: req.auth!.email,
         ipAddress: req.ip,
+        sid: req.auth?.sessionFamily,
       },
     );
     return sendSuccess(res, links, 'Private evidence links generated');
@@ -91,6 +92,7 @@ export const roleVerificationController = {
         permissions: req.auth!.permissions,
         email: req.auth!.email,
         ipAddress: req.ip,
+        sid: req.auth?.sessionFamily,
       },
     );
     return sendSuccess(res, links, 'Authorized evidence download links generated');

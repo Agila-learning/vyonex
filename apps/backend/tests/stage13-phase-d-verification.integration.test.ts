@@ -244,14 +244,14 @@ describe('Stage 13 Phase D: Per-Role Verification Lifecycle, Evidence Privacy & 
     expect(dupSubmitRes.status).toBe(409);
     expect(dupSubmitRes.body.code).toBe('DUPLICATE_ACTIVE_SUBMISSION');
 
-    // 5. Evidence ownership privacy: other ordinary user is BLOCKED from evidence-links & raw media URL
+    // 5. Evidence ownership privacy: other ordinary user & unauthenticated caller receive uniform 404 (no existence oracle)
     const unauthMedia = await request(app).get(`/api/v1/media/${uploadedKey}`);
-    expect(unauthMedia.status).toBe(401);
+    expect(unauthMedia.status).toBe(404);
 
     const otherMedia = await request(app)
       .get(`/api/v1/media/${uploadedKey}`)
       .set('Authorization', `Bearer ${otherToken}`);
-    expect(otherMedia.status).toBe(403);
+    expect(otherMedia.status).toBe(404);
 
     const otherLinks = await request(app)
       .post(`/api/v1/role-verifications/${freelancerVerId}/evidence-links`)

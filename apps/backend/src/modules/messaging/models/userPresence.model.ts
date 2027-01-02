@@ -3,7 +3,8 @@ import mongoose, { Document, Schema } from 'mongoose';
 export interface UserPresenceDocument extends Document {
   userId: mongoose.Types.ObjectId;
   isOnline: boolean;
-  availability: 'AVAILABLE' | 'BUSY' | 'AWAY' | 'OFFLINE';
+  availability: 'AVAILABLE' | 'BUSY' | 'DO_NOT_DISTURB' | 'AWAY' | 'ON_LEAVE' | 'OFFLINE';
+  dndUntil?: Date | null;
   activeSocketCount: number;
   activeConversationId?: mongoose.Types.ObjectId | null;
   lastSeenAt: Date;
@@ -19,9 +20,10 @@ const userPresenceSchema = new Schema<UserPresenceDocument>(
     isOnline: { type: Boolean, default: false, index: true },
     availability: {
       type: String,
-      enum: ['AVAILABLE', 'BUSY', 'AWAY', 'OFFLINE'],
+      enum: ['AVAILABLE', 'BUSY', 'DO_NOT_DISTURB', 'AWAY', 'ON_LEAVE', 'OFFLINE'],
       default: 'OFFLINE',
     },
+    dndUntil: { type: Date, default: null },
     activeSocketCount: { type: Number, default: 0, min: 0 },
     activeConversationId: { type: Schema.Types.ObjectId, ref: 'Conversation', default: null },
     lastSeenAt: { type: Date, default: Date.now },

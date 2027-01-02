@@ -53,29 +53,66 @@ export function resolveAdminNotificationRoute(
   switch (entityType) {
     case 'VIDEO':
     case 'CONTENT_REPORT':
+    case 'REPORT':
+    case 'COMMENT':
+    case 'STORY':
+    case 'POST':
       return { tab: 'Moderation', screen: 'Approvals' };
     case 'PROJECT':
+    case 'MILESTONE':
+    case 'TASK':
+    case 'PROJECT_PAYMENT_TRANSACTION':
+    case 'JOB':
+    case 'JOB_APPLICATION':
       return { tab: 'Moderation', screen: 'Projects' };
     case 'CAMPAIGN':
     case 'SPONSORSHIP':
     case 'CAMPAIGN_COLLABORATION':
+    case 'CAMPAIGN_APPLICATION':
+    case 'CAMPAIGN_NEGOTIATION':
+    case 'CAMPAIGN_SUBMISSION':
+    case 'CAMPAIGN_PAYMENT':
+    case 'AFFILIATE_COMMISSION':
       return { tab: 'Moderation', screen: 'Sponsors' };
     case 'MESSAGE_REPORT':
     case 'CONVERSATION':
+    case 'MESSAGE':
       return { tab: 'Moderation', screen: 'Messages' };
     case 'LEAD':
       return { tab: 'More', screen: 'Leads' };
     case 'SUBSCRIPTION':
+    case 'SUBSCRIPTION_PAYMENT':
+    case 'SUBSCRIPTION_MANDATE':
+    case 'SUBSCRIPTION_REFUND':
+    case 'SUBSCRIPTION_INVOICE':
       return { tab: 'More', screen: 'Billing' };
     case 'VIDEO_TRANSLATION':
     case 'TRANSLATION_JOB':
       return { tab: 'More', screen: 'Translate' };
     case 'REWARD':
+    case 'REWARD_WALLET':
+    case 'REWARD_REDEMPTION':
+    case 'REWARD_COUPON':
+    case 'REWARD_ACHIEVEMENT':
+    case 'REWARD_EXPERIENCE':
+    case 'REFERRAL':
+    case 'SCRATCH_CARD':
       return { tab: 'More', screen: 'Rewards' };
     case 'USER':
     case 'ROLE_VERIFICATION':
+    case 'PROFILE':
+    case 'CONNECTION_REQUEST':
       return { tab: 'Users' };
     default:
+      if (type.startsWith('REWARD_') || type.startsWith('SCRATCH_') || type === 'REFERRAL_QUALIFIED') {
+        return { tab: 'More', screen: 'Rewards' };
+      }
+      if (type === 'JOB_ADMIN_ACTION') {
+        return { tab: 'Moderation', screen: 'Projects' };
+      }
+      if (type === 'POST_ADMIN_ACTION' || type === 'STORY_ADMIN_ACTION') {
+        return { tab: 'Moderation', screen: 'Approvals' };
+      }
       return { tab: 'More', screen: 'Alerts' };
   }
 }

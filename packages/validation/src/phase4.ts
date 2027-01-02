@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { MESSAGE_ATTACHMENT_KINDS, MESSAGE_TYPES, PREDEFINED_REACTIONS } from '@vyonex/shared-types';
+import {
+  MESSAGE_ATTACHMENT_KINDS,
+  MESSAGE_DELETE_MODES,
+  MESSAGE_TYPES,
+  PREDEFINED_REACTIONS,
+} from '@vyonex/shared-types';
 
 const objectIdRegex = /^[a-f\d]{24}$/i;
 
@@ -22,6 +27,7 @@ export const messageAttachmentSchema = z.object({
   sizeBytes: z.coerce.number().int().min(1).max(15 * 1024 * 1024),
   storageKey: z.string().trim().min(5).max(300),
   url: z.string().trim().min(1).max(1200),
+  durationSeconds: z.coerce.number().min(0).max(600).optional(),
 });
 
 export const sendMessageSchema = z
@@ -52,6 +58,10 @@ export const editMessageSchema = z.object({
     .max(4000, 'Message cannot exceed 4000 characters'),
 });
 
+export const deleteMessageSchema = z.object({
+  mode: z.enum(MESSAGE_DELETE_MODES).default('FOR_EVERYONE'),
+});
+
 export const reactionSchema = z.object({
   emoji: z.enum(PREDEFINED_REACTIONS),
 });
@@ -72,7 +82,8 @@ export const suspendMessagingSchema = z.object({
 });
 
 export const updatePresencePrivacySchema = z.object({
-  availability: z.enum(['AVAILABLE', 'BUSY', 'AWAY']).optional(),
+  availability: z.enum(['AVAILABLE', 'BUSY', 'DO_NOT_DISTURB', 'AWAY', 'ON_LEAVE']).optional(),
+  dndUntil: z.string().datetime().optional().nullable(),
   showOnlineStatus: z.boolean().optional(),
   showLastSeen: z.boolean().optional(),
 });

@@ -26,6 +26,7 @@ import {
   UserRewardAchievement,
 } from '@vyonex/shared-types';
 import { RewardBadge } from '../components/RewardBadge';
+import { ScratchCardsShelf } from '../components/ScratchCardsShelf';
 import {
   VBadge,
   VButton,
@@ -43,7 +44,10 @@ import { userApi } from '../lib/api';
 
 type RewardsTab = 'dashboard' | 'store' | 'myRewards' | 'referrals' | 'achievements';
 
-export const RewardsHubScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+export const RewardsHubScreen: React.FC<{
+  focusScratchCardId?: string;
+  onBack: () => void;
+}> = ({ focusScratchCardId, onBack }) => {
   const { theme } = useTheme();
   const [tab, setTab] = useState<RewardsTab>('dashboard');
   const [loading, setLoading] = useState(true);
@@ -283,6 +287,12 @@ export const RewardsHubScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =
                 Owner &amp; Collaborator Royalty Triggers: Verified project completion, verified milestone contributions, multi-party business collaborations, verified client referrals, and verified business introductions.
               </Text>
             </VCard>
+
+            {/* Scratch Cards Shelf */}
+            <ScratchCardsShelf
+              focusCardId={focusScratchCardId}
+              onRevealed={() => void loadAll()}
+            />
 
             {/* Eligible Benefits */}
             {activeLevelObj && (

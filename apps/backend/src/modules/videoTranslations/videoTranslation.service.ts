@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import ffmpegStatic from 'ffmpeg-static';
 import {
   LanguagePreferenceItem,
   PaginatedResponse,
@@ -52,6 +53,7 @@ import {
   VideoTranslationSegmentModel,
 } from './models/transcriptsAndTranslations.model';
 import { VideoTranslationJobModel } from './models/translationConfigAndJobs.model';
+import { isTranslationProviderOverridden } from './providers/providerRegistry';
 import {
   buildSrt,
   buildWebVtt,
@@ -203,6 +205,45 @@ async function syncVideoTranslationFlags(videoId: string): Promise<void> {
       },
     },
   );
+}
+
+async function resolveTranslationProviderReadiness(): Promise<{
+  providerConfigured: boolean;
+  providerStatusReason?: string;
+}> {
+  const cfg = await ensureDefaultTranslationConfig();
+  if (!cfg.translationEnabled) {
+    return {
+      providerConfigured: false,
+      providerStatusReason: 'Video translation service is currently disabled by administrator.',
+    };
+  }
+  if (isTranslationProviderOverridden()) {
+    return { providerConfigured: true };
+  }
+  const env = getEnv();
+  const hasFfmpeg = Boolean(env.FFMPEG_PATH || (typeof ffmpegStatic === 'string' && ffmpegStatic));
+  if (!hasFfmpeg) {
+    return {
+      providerConfigured: false,
+      providerStatusReason:
+        'Audio extraction binary (FFmpeg) is unavailable on the translation server.',
+    };
+  }
+  if (cfg.translationProvider === 'DISABLED' || cfg.sttProvider === 'DISABLED') {
+    return {
+      providerConfigured: false,
+      providerStatusReason: 'Translation provider is disabled in platform settings.',
+    };
+  }
+  if (cfg.translationProvider === 'OPENAI' && !env.OPENAI_API_KEY) {
+    return {
+      providerConfigured: false,
+      providerStatusReason:
+        'AI translation provider (OPENAI_API_KEY) is not configured on the server yet.',
+    };
+  }
+  return { providerConfigured: true };
 }
 
 export const videoTranslationService = {
@@ -371,7 +412,10 @@ export const videoTranslationService = {
     viewer?: { userId: string; isAdmin: boolean },
   ): Promise<VideoTranslationOverviewResponse> {
     const { video, isOwner, isAdmin } = await assertCanAccessVideoAssets(videoId, viewer);
-    const cfg = await ensureDefaultTranslationConfig();
+    const [cfg, readiness] = await Promise.all([
+      ensureDefaultTranslationConfig(),
+      resolveTranslationProviderReadiness(),
+    ]);
 
     const translationFilter: Record<string, unknown> = { videoId: video._id };
     if (!isOwner && !isAdmin) {
@@ -382,7 +426,7 @@ export const videoTranslationService = {
     const [transcriptDoc, translationDocs, jobDocs] = await Promise.all([
       isOwner || isAdmin ? VideoTranscriptModel.findOne({ videoId: video._id }) : Promise.resolve(null),
       VideoTranslationModel.find(translationFilter).sort({ targetLanguageCode: 1 }),
-      isOwner || isAdmin
+      isOwner || isAdmin || viewer?.userId
         ? VideoTranslationJobModel.find({ videoId: video._id }).sort({ createdAt: -1 }).limit(15)
         : Promise.resolve([]),
     ]);
@@ -392,11 +436,184 @@ export const videoTranslationService = {
       originalLanguage: video.originalLanguage,
       originalLanguageCode: normalizeLanguageToCode(video.originalLanguage, 'EN'),
       translationEnabled: Boolean(video.translationEnabled),
+      providerConfigured: readiness.providerConfigured,
+      ...(readiness.providerStatusReason
+        ? { providerStatusReason: readiness.providerStatusReason }
+        : {}),
       transcript: transcriptDoc ? toTranscriptDTO(transcriptDoc) : null,
       translations: await hydrateTranslationDocs(translationDocs),
       jobs: jobDocs.map(toJobDTO),
       supportedLanguages: cfg.languages,
     };
+  },
+
+  async requestViewerTranslation(
+    videoId: string,
+    userId: string,
+    targetLanguageCode: TranslationLanguageCode,
+  ): Promise<{
+    outcome: 'QUEUED' | 'IN_PROGRESS' | 'ALREADY_READY' | 'ORIGINAL_LANGUAGE';
+    job?: TranslationJobItem;
+    translation?: VideoTranslationItem;
+  }> {
+    const [cfg, video, user, readiness] = await Promise.all([
+      ensureDefaultTranslationConfig(),
+      VideoModel.findById(videoId),
+      UserModel.findById(userId).select('translationSuspended'),
+      resolveTranslationProviderReadiness(),
+    ]);
+
+    if (!video) throw new NotFoundError('Video not found', 'VIDEO_NOT_FOUND');
+    const isOwner = video.creatorId.toString() === userId;
+    if (!isOwner && video.status !== 'PUBLISHED') {
+      throw new ForbiddenError('Cannot translate a video that is not public', 'VIDEO_NOT_PUBLIC');
+    }
+    if (user?.translationSuspended) {
+      throw new ForbiddenError(
+        'Your account translation privileges have been suspended by Super Admin',
+        'TRANSLATION_PRIVILEGE_SUSPENDED',
+      );
+    }
+
+    const sourceCode = normalizeLanguageToCode(video.originalLanguage, 'EN');
+    if (targetLanguageCode === sourceCode) {
+      return { outcome: 'ORIGINAL_LANGUAGE' };
+    }
+
+    const existingReady = await VideoTranslationModel.findOne({
+      videoId: video._id,
+      targetLanguageCode,
+      status: 'READY',
+      isDisabledByAdmin: false,
+    });
+    if (existingReady) {
+      const hydrated = await hydrateTranslationDocs([existingReady]);
+      return { outcome: 'ALREADY_READY', translation: hydrated[0] };
+    }
+
+    const existingActiveJob = await VideoTranslationJobModel.findOne({
+      videoId: video._id,
+      targetSubtitleLanguages: targetLanguageCode,
+      status: {
+        $in: [
+          'QUEUED',
+          'AUDIO_EXTRACTING',
+          'LANGUAGE_DETECTING',
+          'TRANSCRIBING',
+          'TRANSLATING',
+          'GENERATING_SUBTITLES',
+          'GENERATING_AUDIO',
+          'VALIDATING',
+        ],
+      },
+    }).sort({ createdAt: -1 });
+    if (existingActiveJob) {
+      return { outcome: 'IN_PROGRESS', job: toJobDTO(existingActiveJob) };
+    }
+
+    if (!readiness.providerConfigured) {
+      throw new AppError({
+        message:
+          readiness.providerStatusReason ||
+          'AI translation provider is not configured on the server',
+        statusCode: 503,
+        code: 'AI_PROVIDER_NOT_CONFIGURED',
+      });
+    }
+
+    const langMeta = cfg.languages.find((l) => l.code === targetLanguageCode);
+    if (!langMeta || !langMeta.isEnabled || !langMeta.translationSupported) {
+      throw new BadRequestError(
+        `Target language ${targetLanguageCode} is currently disabled or unsupported for translation`,
+        'UNSUPPORTED_TRANSLATION_LANGUAGE',
+      );
+    }
+
+    if (video.durationSeconds && video.durationSeconds > cfg.maxVideoDurationSeconds) {
+      throw new BadRequestError(
+        `Video duration (${video.durationSeconds}s) exceeds maximum allowed limit (${cfg.maxVideoDurationSeconds}s)`,
+        'VIDEO_DURATION_EXCEEDED',
+      );
+    }
+
+    const activeUserJobs = await VideoTranslationJobModel.countDocuments({
+      userId,
+      status: {
+        $in: [
+          'QUEUED',
+          'AUDIO_EXTRACTING',
+          'LANGUAGE_DETECTING',
+          'TRANSCRIBING',
+          'TRANSLATING',
+          'GENERATING_SUBTITLES',
+          'GENERATING_AUDIO',
+          'VALIDATING',
+        ],
+      },
+    });
+    if (activeUserJobs >= 3) {
+      throw new AppError({
+        message: 'You already have 3 active translation jobs in progress. Wait for one to finish.',
+        statusCode: 429,
+        code: 'TOO_MANY_ACTIVE_TRANSLATION_JOBS',
+      });
+    }
+
+    const estMins = Math.max(1, Math.ceil((video.durationSeconds || 60) / 60));
+    await assertQuotaForTranslationRequest({
+      userId,
+      estimatedAudioMinutes: estMins,
+      targetLanguagesCount: 1,
+      requestDubbedAudio: false,
+    });
+
+    const dedupSignature = `${targetLanguageCode}||PROFESSIONAL_BUSINESS|PROFESSIONAL`;
+    try {
+      const job = await VideoTranslationJobModel.create({
+        videoId: video._id,
+        userId,
+        status: 'QUEUED',
+        progressPercent: 0,
+        currentStepLabel: `Queued ${getLanguageDisplayName(targetLanguageCode)} subtitle translation`,
+        autoDetectLanguage: false,
+        requestedSourceLanguageCode: sourceCode,
+        targetSubtitleLanguages: [targetLanguageCode],
+        targetAudioLanguages: [],
+        generateDubbedAudio: false,
+        style: 'PROFESSIONAL_BUSINESS',
+        voiceProfile: 'PROFESSIONAL',
+        dedupSignature,
+        attempts: 0,
+        maxAttempts: 3,
+      });
+
+      await VideoModel.updateOne({ _id: video._id }, { $set: { translationEnabled: true } });
+      triggerImmediateQueueTick();
+      return { outcome: 'QUEUED', job: toJobDTO(job) };
+    } catch (err: unknown) {
+      if (typeof err === 'object' && err !== null && (err as { code?: number }).code === 11000) {
+        const dup = await VideoTranslationJobModel.findOne({
+          videoId: video._id,
+          targetSubtitleLanguages: targetLanguageCode,
+          status: {
+            $in: [
+              'QUEUED',
+              'AUDIO_EXTRACTING',
+              'LANGUAGE_DETECTING',
+              'TRANSCRIBING',
+              'TRANSLATING',
+              'GENERATING_SUBTITLES',
+              'GENERATING_AUDIO',
+              'VALIDATING',
+            ],
+          },
+        }).sort({ createdAt: -1 });
+        if (dup) {
+          return { outcome: 'IN_PROGRESS', job: toJobDTO(dup) };
+        }
+      }
+      throw err;
+    }
   },
 
   async listVideoJobs(

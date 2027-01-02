@@ -1,7 +1,11 @@
 import path from 'path';
 import { Router } from 'express';
 import multer from 'multer';
-import { upsertProfessionalProfileSchema } from '@vyonex/validation';
+import {
+  updateProfileViewPrivacySchema,
+  updateStatusNoteSchema,
+  upsertProfessionalProfileSchema,
+} from '@vyonex/validation';
 import { BadRequestError } from '../../common/errors/AppError';
 import { validateRequest } from '../../common/middleware/validateRequest';
 import { getEnv } from '../../config/env';
@@ -56,6 +60,18 @@ profileRouter.post(
   '/me/request-verification',
   authenticate,
   profileController.requestBusinessVerification,
+);
+profileRouter.patch(
+  '/me/status-note',
+  authenticate,
+  validateRequest({ body: updateStatusNoteSchema }),
+  profileController.updateStatusNote,
+);
+profileRouter.patch(
+  '/me/view-privacy',
+  authenticate,
+  validateRequest({ body: updateProfileViewPrivacySchema }),
+  profileController.updateViewPrivacy,
 );
 
 // Ensure getEnv() is referenced cleanly if needed in runtime config

@@ -6,7 +6,9 @@ import {
   CommissionStatus,
   ContentReportStatus,
   ExperienceAppStatus,
+  FeedPostStatus,
   FraudCaseStatus,
+  JobStatus,
   LeadSource,
   LeadStatus,
   PermissionKey,
@@ -15,6 +17,7 @@ import {
   ProjectStatus,
   RedemptionStatus,
   RewardLevelKey,
+  StoryStatus,
   SubscriptionStatus,
   TranslationJobStatus,
   VideoStatus,
@@ -28,6 +31,7 @@ import { getEnv } from '../../config/env';
 import { monitoringService } from '../../config/monitoring';
 import { analyticsService } from '../analytics/analytics.service';
 import { authService } from '../auth/auth.service';
+import { interactionService } from '../interactions/interaction.service';
 import { messagingAdminService } from '../messaging/messagingAdmin.service';
 import { platformService } from '../platform/platform.service';
 import { projectAdminService } from '../projects/services/projectAdmin.service';
@@ -36,8 +40,12 @@ import { projectPaymentService } from '../projects/services/projectPayment.servi
 import { reportService } from '../reports/report.service';
 import { rewardAdminService } from '../rewards/services/rewardAdmin.service';
 import { rewardReconciliationService } from '../rewards/services/rewardReconciliation.service';
+import { rewardScratchCardService } from '../rewards/services/rewardScratchCard.service';
 import { rewardWalletService } from '../rewards/services/rewardWallet.service';
 import { sponsorshipAdminService } from '../sponsorships/services/sponsorshipAdmin.service';
+import { jobService } from '../jobs/job.service';
+import { feedPostService } from '../posts/feedPost.service';
+import { storyService } from '../stories/story.service';
 import { entitlementService } from '../subscriptions/entitlement.service';
 import { subscriptionService } from '../subscriptions/subscription.service';
 import { subscriptionAdminService } from '../subscriptions/subscriptionAdmin.service';
@@ -261,9 +269,24 @@ export const adminController = {
       action: 'ADMIN_REPORT_RESOLVED',
       targetType: 'REPORT',
       targetId: report.id,
-      metadata: { status: report.status },
+      metadata: {
+        status: report.status,
+        targetType: report.targetType,
+        targetId: report.targetId,
+        resolutionNotes: req.body?.resolutionNotes,
+      },
     });
     return sendSuccess(res, report, 'Report resolved');
+  }),
+
+  removeComment: asyncHandler(async (req: Request, res: Response) => {
+    const result = await interactionService.adminRemoveComment({
+      commentId: String(req.params.commentId),
+      actor: getActor(req),
+      reason: req.body.reason,
+      reportId: req.body?.reportId,
+    });
+    return sendSuccess(res, result, 'Reported comment removed by moderation');
   }),
 
   // --- Phase 3: Admin Project Marketplace Governance ---
@@ -1199,5 +1222,84 @@ export const adminController = {
       req.body,
     );
     return sendSuccess(res, resolved, 'Lead report resolved');
+  }),
+
+  // Stage 16: Scratch Card Campaigns & Grants + Story Moderation
+  listScratchCampaigns: asyncHandler(async (_req: Request, res: Response) => {
+    const items = await rewardScratchCardService.adminListCampaigns();
+    return sendSuccess(res, items, 'Scratch card campaigns retrieved');
+  }),
+
+  createScratchCampaign: asyncHandler(async (req: Request, res: Response) => {
+    const item = await rewardScratchCardService.adminCreateCampaign(req.body, getActor(req));
+    return sendSuccess(res, item, 'Scratch card campaign created', 201);
+  }),
+
+  updateScratchCampaign: asyncHandler(async (req: Request, res: Response) => {
+    const item = await rewardScratchCardService.adminUpdateCampaign(
+      String(req.params.campaignId),
+      req.body,
+      getActor(req),
+    );
+    return sendSuccess(res, item, 'Scratch card campaign updated');
+  }),
+
+  grantScratchCard: asyncHandler(async (req: Request, res: Response) => {
+    const item = await rewardScratchCardService.adminGrantCard(req.body, getActor(req));
+    return sendSuccess(res, item, 'Scratch card granted', 201);
+  }),
+
+  listAdminStories: asyncHandler(async (req: Request, res: Response) => {
+    const status = req.query.status ? (String(req.query.status) as StoryStatus) : undefined;
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 25) || 25));
+    const result = await storyService.adminListStories(status, page, limit, q);
+    return sendSuccess(res, result, 'Stories retrieved');
+  }),
+
+  moderateAdminStory: asyncHandler(async (req: Request, res: Response) => {
+    const item = await storyService.adminModerateStory(
+      String(req.params.storyId),
+      req.body,
+      getActor(req),
+    );
+    return sendSuccess(res, item, 'Story moderated');
+  }),
+
+  listAdminJobs: asyncHandler(async (req: Request, res: Response) => {
+    const status = req.query.status ? (String(req.query.status) as JobStatus) : undefined;
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 25) || 25));
+    const result = await jobService.adminListJobs(status, page, limit, q);
+    return sendSuccess(res, result, 'Job postings retrieved');
+  }),
+
+  moderateAdminJob: asyncHandler(async (req: Request, res: Response) => {
+    const item = await jobService.adminModerateJob(
+      String(req.params.jobId),
+      req.body,
+      getActor(req),
+    );
+    return sendSuccess(res, item, 'Job posting moderated');
+  }),
+
+  listAdminPosts: asyncHandler(async (req: Request, res: Response) => {
+    const status = req.query.status ? (String(req.query.status) as FeedPostStatus) : undefined;
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 25) || 25));
+    const result = await feedPostService.adminListPosts(status, page, limit, q);
+    return sendSuccess(res, result, 'Feed posts retrieved');
+  }),
+
+  moderateAdminPost: asyncHandler(async (req: Request, res: Response) => {
+    const item = await feedPostService.adminModeratePost(
+      String(req.params.postId),
+      req.body,
+      getActor(req),
+    );
+    return sendSuccess(res, item, 'Feed post moderated');
   }),
 };

@@ -7,6 +7,8 @@ import {
   REWARD_ACTIVITY_SOURCES,
   REWARD_CATALOG_CATEGORIES,
   REWARD_LEVEL_KEYS,
+  SCRATCH_CARD_TRIGGERS,
+  SCRATCH_PRIZE_TYPES,
 } from '@vyonex/shared-types';
 import { allRoleSchema } from './roles';
 import { optionalHttpUrlSchema } from './url';
@@ -139,6 +141,36 @@ export const updateRewardPlatformConfigSchema = z.object({
 
 export const updateRewardVisibilitySchema = z.object({
   achievementsVisibleOnProfile: z.boolean(),
+});
+
+export const scratchPrizeTierInputSchema = z.object({
+  prizeId: z.string().trim().min(2).max(40),
+  label: z.string().trim().min(2).max(100),
+  prizeType: z.enum(SCRATCH_PRIZE_TYPES),
+  pointsAmount: z.coerce.number().int().min(0).max(50000).default(0),
+  couponCode: z.string().trim().max(32).optional(),
+  weight: z.coerce.number().int().min(1).max(10000),
+  totalStock: z.coerce.number().int().min(1).max(1000000),
+});
+
+export const createScratchCampaignSchema = z.object({
+  title: z.string().trim().min(3).max(120),
+  description: z.string().trim().min(5).max(500),
+  triggerType: z.enum(SCRATCH_CARD_TRIGGERS).default('MANUAL_PROMO'),
+  minLevel: z.enum(REWARD_LEVEL_KEYS).default('BRONZE'),
+  eligibleRoles: z.array(allRoleSchema).default([]),
+  perUserMaxCards: z.coerce.number().int().min(1).max(100).default(3),
+  startDate: z.string().datetime().optional(),
+  endDate: z.string().datetime().optional(),
+  isActive: z.boolean().default(true),
+  prizes: z.array(scratchPrizeTierInputSchema).min(1).max(10),
+});
+
+export const grantScratchCardSchema = z.object({
+  userId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid user ID'),
+  campaignId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid campaign ID'),
+  grantedReason: z.string().trim().min(3).max(200).default('Promotional reward card'),
+  expiresHours: z.coerce.number().int().min(1).max(2160).optional(),
 });
 
 export type CreateOrUpdateCatalogRewardInput = z.infer<typeof createOrUpdateCatalogRewardSchema>;

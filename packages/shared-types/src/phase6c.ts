@@ -408,3 +408,62 @@ export interface AdminRewardAnalyticsSummary {
   qualifiedReferralsCount: number;
   openFraudCasesCount: number;
 }
+
+export const SCRATCH_PRIZE_TYPES = ['POINTS', 'COUPON', 'BETTER_LUCK'] as const;
+export type ScratchPrizeType = (typeof SCRATCH_PRIZE_TYPES)[number];
+
+export const SCRATCH_CARD_TRIGGERS = [
+  'MANUAL_PROMO',
+  'MILESTONE',
+  'MILESTONE_VIDEO',
+  'ROLE_VERIFIED',
+  'SUBSCRIPTION_START',
+  'SUBSCRIPTION_ACTIVE',
+  'REFERRAL_QUALIFIED',
+  'ADMIN_GRANT',
+] as const;
+export type ScratchCardTriggerType = (typeof SCRATCH_CARD_TRIGGERS)[number];
+
+export interface ScratchPrizeTierConfig {
+  prizeId: string;
+  label: string;
+  prizeType: ScratchPrizeType;
+  pointsAmount: number;
+  couponCode?: string;
+  weight: number;
+  totalStock: number;
+  remainingStock: number;
+}
+
+export interface RewardScratchCampaignItem {
+  id: string;
+  title: string;
+  description: string;
+  triggerType: ScratchCardTriggerType;
+  minLevel: RewardLevelKey;
+  eligibleRoles: AccountRole[];
+  perUserMaxCards: number;
+  startDate: string;
+  endDate?: string;
+  isActive: boolean;
+  prizes: ScratchPrizeTierConfig[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserScratchCardItem {
+  id: string;
+  userId: string;
+  campaignId: string;
+  campaignTitle: string;
+  status: 'UNSCRATCHED' | 'REVEALED' | 'EXPIRED';
+  grantedReason: string;
+  awardedPrizeId?: string;
+  awardedPrizeType?: ScratchPrizeType;
+  awardedLabel?: string;
+  awardedPoints?: number;
+  awardedCouponCode?: string;
+  revealedAt?: string;
+  expiresAt?: string;
+  createdAt: string;
+}

@@ -37,7 +37,11 @@ export const upsertProfessionalProfileSchema = z.object({
   username: usernameSchema.optional(),
   avatarUrl: optionalUrlSchema,
   coverImageUrl: optionalUrlSchema,
+  headline: z.string().trim().max(140).optional(),
+  about: z.string().trim().max(3000).optional(),
   bio: z.string().trim().max(600).optional(),
+  servicesOffered: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
+  openToWork: z.boolean().optional(),
   location: z
     .object({
       country: z.string().trim().max(80).optional(),
@@ -88,7 +92,13 @@ export const upsertProfessionalProfileSchema = z.object({
     .object({
       showEmail: z.boolean().optional(),
       showPhone: z.boolean().optional(),
-      allowMessagesFrom: z.enum(['EVERYONE', 'FOLLOWERS', 'NONE']).optional(),
+      allowMessagesFrom: z.enum(['EVERYONE', 'CONNECTIONS_ONLY', 'FOLLOWERS', 'NONE']).optional(),
+      profileViewVisibility: z.enum(['FULL', 'ROLE_SUMMARY', 'PRIVATE']).optional(),
+      profileVisibility: z.enum(['PUBLIC', 'FOLLOWERS_ONLY', 'CONNECTIONS_ONLY', 'PRIVATE']).optional(),
+      showPortfolio: z.boolean().optional(),
+      showServices: z.boolean().optional(),
+      showAvailability: z.boolean().optional(),
+      showLocationDetails: z.boolean().optional(),
     })
     .optional(),
 });
@@ -153,6 +163,11 @@ export const moderationRemoveSchema = z.object({
   reason: z.string().trim().min(5, 'Removal reason is required').max(500),
 });
 
+export const adminRemoveCommentSchema = z.object({
+  reason: z.string().trim().min(5, 'Moderation reason must be at least 5 characters').max(500),
+  reportId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid report ID').optional(),
+});
+
 export const createCommentSchema = z.object({
   content: z.string().trim().min(1, 'Comment cannot be empty').max(1000),
   parentCommentId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid parent comment ID').optional(),
@@ -169,7 +184,7 @@ export const recordVideoAnalyticsSchema = z.object({
 });
 
 export const createReportSchema = z.object({
-  targetType: z.enum(['VIDEO', 'COMMENT', 'PROFILE']),
+  targetType: z.enum(['VIDEO', 'COMMENT', 'PROFILE', 'STORY', 'POST', 'JOB']),
   targetId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid target ID'),
   reason: z.string().trim().min(3, 'Reason is required').max(150),
   details: z.string().trim().max(1000).optional(),
@@ -218,16 +233,46 @@ export const updateNotificationPreferencesSchema = z
     rewardUpdates: z.boolean().optional(),
     billingAndSecurity: z.boolean().optional(),
     marketingEmails: z.boolean().optional(),
+    hideLockScreenPreviews: z.boolean().optional(),
   })
   .strict();
 
-export const registerPushDeviceSchema = z.object({
-  token: z.string().trim().min(10).max(4096),
-  platform: z.enum(['ANDROID', 'IOS', 'WEB']),
-  appTarget: z.enum(['USER_MOBILE', 'ADMIN_MOBILE', 'ADMIN_WEB']),
-  provider: z.enum(['FCM', 'EXPO']).default('FCM'),
-  deviceName: z.string().trim().max(120).optional(),
-});
+export const registerPushDeviceSchema = z
+  .object({
+    token: z.string().trim().min(10).max(4096),
+    platform: z.enum(['ANDROID', 'IOS', 'WEB']),
+    appTarget: z.enum(['USER_MOBILE', 'ADMIN_MOBILE', 'ADMIN_WEB']),
+    provider: z.enum(['FCM', 'EXPO']).default('FCM'),
+    deviceName: z.string().trim().max(120).optional(),
+  })
+  .superRefine((data, ctx) => {
+    const trimmed = data.token.trim();
+    const isExpoFormat = /^(ExponentPushToken|ExpoPushToken)\[[^\]]+\]$/.test(trimmed);
+    const isRawApnsHex = /^[a-fA-F0-9]{64}$/.test(trimmed);
+
+    if (data.provider === 'EXPO' && !isExpoFormat) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Expo push provider requires an ExponentPushToken[...] token',
+        path: ['token'],
+      });
+    }
+    if (data.provider === 'FCM' && isExpoFormat) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Expo push tokens cannot be registered under the native FCM provider',
+        path: ['token'],
+      });
+    }
+    if (data.provider === 'FCM' && isRawApnsHex) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          'Raw APNs hex device tokens cannot be sent via FCM directly; register a Firebase Messaging FCM token',
+        path: ['token'],
+      });
+    }
+  });
 
 export const unregisterPushDeviceSchema = z.object({
   token: z.string().trim().min(10).max(4096),

@@ -33,6 +33,7 @@ import {
 import { assertSafeExternalUrl } from '../../common/utils/ssrfGuard';
 import { getEnv } from '../../config/env';
 import { adminService, AuditActor } from '../admin/admin.service';
+import { rewardScratchCardService } from '../rewards/services/rewardScratchCard.service';
 import { notificationService } from '../notifications/notification.service';
 import { ProfileModel } from '../profiles/profile.model';
 import { BrandProfileModel, CreatorProfileModel } from '../sponsorships/models/profiles.model';
@@ -110,6 +111,68 @@ async function syncDocExpiryIfNeeded(doc: RoleVerificationDocument, now = new Da
       changedAt: now,
     });
     await doc.save();
+  }
+}
+
+export function assertRoleSpecificEvidenceRequirements(
+  role: AccountRole,
+  input: SubmitRoleVerificationInput,
+  normalizedRefs: RoleVerificationEvidenceRef[],
+): void {
+  const hasFile = normalizedRefs.some((r) => Boolean(r.storageKey));
+  const hasUrl = normalizedRefs.some((r) => Boolean(r.externalUrl));
+  const hasOrgOrHandle = Boolean(
+    input.organizationOrHandle && input.organizationOrHandle.trim().length >= 2,
+  );
+
+  if (role === ACCOUNT_ROLES.INFLUENCER) {
+    if (!hasOrgOrHandle) {
+      throw new BadRequestError(
+        'Influencer verification requires your primary public channel handle or creator name.',
+        'ROLE_HANDLE_REQUIRED',
+      );
+    }
+    if (!hasUrl) {
+      throw new BadRequestError(
+        'Influencer verification requires at least one valid public creator channel URL.',
+        'PUBLIC_CHANNEL_URL_REQUIRED',
+      );
+    }
+    return;
+  }
+
+  if (role === ACCOUNT_ROLES.CONTENT_CREATOR) {
+    if (!hasOrgOrHandle || (!hasFile && !hasUrl)) {
+      throw new BadRequestError(
+        'Content Creator verification requires your channel/portfolio name plus a public channel URL or analytics/portfolio attachment.',
+        'CREATOR_EVIDENCE_REQUIRED',
+      );
+    }
+    return;
+  }
+
+  if (role === ACCOUNT_ROLES.FREELANCER) {
+    if (!hasFile && !hasUrl) {
+      throw new BadRequestError(
+        'Freelancer verification requires at least one portfolio URL (GitHub/LinkedIn/Behance) or uploaded credential/work sample.',
+        'PORTFOLIO_OR_CREDENTIAL_REQUIRED',
+      );
+    }
+    return;
+  }
+
+  // Organizational / commercial roles (COMPANY_OWNER, BRAND_ADVERTISER, SPONSOR, PROJECT_OWNER, SPONSORSHIP_MANAGER, MARKETING_PARTNER, CAMPAIGN_MANAGER)
+  if (!hasOrgOrHandle) {
+    throw new BadRequestError(
+      `${ROLE_VERIFICATION_POLICIES[role]?.title ?? role} requires a registered company, brand, agency, or organization name.`,
+      'ROLE_ORGANIZATION_REQUIRED',
+    );
+  }
+  if (!hasFile && !hasUrl) {
+    throw new BadRequestError(
+      `${ROLE_VERIFICATION_POLICIES[role]?.title ?? role} requires at least one uploaded business/authorization document or official website URL.`,
+      'ROLE_EVIDENCE_ARTIFACT_REQUIRED',
+    );
   }
 }
 
@@ -292,11 +355,8 @@ export const roleVerificationService = {
       });
     }
 
-    if (input.submitForReview && normalizedRefs.length === 0 && !input.organizationOrHandle) {
-      throw new BadRequestError(
-        'Provide at least one supporting file, public URL, or organization/handle before submitting for review',
-        'EVIDENCE_REQUIRED',
-      );
+    if (input.submitForReview) {
+      assertRoleSpecificEvidenceRequirements(requestedRole, input, normalizedRefs);
     }
 
     let existing = await RoleVerificationModel.findOne({
@@ -421,7 +481,14 @@ export const roleVerificationService = {
 
   async generateSignedEvidenceLinks(
     verificationId: string,
-    requester: { userId: string; scope: 'USER' | 'ADMIN'; permissions: string[]; email: string; ipAddress?: string },
+    requester: {
+      userId: string;
+      scope: 'USER' | 'ADMIN';
+      permissions: string[];
+      email: string;
+      ipAddress?: string;
+      sid?: string;
+    },
   ): Promise<Array<{ id: string; fileName?: string; downloadUrl: string; expiresAt?: string }>> {
     const doc = await RoleVerificationModel.findById(verificationId);
     if (!doc) {
@@ -467,6 +534,7 @@ export const roleVerificationService = {
             key: ref.storageKey,
             uid: requester.userId,
             scope: requester.scope,
+            ...(requester.sid ? { sid: requester.sid } : {}),
             expiresInSeconds: ttlSeconds,
           });
           const base = `${env.PUBLIC_BASE_URL.replace(/\/+$/, '')}${env.API_PREFIX}/media/${ref.storageKey}`;
@@ -683,6 +751,15 @@ export const roleVerificationService = {
           },
         );
       }
+
+      await rewardScratchCardService
+        .triggerAutomatedCardsForEvent({
+          userId: doc.userId.toString(),
+          triggerType: 'ROLE_VERIFIED',
+          uniqueEventKey: doc.accountRole,
+          reason: `${policy?.title ?? doc.accountRole} role verified`,
+        })
+        .catch(() => {});
     }
 
     await adminService.recordAuditLog({

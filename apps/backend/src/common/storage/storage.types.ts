@@ -31,6 +31,9 @@ export type StorageFolder =
   | 'campaigns'
   | 'messages'
   | 'role-verifications'
+  | 'job-resumes'
+  | 'posts'
+  | 'stories'
   | 'subtitles'
   | 'dubbed-audio';
 

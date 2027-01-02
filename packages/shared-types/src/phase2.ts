@@ -101,10 +101,24 @@ export interface CompanyDetails {
   gstOrTaxId?: string;
 }
 
+export const PROFILE_VISIBILITY_MODES = [
+  'PUBLIC',
+  'FOLLOWERS_ONLY',
+  'CONNECTIONS_ONLY',
+  'PRIVATE',
+] as const;
+export type ProfileVisibilityMode = (typeof PROFILE_VISIBILITY_MODES)[number];
+
 export interface ProfilePrivacySettings {
   showEmail: boolean;
   showPhone: boolean;
-  allowMessagesFrom: 'EVERYONE' | 'FOLLOWERS' | 'NONE';
+  allowMessagesFrom: 'EVERYONE' | 'CONNECTIONS_ONLY' | 'FOLLOWERS' | 'NONE';
+  profileViewVisibility?: 'FULL' | 'ROLE_SUMMARY' | 'PRIVATE';
+  profileVisibility?: ProfileVisibilityMode;
+  showPortfolio?: boolean;
+  showServices?: boolean;
+  showAvailability?: boolean;
+  showLocationDetails?: boolean;
 }
 
 export interface ProfessionalProfile {
@@ -114,7 +128,11 @@ export interface ProfessionalProfile {
   fullName: string;
   avatarUrl?: string;
   coverImageUrl?: string;
+  headline?: string;
+  about?: string;
   bio?: string;
+  servicesOffered?: string[];
+  openToWork?: boolean;
   location: UserLocation;
   professionalCategory?: string;
   industry?: string;
@@ -125,6 +143,7 @@ export interface ProfessionalProfile {
   portfolio: PortfolioItem[];
   followersCount: number;
   followingCount: number;
+  connectionsCount?: number;
   publishedVideosCount: number;
   roles: AccountRole[];
   activeRole: AccountRole;
@@ -142,10 +161,19 @@ export interface ProfessionalProfile {
   businessVerificationNotes?: string;
   indiaEligibilityStatus?: IndiaEligibilityStatus;
   privacy: ProfilePrivacySettings;
+  statusMessage?: string;
+  statusEmoji?: string;
+  statusUpdatedAt?: string;
+  statusExpiresAt?: string;
+  availability?: 'AVAILABLE' | 'BUSY' | 'DO_NOT_DISTURB' | 'AWAY' | 'ON_LEAVE' | 'OFFLINE';
   email?: string;
   phoneNumber?: string;
   isFollowing?: boolean;
   isBlockedByMe?: boolean;
+  privacyRestricted?: boolean;
+  connectionStatus?: 'NONE' | 'PENDING_SENT' | 'PENDING_RECEIVED' | 'CONNECTED';
+  connectionRequestId?: string;
+  mutualConnectionsCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -258,6 +286,7 @@ export interface FollowUserItem {
   isVerified: boolean;
   followersCount: number;
   isFollowing: boolean;
+  privacyRestricted?: boolean;
 }
 
 export interface BlockedUserItem {
@@ -323,7 +352,7 @@ export interface PlatformVideoAnalyticsSummary {
   topCategories: Array<{ category: string; count: number; views: number }>;
 }
 
-export type ContentReportTargetType = 'VIDEO' | 'COMMENT' | 'PROFILE';
+export type ContentReportTargetType = 'VIDEO' | 'COMMENT' | 'PROFILE' | 'STORY' | 'POST' | 'JOB';
 export type ContentReportStatus = 'OPEN' | 'REVIEWED' | 'DISMISSED' | 'ACTION_TAKEN';
 
 export interface ContentReportItem {
@@ -413,6 +442,7 @@ export type NotificationType =
   | 'RETRY_REQUIRED'
   | 'GRACE_PERIOD_STARTED'
   | 'CANCELLATION_REQUESTED'
+  | 'SUBSCRIPTION_RENEWAL_REMINDER'
   | 'SUBSCRIPTION_CANCELLED'
   | 'SUBSCRIPTION_EXPIRED'
   | 'REFUND_INITIATED'
@@ -432,7 +462,19 @@ export type NotificationType =
   | 'REFERRAL_QUALIFIED'
   | 'EXPERIENCE_APPLICATION_UPDATED'
   | 'REWARD_FRAUD_ALERT'
-  | 'REWARD_POINTS_EXPIRING';
+  | 'REWARD_POINTS_EXPIRING'
+  | 'STORY_LIKE'
+  | 'STORY_ADMIN_ACTION'
+  | 'SCRATCH_CARD_UNLOCKED'
+  | 'CONNECTION_REQUEST_RECEIVED'
+  | 'CONNECTION_ACCEPTED'
+  | 'PROFILE_VIEWED'
+  | 'JOB_APPLICATION_RECEIVED'
+  | 'JOB_APPLICATION_STATUS'
+  | 'POST_LIKE'
+  | 'POST_COMMENT'
+  | 'POST_ADMIN_ACTION'
+  | 'JOB_ADMIN_ACTION';
 
 export interface NotificationItem {
   id: string;
@@ -474,7 +516,14 @@ export interface NotificationItem {
     | 'REFERRAL'
     | 'REWARD_EXPERIENCE'
     | 'LEAD'
-    | 'ROLE_VERIFICATION';
+    | 'ROLE_VERIFICATION'
+    | 'STORY'
+    | 'SCRATCH_CARD'
+    | 'CONNECTION_REQUEST'
+    | 'PROFILE_VIEW'
+    | 'JOB'
+    | 'JOB_APPLICATION'
+    | 'POST';
   entityId?: string;
   isRead: boolean;
   readAt?: string;

@@ -20,6 +20,7 @@ import {
 import { rewardAchievementService } from './rewardAchievement.service';
 import { rewardFraudDetectionService } from './rewardFraudDetection.service';
 import { ensureDefaultRewardEcosystem } from './rewardSeeds.service';
+import { rewardScratchCardService } from './rewardScratchCard.service';
 import { rewardWalletService } from './rewardWallet.service';
 
 export function toReferralCampaignDTO(doc: ReferralCampaignDocument): ReferralCampaign {
@@ -254,6 +255,15 @@ export const rewardReferralService = {
         relatedEntityId: reg._id.toString(),
       });
     }
+
+    await rewardScratchCardService
+      .triggerAutomatedCardsForEvent({
+        userId: reg.referrerUserId.toString(),
+        triggerType: 'REFERRAL_QUALIFIED',
+        uniqueEventKey: reg._id.toString(),
+        reason: `Qualified referral (${params.qualifyingActivitySummary})`,
+      })
+      .catch(() => {});
 
     await rewardAchievementService.recordConditionProgress({
       userId: reg.referrerUserId.toString(),

@@ -28,6 +28,26 @@ export const videoTranslationController = {
     return sendSuccess(res, job, 'Video translation job queued', 202);
   }),
 
+  requestViewerTranslation: asyncHandler(async (req: Request, res: Response) => {
+    const result = await videoTranslationService.requestViewerTranslation(
+      String(req.params.videoId),
+      req.auth!.userId,
+      req.body.targetLanguageCode,
+    );
+    return sendSuccess(
+      res,
+      result,
+      result.outcome === 'ALREADY_READY'
+        ? 'Translation already available'
+        : result.outcome === 'IN_PROGRESS'
+        ? 'Translation is already processing'
+        : result.outcome === 'ORIGINAL_LANGUAGE'
+        ? 'Selected language matches video original language'
+        : 'Subtitle translation requested',
+      result.outcome === 'QUEUED' ? 202 : 200,
+    );
+  }),
+
   getVideoTranslations: asyncHandler(async (req: Request, res: Response) => {
     const data = await videoTranslationService.getVideoTranslations(
       String(req.params.videoId),

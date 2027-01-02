@@ -5,7 +5,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ACCOUNT_ROLES } from '@vyonex/shared-types';
 import { createApp } from '../src/app';
-import { acquireDistributedLease, WorkerHeartbeatModel } from '../src/common/workers/workerCoordinator';
+import { acquireDistributedLease, WorkerHeartbeatModel, WorkerLeaseModel } from '../src/common/workers/workerCoordinator';
 import { resetEnvCache } from '../src/config/env';
 import { AdminAuditLogModel } from '../src/modules/admin/adminAuditLog.model';
 import { generateTotpCode } from '../src/modules/auth/totp';
@@ -40,7 +40,14 @@ describe('VYONEX Stage 10B: Super Admin Mandatory MFA & Lease-Guarded Maintenanc
     });
   });
 
+  async function cleanupSynthetic(): Promise<void> {
+    await UserModel.deleteMany({ email: 'stage10b.admin@vyonex.com' });
+    await WorkerLeaseModel.deleteMany({ ownerInstanceId: 'sibling-worker-node' });
+    await AdminAuditLogModel.deleteMany({ actorEmail: 'stage10b.admin@vyonex.com' });
+  }
+
   afterAll(async () => {
+    await cleanupSynthetic();
     if (PREV_ADMIN_MFA_REQUIRED === undefined) {
       delete process.env.ADMIN_MFA_REQUIRED;
     } else {
@@ -54,10 +61,7 @@ describe('VYONEX Stage 10B: Super Admin Mandatory MFA & Lease-Guarded Maintenanc
   });
 
   beforeEach(async () => {
-    const collections = Object.values(mongoose.connection.collections);
-    for (const col of collections) {
-      await col.deleteMany({});
-    }
+    await cleanupSynthetic();
     await roleService.ensureDefaultRolesAndPermissions();
     await subscriptionService.ensureDefaultPlansAndConfig();
     await entitlementService.ensureDefaultEntitlements();

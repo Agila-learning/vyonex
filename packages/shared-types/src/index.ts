@@ -458,6 +458,7 @@ export interface NotificationPreferences {
   rewardUpdates: boolean;
   billingAndSecurity: boolean;
   marketingEmails: boolean;
+  hideLockScreenPreviews?: boolean;
 }
 
 export * from './phase1India';
@@ -471,3 +472,6 @@ export * from './phase6a';
 export * from './phase6b';
 export * from './phase6c';
 export * from './stage13Verification';
+export * from './stories';
+export * from './analytics';
+export * from './stage17Networking';

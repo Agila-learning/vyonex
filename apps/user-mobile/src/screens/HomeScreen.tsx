@@ -19,9 +19,21 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { VYONEX_BRAND } from '@vyonex/design-tokens';
-import { NotificationItem, SOCKET_EVENTS, SUPPORTED_LANGUAGES, VideoFeedTab, VideoItem } from '@vyonex/shared-types';
+import {
+  NotificationItem,
+  SOCKET_EVENTS,
+  StoryFeedGroup,
+  SUPPORTED_LANGUAGES,
+  SubscriptionTrialItem,
+  UserSubscriptionItem,
+  VideoFeedTab,
+  VideoItem,
+} from '@vyonex/shared-types';
 import { getRoleLabel } from '@vyonex/shared-utils';
 import { CommentsModal } from '../components/CommentsModal';
+import { HamburgerDrawer } from '../components/HamburgerDrawer';
+import { StoryBar } from '../components/StoryBar';
+import { StoryViewerModal } from '../components/StoryViewerModal';
 import {
   VAvatar,
   VButton,
@@ -54,6 +66,18 @@ interface HomeScreenProps {
   onOpenDiscover?: () => void;
   onOpenOpportunities?: () => void;
   onOpenOwnProfile?: () => void;
+  onOpenSubscription?: () => void;
+  onOpenUploadStory?: () => void;
+  onOpenAnalytics?: () => void;
+  onOpenRewards?: () => void;
+  onOpenRoleVerification?: () => void;
+  onOpenBusinessLeads?: () => void;
+  onOpenSavedVideos?: () => void;
+  onOpenSettings?: () => void;
+  onOpenNetworkHub?: () => void;
+  onOpenProfileViews?: () => void;
+  onOpenJobsHub?: () => void;
+  onOpenFeedPosts?: () => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
@@ -64,6 +88,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenDiscover,
   onOpenOpportunities,
   onOpenOwnProfile,
+  onOpenSubscription,
+  onOpenUploadStory,
+  onOpenAnalytics,
+  onOpenRewards,
+  onOpenRoleVerification,
+  onOpenBusinessLeads,
+  onOpenSavedVideos,
+  onOpenSettings,
+  onOpenNetworkHub,
+  onOpenProfileViews,
+  onOpenJobsHub,
+  onOpenFeedPosts,
 }) => {
   const { user, switchRole } = useAuth();
   const { theme } = useTheme();
@@ -82,10 +118,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [reelViewportHeight, setReelViewportHeight] = useState(0);
   const [feedMuted, setFeedMuted] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [trialState, setTrialState] = useState<SubscriptionTrialItem | null>(null);
+  const [subState, setSubState] = useState<UserSubscriptionItem | null>(null);
 
   const [commentTarget, setCommentTarget] = useState<VideoItem | null>(null);
   const [reportTarget, setReportTarget] = useState<VideoItem | null>(null);
   const [reportReason, setReportReason] = useState('');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [storyGroups, setStoryGroups] = useState<StoryFeedGroup[]>([]);
+  const [storyGroupIdx, setStoryGroupIdx] = useState(0);
+  const [storyViewerOpen, setStoryViewerOpen] = useState(false);
+  const [storyRefreshSignal, setStoryRefreshSignal] = useState(0);
   const [reportFeedback, setReportFeedback] = useState<string | null>(null);
 
   const loadFeed = useCallback(
@@ -98,7 +141,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       }
 
       try {
-        const [feedRes, unreadRes] = await Promise.all([
+        const [feedRes, unreadRes, subRes] = await Promise.all([
           userApi.videos.getFeed({
             tab: activeTab,
             language: selectedLang,
@@ -106,6 +149,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             limit: 6,
           }),
           reset ? userApi.notifications.unreadCount().catch(() => null) : Promise.resolve(null),
+          reset ? userApi.subscriptions.getMySubscription().catch(() => null) : Promise.resolve(null),
         ]);
 
         if (reset) {
@@ -121,6 +165,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         setCursor(feedRes.data.nextCursor);
         setHasMore(feedRes.data.hasMore);
         if (unreadRes) setUnreadCount(unreadRes.data.unreadCount);
+        if (subRes) {
+          setTrialState(subRes.data.trial);
+          setSubState(subRes.data.subscription);
+        }
       } catch (err) {
         setFeedError(
           err instanceof Error
@@ -233,35 +281,44 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safe, { backgroundColor: theme.background }]}>
       {/* Top Bar */}
       <View style={[styles.topBar, { borderBottomColor: theme.border, backgroundColor: theme.surface }]}>
-        <TouchableOpacity
-          onPress={onOpenOwnProfile}
-          activeOpacity={0.85}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}
-        >
-          <VAvatar
-            name={user?.fullName ?? 'VY'}
-            imageUrl={user?.avatarUrl}
-            size="sm"
-            storyRing
-            verified={user?.isVerified}
-          />
-          <View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-              <Text style={[styles.brand, { color: theme.primary }]}>{VYONEX_BRAND.name}</Text>
-              <LinearGradient
-                colors={['#356DF3', '#8055E8']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6 }}
-              >
-                <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '700' }}>PRO</Text>
-              </LinearGradient>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            onPress={() => setDrawerOpen(true)}
+            accessibilityLabel="Open navigation menu"
+            style={styles.bellBtn}
+          >
+            <Ionicons name="menu-outline" size={24} color={theme.textPrimary} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={onOpenOwnProfile}
+            activeOpacity={0.85}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
+          >
+            <VAvatar
+              name={user?.fullName ?? 'VY'}
+              imageUrl={user?.avatarUrl}
+              size="sm"
+              storyRing
+              verified={user?.isVerified}
+            />
+            <View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <Text style={[styles.brand, { color: theme.primary }]}>{VYONEX_BRAND.name}</Text>
+                <LinearGradient
+                  colors={['#356DF3', '#8055E8']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6 }}
+                >
+                  <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '700' }}>PRO</Text>
+                </LinearGradient>
+              </View>
+              <Text style={[styles.roleText, { color: theme.secondary }]}>
+                {getRoleLabel(user?.activeRole ?? 'FREELANCER')}
+              </Text>
             </View>
-            <Text style={[styles.roleText, { color: theme.secondary }]}>
-              {getRoleLabel(user?.activeRole ?? 'FREELANCER')}
-            </Text>
-          </View>
-        </TouchableOpacity>
+          </TouchableOpacity>
+        </View>
 
         <View style={styles.topRight}>
           {onOpenDiscover && (
@@ -294,10 +351,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <Ionicons name="swap-horizontal" size={14} color={theme.secondary} />
             </TouchableOpacity>
           )}
-          <TouchableOpacity onPress={onOpenMessages} style={styles.bellBtn}>
+          <TouchableOpacity
+            onPress={onOpenMessages}
+            accessibilityLabel="Messages"
+            style={styles.bellBtn}
+          >
             <Ionicons name="chatbubbles-outline" size={21} color={theme.textPrimary} />
           </TouchableOpacity>
-          <TouchableOpacity onPress={onOpenNotifications} style={styles.bellBtn}>
+          <TouchableOpacity
+            onPress={onOpenNotifications}
+            accessibilityLabel="Notifications"
+            style={styles.bellBtn}
+          >
             <Ionicons name="notifications-outline" size={21} color={theme.textPrimary} />
             {unreadCount > 0 && (
               <View style={styles.badgeDot}>
@@ -307,6 +372,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* Stories Bar */}
+      <StoryBar
+        refreshSignal={storyRefreshSignal}
+        onAddStory={() => onOpenUploadStory?.()}
+        onOpenStoryGroup={(groups, idx) => {
+          setStoryGroups(groups);
+          setStoryGroupIdx(idx);
+          setStoryViewerOpen(true);
+        }}
+      />
 
       {/* Feed Tabs */}
       <View style={{ backgroundColor: theme.surface, borderBottomWidth: 1, borderBottomColor: theme.border }}>
@@ -366,6 +442,45 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </TouchableOpacity>
       )}
 
+      {trialState &&
+        !['ACTIVE', 'CANCEL_PENDING'].includes(subState?.status ?? '') &&
+        (trialState.status === 'ACTIVE' || trialState.status === 'EXPIRED') && (
+          <TouchableOpacity
+            activeOpacity={0.9}
+            onPress={onOpenSubscription ?? onOpenOwnProfile}
+            style={[
+              styles.dealsBanner,
+              {
+                backgroundColor:
+                  trialState.status === 'ACTIVE' ? theme.infoSoft : '#FEF3C7',
+                borderBottomColor: theme.border,
+              },
+            ]}
+          >
+            <Ionicons
+              name={trialState.status === 'ACTIVE' ? 'time-outline' : 'alert-circle-outline'}
+              size={15}
+              color={trialState.status === 'ACTIVE' ? theme.secondary : '#D97706'}
+            />
+            <Text
+              style={[
+                styles.dealsBannerText,
+                { color: trialState.status === 'ACTIVE' ? theme.secondary : '#92400E' },
+              ]}
+              numberOfLines={1}
+            >
+              {trialState.status === 'ACTIVE'
+                ? `7-Day Free Trial · ${trialState.remainingDays} ${trialState.remainingDays === 1 ? 'day' : 'days'} pending · Manage AutoPay`
+                : 'Free Trial Expired · Subscribe ₹149/mo'}
+            </Text>
+            <Ionicons
+              name="chevron-forward"
+              size={15}
+              color={trialState.status === 'ACTIVE' ? theme.secondary : '#D97706'}
+            />
+          </TouchableOpacity>
+        )}
+
       {/* Full-Screen Vertical Reels Video Feed */}
       <View
         style={{ flex: 1, backgroundColor: '#0B1220' }}
@@ -420,7 +535,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               reelHeight={reelViewportHeight > 0 ? reelViewportHeight : undefined}
               isMuted={feedMuted}
               onToggleMute={() => setFeedMuted((m) => !m)}
-              isActive={isScreenFocused && isAppActive && item.id === activeVideoId}
+              isActive={
+                isScreenFocused &&
+                isAppActive &&
+                !storyViewerOpen &&
+                !drawerOpen &&
+                item.id === activeVideoId
+              }
               onOpenComments={(v) => setCommentTarget(v)}
               onOpenCreator={onOpenCreatorProfile}
               onVideoUpdated={handleVideoUpdated}
@@ -558,6 +679,172 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </VCard>
         </View>
       </Modal>
+
+      <StoryViewerModal
+        visible={storyViewerOpen}
+        groups={storyGroups}
+        initialGroupIndex={storyGroupIdx}
+        onClose={() => setStoryViewerOpen(false)}
+        onOpenCreatorProfile={onOpenCreatorProfile}
+        onStoryMutated={() => setStoryRefreshSignal((n) => n + 1)}
+      />
+
+      <HamburgerDrawer
+        visible={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        items={[
+          ...(onOpenSubscription
+            ? [
+                {
+                  key: 'membership',
+                  label: 'Membership & Billing',
+                  subtitle:
+                    trialState?.status === 'ACTIVE'
+                      ? `${trialState.remainingDays}d Free Trial Active`
+                      : '₹149/mo · UPI AutoPay & Invoices',
+                  icon: 'card-outline' as const,
+                  badge:
+                    trialState?.status === 'ACTIVE'
+                      ? `${trialState.remainingDays}d`
+                      : undefined,
+                  onPress: onOpenSubscription,
+                },
+              ]
+            : []),
+          ...(onOpenNetworkHub
+            ? [
+                {
+                  key: 'network',
+                  label: 'Professional Network',
+                  subtitle: 'Connections, requests, followers & following',
+                  icon: 'people-outline' as const,
+                  onPress: onOpenNetworkHub,
+                },
+              ]
+            : []),
+          ...(onOpenProfileViews
+            ? [
+                {
+                  key: 'views',
+                  label: 'Profile Views',
+                  subtitle: 'Who viewed your profile & privacy mode',
+                  icon: 'eye-outline' as const,
+                  onPress: onOpenProfileViews,
+                },
+              ]
+            : []),
+          ...(onOpenJobsHub
+            ? [
+                {
+                  key: 'jobs',
+                  label: 'Jobs & Career Opportunities',
+                  subtitle: 'Browse openings, apply & manage listings',
+                  icon: 'briefcase-outline' as const,
+                  onPress: onOpenJobsHub,
+                },
+              ]
+            : []),
+          ...(onOpenFeedPosts
+            ? [
+                {
+                  key: 'posts',
+                  label: 'Professional Feed Posts',
+                  subtitle: 'Share text & media updates without leaving Reels',
+                  icon: 'newspaper-outline' as const,
+                  onPress: onOpenFeedPosts,
+                },
+              ]
+            : []),
+          ...(onOpenAnalytics
+            ? [
+                {
+                  key: 'analytics',
+                  label: 'Performance Analytics',
+                  subtitle: 'Animated views, stories & engagement charts',
+                  icon: 'bar-chart-outline' as const,
+                  onPress: onOpenAnalytics,
+                },
+              ]
+            : []),
+          ...(onOpenUploadStory
+            ? [
+                {
+                  key: 'story',
+                  label: 'Share a 24h Story',
+                  subtitle: 'Photos, clips & profile highlights',
+                  icon: 'sparkles-outline' as const,
+                  onPress: onOpenUploadStory,
+                },
+              ]
+            : []),
+          ...(onOpenRewards
+            ? [
+                {
+                  key: 'rewards',
+                  label: 'Rewards & Scratch Cards',
+                  subtitle: 'Scratch cards, referrals & prize store',
+                  icon: 'gift-outline' as const,
+                  onPress: onOpenRewards,
+                },
+              ]
+            : []),
+          ...(onOpenRoleVerification
+            ? [
+                {
+                  key: 'verify',
+                  label: 'Professional Role Verification',
+                  subtitle: 'Submit credentials for your active roles',
+                  icon: 'shield-checkmark-outline' as const,
+                  onPress: onOpenRoleVerification,
+                },
+              ]
+            : []),
+          ...(onOpenBusinessLeads
+            ? [
+                {
+                  key: 'leads',
+                  label: 'Business Lead CRM',
+                  subtitle: 'Track enquiries & client pipeline',
+                  icon: 'funnel-outline' as const,
+                  onPress: onOpenBusinessLeads,
+                },
+              ]
+            : []),
+          ...(onOpenLanguagePrefs
+            ? [
+                {
+                  key: 'lang',
+                  label: 'Translation & Subtitles',
+                  subtitle: '11-language dubbing & captions',
+                  icon: 'language-outline' as const,
+                  onPress: onOpenLanguagePrefs,
+                },
+              ]
+            : []),
+          ...(onOpenSavedVideos
+            ? [
+                {
+                  key: 'saved',
+                  label: 'Saved Videos',
+                  subtitle: 'Your bookmarked business ideas',
+                  icon: 'bookmark-outline' as const,
+                  onPress: onOpenSavedVideos,
+                },
+              ]
+            : []),
+          ...(onOpenSettings
+            ? [
+                {
+                  key: 'settings',
+                  label: 'App Settings',
+                  subtitle: 'Account, notifications & privacy',
+                  icon: 'settings-outline' as const,
+                  onPress: onOpenSettings,
+                },
+              ]
+            : []),
+        ]}
+      />
     </SafeAreaView>
   );
 };

@@ -5,12 +5,15 @@ import {
   PaginatedResponse,
   SOCKET_EVENTS,
 } from '@vyonex/shared-types';
-import { NotFoundError } from '../../common/errors/AppError';
+import { BadRequestError, NotFoundError } from '../../common/errors/AppError';
+import { logger } from '../../config/logger';
 import { emitToUser } from '../messaging/socketBus';
+import { UserPresenceModel } from '../messaging/models/userPresence.model';
 import { UserModel } from '../users/user.model';
 import { DevicePushTokenModel, PushAppTarget, PushPlatform, PushTokenProvider } from './devicePushToken.model';
-import { getActivePushProvider, PushNotificationProvider } from './fcmPushProvider';
+import { getActivePushProvider, isFirebaseConfigured, PushNotificationProvider } from './fcmPushProvider';
 import { NotificationDocument, NotificationModel } from './notification.model';
+import { PushDispatchLogModel } from './pushDispatchLog.model';
 
 const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   socialInteractions: true,
@@ -21,30 +24,64 @@ const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   rewardUpdates: true,
   billingAndSecurity: true,
   marketingEmails: false,
+  hideLockScreenPreviews: false,
 };
 
 function getPreferenceKeyForNotification(
   type: NotificationType,
 ): keyof NotificationPreferences | null {
-  if (['NEW_FOLLOWER', 'VIDEO_LIKE', 'VIDEO_COMMENT', 'COMMENT_REPLY', 'NEW_DIRECT_MESSAGE', 'NEW_PROJECT_MESSAGE'].includes(type)) {
+  if (
+    [
+      'NEW_FOLLOWER',
+      'VIDEO_LIKE',
+      'VIDEO_COMMENT',
+      'COMMENT_REPLY',
+      'STORY_LIKE',
+      'NEW_DIRECT_MESSAGE',
+      'NEW_PROJECT_MESSAGE',
+      'CONNECTION_REQUEST_RECEIVED',
+      'CONNECTION_ACCEPTED',
+      'PROFILE_VIEWED',
+      'POST_LIKE',
+      'POST_COMMENT',
+    ].includes(type)
+  ) {
     return 'socialInteractions';
   }
-  if (type.startsWith('PROPOSAL_') || type.startsWith('MILESTONE_') || type.startsWith('TASK_') || type === 'INVITATION_RECEIVED' || type === 'INTERVIEW_REQUESTED' || type === 'PROJECT_COMPLETED') {
+  if (
+    type.startsWith('PROPOSAL_') ||
+    type.startsWith('MILESTONE_') ||
+    type.startsWith('TASK_') ||
+    type.startsWith('JOB_APPLICATION_') ||
+    type === 'INVITATION_RECEIVED' ||
+    type === 'INTERVIEW_REQUESTED' ||
+    type === 'PROJECT_COMPLETED' ||
+    type === 'PROJECT_COMMISSION_AGREEMENT'
+  ) {
     return 'projectUpdates';
   }
   if (type.startsWith('LEAD_')) {
     return 'leadAlerts';
   }
-  if (type.startsWith('CAMPAIGN_') || type === 'AFFILIATE_COMMISSION_UPDATED') {
+  if (
+    (type.startsWith('CAMPAIGN_') && type !== 'CAMPAIGN_ADMIN_ACTION') ||
+    type === 'AFFILIATE_COMMISSION_UPDATED'
+  ) {
     return 'sponsorshipUpdates';
   }
-  if (type.startsWith('TRANSLATION_')) {
+  if (type.startsWith('TRANSLATION_') && type !== 'TRANSLATION_ADMIN_ACTION') {
     return 'translationUpdates';
   }
-  if (type.startsWith('REWARD_')) {
+  if (
+    (type.startsWith('REWARD_') && type !== 'REWARD_FRAUD_ALERT') ||
+    type.startsWith('SCRATCH_') ||
+    type === 'ACHIEVEMENT_UNLOCKED' ||
+    type === 'REFERRAL_QUALIFIED' ||
+    type === 'EXPERIENCE_APPLICATION_UPDATED'
+  ) {
     return 'rewardUpdates';
   }
-  // Security, admin moderation, subscription billing, and refund alerts cannot be silenced
+  // Security, admin moderation (including STORY_ADMIN_ACTION / REWARD_FRAUD_ALERT), subscription billing, and refund alerts cannot be silenced
   return null;
 }
 
@@ -86,13 +123,12 @@ export const notificationService = {
     }
 
     const prefKey = getPreferenceKeyForNotification(params.type);
-    if (prefKey) {
-      const recipient = await UserModel.findById(params.recipientId)
-        .select('notificationPreferences')
-        .lean();
-      if (recipient?.notificationPreferences && recipient.notificationPreferences[prefKey] === false) {
-        return null;
-      }
+    const recipient = await UserModel.findById(params.recipientId)
+      .select('notificationPreferences status deletionRequestedAt privacyAnonymizedAt')
+      .lean();
+
+    if (prefKey && recipient?.notificationPreferences && recipient.notificationPreferences[prefKey] === false) {
+      return null;
     }
 
     if (params.idempotencyKey) {
@@ -118,7 +154,7 @@ export const notificationService = {
         isRead: false,
       });
     } catch (err: unknown) {
-      // Handle concurrent idempotency race safely
+      // Handle concurrent idempotency race safely (never re-dispatch push on duplicate)
       if (
         params.idempotencyKey &&
         typeof err === 'object' &&
@@ -134,11 +170,62 @@ export const notificationService = {
     const notificationDto = toNotificationDTO(doc);
     emitToUser(params.recipientId, SOCKET_EVENTS.NOTIFICATION_NEW, notificationDto);
 
-    void getActivePushProvider()
+    // Do not send pushes to restricted/deleted accounts
+    if (
+      recipient &&
+      (recipient.status === 'BLOCKED' ||
+        recipient.status === 'SUSPENDED' ||
+        Boolean(recipient.deletionRequestedAt) ||
+        Boolean(recipient.privacyAnonymizedAt))
+    ) {
+      return notificationDto;
+    }
+
+    const activeProvider = getActivePushProvider();
+
+    // Respect active Do-Not-Disturb status for optional notifications (never silence billing/admin notices)
+    let skipPushForDnd = false;
+    if (prefKey !== null) {
+      const presence = await UserPresenceModel.findOne({ userId: params.recipientId })
+        .select('availability dndUntil')
+        .lean();
+      if (
+        presence?.availability === 'DO_NOT_DISTURB' &&
+        (!presence.dndUntil || presence.dndUntil.getTime() > Date.now())
+      ) {
+        skipPushForDnd = true;
+      }
+    }
+
+    if (skipPushForDnd) {
+      await PushDispatchLogModel.create({
+        notificationId: doc._id,
+        recipientId: params.recipientId,
+        provider: activeProvider.providerName,
+        notificationType: params.type,
+        targetedCount: 0,
+        sentCount: 0,
+        failureCount: 0,
+        deactivatedCount: 0,
+        skippedReason: 'DND_ACTIVE',
+        errorCodes: [],
+        ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
+      }).catch(() => {});
+      return notificationDto;
+    }
+
+    const maskPreview =
+      prefKey !== null && Boolean(recipient?.notificationPreferences?.hideLockScreenPreviews);
+    const pushTitle = maskPreview ? 'FIC VYONEX' : params.title;
+    const pushBody = maskPreview
+      ? 'You have a new notification. Open FIC VYONEX to view details.'
+      : params.message;
+
+    void activeProvider
       .sendPush({
         recipientId: params.recipientId,
-        title: params.title,
-        message: params.message,
+        title: pushTitle,
+        message: pushBody,
         data: {
           notificationId: notificationDto.id,
           type: params.type,
@@ -146,7 +233,42 @@ export const notificationService = {
           ...(params.entityId ? { entityId: params.entityId } : {}),
         },
       })
-      .catch(() => {});
+      .then((outcome) =>
+        PushDispatchLogModel.create({
+          notificationId: doc._id,
+          recipientId: params.recipientId,
+          provider: activeProvider.providerName,
+          notificationType: params.type,
+          targetedCount: outcome.targetedCount,
+          sentCount: outcome.sentCount,
+          failureCount: outcome.failureCount,
+          deactivatedCount: outcome.deactivatedCount,
+          ...(outcome.targetedCount === 0 ? { skippedReason: 'NO_ACTIVE_DEVICES' } : {}),
+          errorCodes: outcome.errorCodes,
+          ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
+        }),
+      )
+      .catch((err) => {
+        const errMsg = err instanceof Error ? err.message : 'PUSH_DISPATCH_ERROR';
+        logger.error('Unexpected push dispatch failure', {
+          recipientId: params.recipientId,
+          notificationType: params.type,
+          provider: activeProvider.providerName,
+          error: errMsg,
+        });
+        return PushDispatchLogModel.create({
+          notificationId: doc._id,
+          recipientId: params.recipientId,
+          provider: activeProvider.providerName,
+          notificationType: params.type,
+          targetedCount: 0,
+          sentCount: 0,
+          failureCount: 1,
+          deactivatedCount: 0,
+          errorCodes: ['PROVIDER_EXCEPTION'],
+          ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
+        });
+      });
 
     return notificationDto;
   },
@@ -231,14 +353,32 @@ export const notificationService = {
       deviceName?: string;
     },
   ): Promise<{ id: string; registered: boolean }> {
+    const trimmed = input.token.trim();
+    const provider = input.provider ?? 'FCM';
+    const isExpoFormat = /^(ExponentPushToken|ExpoPushToken)\[[^\]]+\]$/.test(trimmed);
+    const isRawApnsHex = /^[a-fA-F0-9]{64}$/.test(trimmed);
+
+    if (provider === 'EXPO' && !isExpoFormat) {
+      throw new BadRequestError('Expo push provider requires an ExponentPushToken[...] token', 'INVALID_PUSH_TOKEN_FORMAT');
+    }
+    if (provider === 'FCM' && isExpoFormat) {
+      throw new BadRequestError('Expo push tokens cannot be sent via native FCM', 'INCOMPATIBLE_PUSH_TOKEN_PROVIDER');
+    }
+    if (provider === 'FCM' && isRawApnsHex) {
+      throw new BadRequestError(
+        'Raw APNs hex device tokens require a native Firebase Messaging FCM registration token',
+        'APNS_TOKEN_REQUIRES_FCM_BRIDGE',
+      );
+    }
+
     const doc = await DevicePushTokenModel.findOneAndUpdate(
-      { token: input.token.trim() },
+      { token: trimmed },
       {
         $set: {
           userId,
           platform: input.platform,
           appTarget: input.appTarget,
-          provider: input.provider ?? 'FCM',
+          provider,
           ...(input.deviceName ? { deviceName: input.deviceName.trim() } : {}),
           isActive: true,
           lastSeenAt: new Date(),
@@ -254,9 +394,20 @@ export const notificationService = {
   async unregisterDeviceToken(userId: string, token: string): Promise<{ unregistered: boolean }> {
     const res = await DevicePushTokenModel.updateOne(
       { userId, token: token.trim() },
-      { $set: { isActive: false } },
+      { $set: { isActive: false, lastErrorCode: 'USER_LOGOUT' } },
     );
     return { unregistered: res.modifiedCount > 0 };
+  },
+
+  async deactivateAllUserPushTokens(
+    userId: string,
+    reason = 'SESSION_REVOKED',
+  ): Promise<{ deactivatedCount: number }> {
+    const res = await DevicePushTokenModel.updateMany(
+      { userId, isActive: true },
+      { $set: { isActive: false, lastErrorCode: reason } },
+    );
+    return { deactivatedCount: res.modifiedCount };
   },
 
   async listUserDevices(userId: string): Promise<
@@ -278,5 +429,25 @@ export const notificationService = {
       isActive: d.isActive,
       lastSeenAt: d.lastSeenAt.toISOString(),
     }));
+  },
+
+  async getPushStatus(userId: string): Promise<{
+    fcmConfigured: boolean;
+    activeDeviceCount: number;
+    devices: Array<{
+      id: string;
+      platform: PushPlatform;
+      appTarget: PushAppTarget;
+      provider: PushTokenProvider;
+      isActive: boolean;
+      lastSeenAt: string;
+    }>;
+  }> {
+    const devices = await this.listUserDevices(userId);
+    return {
+      fcmConfigured: isFirebaseConfigured(),
+      activeDeviceCount: devices.filter((d) => d.isActive).length,
+      devices,
+    };
   },
 };

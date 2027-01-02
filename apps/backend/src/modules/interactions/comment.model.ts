@@ -9,6 +9,9 @@ export interface CommentDocument extends Document {
   repliesCount: number;
   isEdited: boolean;
   isDeleted: boolean;
+  moderatedBy?: mongoose.Types.ObjectId;
+  moderatedAt?: Date;
+  moderationReason?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -28,6 +31,9 @@ const commentSchema = new Schema<CommentDocument>(
     repliesCount: { type: Number, default: 0, min: 0 },
     isEdited: { type: Boolean, default: false },
     isDeleted: { type: Boolean, default: false },
+    moderatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    moderatedAt: { type: Date },
+    moderationReason: { type: String, trim: true, maxlength: 500 },
   },
   {
     collection: 'comments',

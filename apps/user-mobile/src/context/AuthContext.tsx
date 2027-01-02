@@ -2,7 +2,11 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { AccountRole, PermissionKey, UserProfile } from '@vyonex/shared-types';
 import { RegisterPayload, UpdateProfilePayload } from '@vyonex/api-client';
 import { initRuntimeApiBaseUrl, userApi } from '../lib/api';
-import { registerUserPushDevice, unregisterUserPushDevice } from '../lib/pushNotifications';
+import {
+  registerUserPushDevice,
+  subscribeUserPushTokenRefresh,
+  unregisterUserPushDevice,
+} from '../lib/pushNotifications';
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -54,6 +58,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void refreshSession();
   }, [refreshSession]);
 
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    return subscribeUserPushTokenRefresh();
+  }, [user?.id]);
+
   const login = async (email: string, password: string) => {
     const res = await userApi.auth.login({ email, password });
     const me = await userApi.auth.me();
@@ -94,8 +103,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     try {
-      await unregisterUserPushDevice();
-      await userApi.auth.logout();
+      const pushToken = await unregisterUserPushDevice();
+      await userApi.auth.logout(pushToken ?? undefined);
     } finally {
       setUser(null);
       setPermissions([]);

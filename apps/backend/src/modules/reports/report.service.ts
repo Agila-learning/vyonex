@@ -6,7 +6,10 @@ import {
 } from '@vyonex/shared-types';
 import { ConflictError, NotFoundError } from '../../common/errors/AppError';
 import { CommentModel } from '../interactions/comment.model';
+import { JobPostingModel } from '../jobs/job.model';
 import { notificationService } from '../notifications/notification.service';
+import { FeedPostModel } from '../posts/feedPost.model';
+import { StoryModel } from '../stories/story.model';
 import { UserModel } from '../users/user.model';
 import { VideoModel } from '../videos/video.model';
 import { ReportDocument, ReportModel } from './report.model';
@@ -45,6 +48,15 @@ export const reportService = {
     } else if (params.targetType === 'PROFILE') {
       const user = await UserModel.findById(params.targetId);
       if (!user) throw new NotFoundError('Reported profile not found', 'USER_NOT_FOUND');
+    } else if (params.targetType === 'STORY') {
+      const story = await StoryModel.findById(params.targetId);
+      if (!story) throw new NotFoundError('Reported story not found', 'STORY_NOT_FOUND');
+    } else if (params.targetType === 'POST') {
+      const post = await FeedPostModel.findById(params.targetId);
+      if (!post) throw new NotFoundError('Reported post not found', 'POST_NOT_FOUND');
+    } else if (params.targetType === 'JOB') {
+      const job = await JobPostingModel.findById(params.targetId);
+      if (!job) throw new NotFoundError('Reported job posting not found', 'JOB_NOT_FOUND');
     }
 
     const existing = await ReportModel.findOne({
@@ -112,8 +124,8 @@ export const reportService = {
     status: ContentReportStatus;
     resolutionNotes?: string;
   }): Promise<ContentReportItem> {
-    const report = await ReportModel.findByIdAndUpdate(
-      params.reportId,
+    const report = await ReportModel.findOneAndUpdate(
+      { _id: params.reportId, status: 'OPEN' },
       {
         $set: {
           status: params.status,
@@ -123,7 +135,13 @@ export const reportService = {
       },
       { new: true },
     );
-    if (!report) throw new NotFoundError('Report not found', 'REPORT_NOT_FOUND');
+    if (!report) {
+      const exists = await ReportModel.exists({ _id: params.reportId });
+      if (exists) {
+        throw new ConflictError('Report has already been resolved', 'REPORT_ALREADY_RESOLVED');
+      }
+      throw new NotFoundError('Report not found', 'REPORT_NOT_FOUND');
+    }
     return toReportDTO(report);
   },
 };

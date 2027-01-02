@@ -6,6 +6,7 @@ import { getEnv } from '../../config/env';
 import { logger } from '../../config/logger';
 import { notificationService } from '../notifications/notification.service';
 import { projectPaymentService } from '../projects/services/projectPayment.service';
+import { rewardScratchCardService } from '../rewards/services/rewardScratchCard.service';
 import { UserModel } from '../users/user.model';
 import {
   SubscriptionPaymentModel,
@@ -1004,6 +1005,13 @@ export const subscriptionWebhookService = {
         } else if (eventName === 'subscription.charged' && payEntity) {
           const isRenewal = Boolean(sub.firstPaymentAt);
           const methodCategory = mapGatewayMethod(payEntity.method);
+          const isNominalAuthCharge =
+            payEntity.amount > 0 &&
+            payEntity.amount <= 500 &&
+            sub.amountPaise > 500 &&
+            (subEntity?.status === 'authenticated' ||
+              sub.status === 'AUTHENTICATION_PENDING' ||
+              sub.status === 'CREATED');
           const pStart = subEntity?.current_start
             ? new Date(subEntity.current_start * 1000)
             : now;
@@ -1026,45 +1034,63 @@ export const subscriptionWebhookService = {
               currency: 'INR',
               status: 'CAPTURED',
               paymentMethodCategory: methodCategory,
-              billingPeriodStart: pStart,
-              billingPeriodEnd: pEnd,
+              billingPeriodStart: isNominalAuthCharge ? undefined : pStart,
+              billingPeriodEnd: isNominalAuthCharge ? undefined : pEnd,
               transactionDate: now,
-              isAuthorizationCharge: false,
-              disclosedPurpose: `${sub.planName} recurring cycle payment`,
+              isAuthorizationCharge: isNominalAuthCharge,
+              disclosedPurpose: isNominalAuthCharge
+                ? 'Mandate setup verification transaction (distinct from monthly billing)'
+                : `${sub.planName} recurring cycle payment`,
             });
           } else if (payDoc.status !== 'CAPTURED') {
             payDoc.status = 'CAPTURED';
             await payDoc.save();
           }
 
-          await createInvoiceForCapturedPayment(payDoc);
+          if (isNominalAuthCharge) {
+            sub.mandateStatus = 'ACTIVE';
+            sub.mandateAuthorizedAt = sub.mandateAuthorizedAt ?? now;
+          } else {
+            await createInvoiceForCapturedPayment(payDoc);
 
-          sub.status = 'ACTIVE';
-          sub.mandateStatus = 'ACTIVE';
-          sub.firstPaymentAt = sub.firstPaymentAt ?? now;
-          sub.lastSuccessfulPaymentId = payDoc._id;
-          sub.lastSuccessfulPaymentAt = now;
-          sub.currentPeriodStart = pStart;
-          sub.currentPeriodEnd = pEnd;
-          sub.entitlementExpiresAt = pEnd;
-          sub.nextBillingAt = subEntity?.charge_at ? new Date(subEntity.charge_at * 1000) : pEnd;
-          sub.gracePeriodEndsAt = undefined;
-          sub.lastFailureReason = undefined;
+            sub.status = 'ACTIVE';
+            sub.mandateStatus = 'ACTIVE';
+            sub.firstPaymentAt = sub.firstPaymentAt ?? now;
+            sub.lastSuccessfulPaymentId = payDoc._id;
+            sub.lastSuccessfulPaymentAt = now;
+            sub.currentPeriodStart = pStart;
+            sub.currentPeriodEnd = pEnd;
+            sub.entitlementExpiresAt = pEnd;
+            sub.nextBillingAt = subEntity?.charge_at ? new Date(subEntity.charge_at * 1000) : pEnd;
+            sub.gracePeriodEndsAt = undefined;
+            sub.lastFailureReason = undefined;
 
-          await SubscriptionTrialModel.updateOne(
-            { userId, status: { $in: ['ACTIVE', 'EXPIRED'] } },
-            { $set: { status: 'CONVERTED', convertedAt: now } },
-          );
+            await SubscriptionTrialModel.updateOne(
+              { userId, status: { $in: ['ACTIVE', 'EXPIRED'] } },
+              { $set: { status: 'CONVERTED', convertedAt: now } },
+            );
 
-          await notificationService.notify({
-            recipientId: userId,
-            type: isRenewal ? 'RENEWAL_SUCCESS' : 'PAYMENT_SUCCESS',
-            title: isRenewal ? 'Subscription Renewed' : 'Subscription Payment Confirmed',
-            message: `Payment of INR ${(payEntity.amount / 100).toFixed(2)} succeeded (${payEntity.id}). Access valid until ${pEnd.toUTCString()}.`,
-            entityType: 'SUBSCRIPTION_PAYMENT',
-            entityId: payDoc._id.toString(),
-            idempotencyKey: `wh_charged:${payEntity.id}`,
-          });
+            await notificationService.notify({
+              recipientId: userId,
+              type: isRenewal ? 'RENEWAL_SUCCESS' : 'PAYMENT_SUCCESS',
+              title: isRenewal ? 'Subscription Renewed' : 'Subscription Payment Confirmed',
+              message: `Payment of INR ${(payEntity.amount / 100).toFixed(2)} succeeded (${payEntity.id}). Access valid until ${pEnd.toUTCString()}.`,
+              entityType: 'SUBSCRIPTION_PAYMENT',
+              entityId: payDoc._id.toString(),
+              idempotencyKey: `wh_charged:${payEntity.id}`,
+            });
+
+            if (!isRenewal) {
+              await rewardScratchCardService
+                .triggerAutomatedCardsForEvent({
+                  userId,
+                  triggerType: 'SUBSCRIPTION_ACTIVE',
+                  uniqueEventKey: sub._id.toString(),
+                  reason: 'FIC VYONEX Premium membership activated',
+                })
+                .catch(() => {});
+            }
+          }
         } else if (eventName === 'payment.failed' || eventName === 'subscription.pending' || eventName === 'subscription.halted') {
           const graceEnd = new Date(now.getTime() + cfg.gracePeriodDays * 86400_000);
           if (payEntity?.id) {
@@ -1683,6 +1709,14 @@ async function executeReconcileFromGateway(
   }
 
   sub.lastReconciledAt = now;
+  if (
+    gwSub.short_url &&
+    gwSub.short_url.trim().startsWith('https://') &&
+    sub.shortUrl !== gwSub.short_url.trim()
+  ) {
+    sub.shortUrl = gwSub.short_url.trim();
+    mutated = true;
+  }
   await sub.save();
 
   if (prevStatus !== sub.status) {

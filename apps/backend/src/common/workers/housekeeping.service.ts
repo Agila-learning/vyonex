@@ -3,6 +3,7 @@ import { leadService } from '../../modules/leads/services/lead.service';
 import { runRewardExpirySweep } from '../../modules/rewards/workers/rewardWorker';
 import { runSubscriptionLifecycleSweep } from '../../modules/subscriptions/subscription.service';
 import { privacyService } from '../../modules/users/privacy.service';
+import { storyService } from '../../modules/stories/story.service';
 import { videoProcessingService } from '../../modules/videos/videoProcessing.service';
 import {
   acquireDistributedLease,
@@ -84,10 +85,11 @@ export async function runScheduledHousekeeping(options?: {
   if (mediaLease) {
     summary.mediaSweepRan = true;
     try {
-      const [cleanup, clipRecovery, anonymizedUsers] = await Promise.all([
+      const [cleanup, clipRecovery, anonymizedUsers, storySweep] = await Promise.all([
         runMediaCleanupSweep(),
         videoProcessingService.recoverStaleAndPendingClips(10),
         privacyService.processDueAccountDeletions(50),
+        storyService.runStoryExpirySweep(100),
       ]);
       summary.mediaResult = {
         staleDraftsArchived: cleanup.staleDraftsArchived,
@@ -103,9 +105,10 @@ export async function runScheduledHousekeeping(options?: {
           cleanup.staleDraftsArchived +
           cleanup.tempDirsCleaned +
           clipRecovery.processed +
-          anonymizedUsers,
+          anonymizedUsers +
+          storySweep.expiredCount,
         incrementFailed: clipRecovery.failed,
-        metadata: { ...cleanup, ...clipRecovery, anonymizedUsers },
+        metadata: { ...cleanup, ...clipRecovery, anonymizedUsers, ...storySweep },
       });
     } catch (err) {
       logger.error('Media cleanup & recovery sweep error', {

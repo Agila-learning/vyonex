@@ -4,41 +4,65 @@
   },
   "build": {
     "development": {
+      "environment": "development",
       "developmentClient": true,
-      "distribution": "internal"
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_APP_ENV": "development"
+      }
     },
     "staging": {
+      "environment": "preview",
       "distribution": "internal",
       "android": {
         "buildType": "apk"
       },
+      "ios": {
+        "simulator": false
+      },
       "env": {
+        "EXPO_PUBLIC_APP_ENV": "staging",
         "EXPO_PUBLIC_API_BASE_URL": "https://vyonex-staging-api.onrender.com/api/v1",
         "EXPO_PUBLIC_API_URL": "https://vyonex-staging-api.onrender.com/api/v1",
         "EXPO_PUBLIC_SOCKET_URL": "https://vyonex-staging-api.onrender.com"
       }
     },
     "preview": {
+      "environment": "preview",
       "distribution": "internal",
       "android": {
         "buildType": "apk"
       },
+      "ios": {
+        "simulator": true
+      },
       "env": {
+        "EXPO_PUBLIC_APP_ENV": "preview",
         "EXPO_PUBLIC_API_BASE_URL": "https://vyonex-staging-api.onrender.com/api/v1",
         "EXPO_PUBLIC_API_URL": "https://vyonex-staging-api.onrender.com/api/v1",
         "EXPO_PUBLIC_SOCKET_URL": "https://vyonex-staging-api.onrender.com"
       }
     },
     "production": {
+      "environment": "production",
       "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
       },
+      "ios": {
+        "resourceClass": "m-medium"
+      },
       "env": {
+        "EXPO_PUBLIC_APP_ENV": "production",
         "EXPO_PUBLIC_API_BASE_URL": "https://api.vyonex.com/api/v1",
         "EXPO_PUBLIC_API_URL": "https://api.vyonex.com/api/v1",
         "EXPO_PUBLIC_SOCKET_URL": "https://api.vyonex.com"
       }
+    }
+  },
+  "submit": {
+    "production": {
+      "ios": {}
     }
   }
 }

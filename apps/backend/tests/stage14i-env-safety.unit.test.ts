@@ -18,6 +18,9 @@ describe('Stage 14I: Staging Database Safety Environment Validation', () => {
     process.env.CLOUDINARY_CLOUD_NAME = 'demo_cloud';
     process.env.CLOUDINARY_API_KEY = 'demo_key';
     process.env.CLOUDINARY_API_SECRET = 'demo_secret';
+    process.env.FIREBASE_PROJECT_ID = 'vyonex-staging-unit';
+    process.env.FIREBASE_CLIENT_EMAIL = 'fcm-unit@vyonex-staging-unit.iam.gserviceaccount.com';
+    process.env.FIREBASE_PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----\\n${'A'.repeat(96)}\\n-----END PRIVATE KEY-----`;
   }
 
   beforeEach(() => {

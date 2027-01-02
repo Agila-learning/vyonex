@@ -19,6 +19,61 @@ function containsPlaceholderSecret(value: string): boolean {
   return PLACEHOLDER_PATTERNS.some((p) => lower.includes(p));
 }
 
+export function normalizeFirebasePrivateKey(rawKey?: string): string | undefined {
+  if (!rawKey) return undefined;
+  const trimmed = rawKey.trim().replace(/^"(.*)"$/s, '$1').replace(/^'(.*)'$/s, '$1');
+  if (!trimmed) return undefined;
+  return trimmed.includes('\\n') ? trimmed.replace(/\\n/g, '\n') : trimmed;
+}
+
+export function validateFirebaseCredentials(input: {
+  projectId?: string;
+  clientEmail?: string;
+  privateKey?: string;
+}): { valid: boolean; errors: string[]; normalizedPrivateKey?: string } {
+  const errors: string[] = [];
+  const projectId = input.projectId?.trim() ?? '';
+  const clientEmail = input.clientEmail?.trim() ?? '';
+  const normalizedPrivateKey = normalizeFirebasePrivateKey(input.privateKey);
+
+  if (!projectId) {
+    errors.push('FIREBASE_PROJECT_ID is required in staging/production');
+  } else if (
+    containsPlaceholderSecret(projectId) ||
+    !/^[a-z0-9][a-z0-9-]{3,62}[a-z0-9]$/i.test(projectId)
+  ) {
+    errors.push('FIREBASE_PROJECT_ID must be a valid non-placeholder Firebase project ID');
+  }
+
+  if (!clientEmail) {
+    errors.push('FIREBASE_CLIENT_EMAIL is required in staging/production');
+  } else if (
+    containsPlaceholderSecret(clientEmail) ||
+    !/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(clientEmail)
+  ) {
+    errors.push('FIREBASE_CLIENT_EMAIL must be a valid non-placeholder service account email');
+  }
+
+  if (!normalizedPrivateKey) {
+    errors.push('FIREBASE_PRIVATE_KEY is required in staging/production');
+  } else if (
+    containsPlaceholderSecret(normalizedPrivateKey) ||
+    !normalizedPrivateKey.includes('-----BEGIN PRIVATE KEY-----') ||
+    !normalizedPrivateKey.includes('-----END PRIVATE KEY-----') ||
+    normalizedPrivateKey.length < 100
+  ) {
+    errors.push(
+      'FIREBASE_PRIVATE_KEY must be a valid PEM private key with BEGIN/END PRIVATE KEY markers',
+    );
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    normalizedPrivateKey,
+  };
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
@@ -252,6 +307,15 @@ function validateStrictEnvironment(env: AppEnv): void {
     }
   }
 
+  const firebaseCheck = validateFirebaseCredentials({
+    projectId: env.FIREBASE_PROJECT_ID,
+    clientEmail: env.FIREBASE_CLIENT_EMAIL,
+    privateKey: env.FIREBASE_PRIVATE_KEY,
+  });
+  if (!firebaseCheck.valid) {
+    errors.push(...firebaseCheck.errors);
+  }
+
   if (errors.length > 0) {
     throw new Error(`Strict ${env.NODE_ENV} environment validation failed: ${errors.join('; ')}`);
   }
@@ -339,9 +403,9 @@ export function getEnv(): AppEnv {
     BREVO_API_KEY: data.BREVO_API_KEY,
     EMAIL_FROM_ADDRESS: data.EMAIL_FROM_ADDRESS,
     EMAIL_FROM_NAME: data.EMAIL_FROM_NAME,
-    FIREBASE_PROJECT_ID: data.FIREBASE_PROJECT_ID,
-    FIREBASE_CLIENT_EMAIL: data.FIREBASE_CLIENT_EMAIL,
-    FIREBASE_PRIVATE_KEY: data.FIREBASE_PRIVATE_KEY,
+    FIREBASE_PROJECT_ID: data.FIREBASE_PROJECT_ID?.trim() || undefined,
+    FIREBASE_CLIENT_EMAIL: data.FIREBASE_CLIENT_EMAIL?.trim() || undefined,
+    FIREBASE_PRIVATE_KEY: normalizeFirebasePrivateKey(data.FIREBASE_PRIVATE_KEY),
     INSTANCE_ID,
   };
 

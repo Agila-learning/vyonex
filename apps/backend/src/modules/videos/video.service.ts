@@ -32,6 +32,7 @@ import { profileService } from '../profiles/profile.service';
 import { RewardWalletModel } from '../rewards/models/rewardWalletLedger.model';
 import { rewardPointsService } from '../rewards/services/rewardPoints.service';
 import { rewardReferralService } from '../rewards/services/rewardReferral.service';
+import { rewardScratchCardService } from '../rewards/services/rewardScratchCard.service';
 import { UserModel } from '../users/user.model';
 import { HashtagModel } from './hashtag.model';
 import { ModerationHistoryDocument, ModerationHistoryModel } from './moderationHistory.model';
@@ -779,6 +780,15 @@ export const videoService = {
         .qualifyReferralIfEligible({
           referredUserId: video.creatorId.toString(),
           qualifyingActivitySummary: 'Published first approved video',
+        })
+        .catch(() => {});
+
+      await rewardScratchCardService
+        .triggerAutomatedCardsForEvent({
+          userId: video.creatorId.toString(),
+          triggerType: 'MILESTONE_VIDEO',
+          uniqueEventKey: video._id.toString(),
+          reason: `Video published: "${video.title}"`,
         })
         .catch(() => {});
     }

@@ -17,6 +17,28 @@ export const ALLOWED_DOCUMENT_MIME_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ]);
 
+export const ALLOWED_VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.webm', '.m4v']);
+export const ALLOWED_VIDEO_MIME_TYPES = new Set([
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+  'video/x-m4v',
+]);
+
+export const ALLOWED_AUDIO_EXTENSIONS = new Set(['.m4a', '.mp3', '.aac', '.ogg', '.wav', '.webm']);
+export const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
+  'audio/mpeg',
+  'audio/aac',
+  'audio/ogg',
+  'audio/wav',
+  'audio/wave',
+  'audio/x-wav',
+  'audio/webm',
+]);
+
 export const ALLOWED_PROJECT_ATTACHMENT_EXTENSIONS = new Set([
   ...ALLOWED_IMAGE_EXTENSIONS,
   ...ALLOWED_DOCUMENT_EXTENSIONS,
@@ -42,7 +64,8 @@ function startsWithBytes(buf: Buffer, bytes: number[], offset = 0): boolean {
 
 export function verifySafeMediaMagicBytes(
   buffer: Buffer,
-  expectedKind: 'video' | 'image' | 'document',
+  expectedKind: 'video' | 'image' | 'document' | 'audio',
+  originalExt?: string,
 ): void {
   if (!buffer || buffer.length === 0) {
     throw new BadRequestError('Uploaded file is empty', 'EMPTY_UPLOAD');
@@ -93,12 +116,43 @@ export function verifySafeMediaMagicBytes(
     return;
   }
 
+  if (expectedKind === 'audio') {
+    const isId3 = startsWithBytes(buffer, [0x49, 0x44, 0x33]); // ID3 MP3
+    const isMp3Frame = startsWithBytes(buffer, [0xff, 0xfb]) || startsWithBytes(buffer, [0xff, 0xf3]);
+    const isAdtsAac = startsWithBytes(buffer, [0xff, 0xf1]) || startsWithBytes(buffer, [0xff, 0xf9]);
+    const isIsoBmff = startsWithBytes(buffer, [0x66, 0x74, 0x79, 0x70], 4); // M4A/MP4
+    const isOgg = startsWithBytes(buffer, [0x4f, 0x67, 0x67, 0x53]); // OggS
+    const isWav =
+      startsWithBytes(buffer, [0x52, 0x49, 0x46, 0x46], 0) &&
+      startsWithBytes(buffer, [0x57, 0x41, 0x56, 0x45], 8);
+    const isWebm = startsWithBytes(buffer, [0x1a, 0x45, 0xdf, 0xa3], 0);
+    if (!isId3 && !isMp3Frame && !isAdtsAac && !isIsoBmff && !isOgg && !isWav && !isWebm) {
+      throw new BadRequestError(
+        'Invalid audio binary signature. Only M4A, MP3, AAC, OGG, WAV, or WEBM audio files are allowed.',
+        'INVALID_AUDIO_SIGNATURE',
+      );
+    }
+    return;
+  }
+
   if (expectedKind === 'document') {
+    const ext = (originalExt ?? '').toLowerCase();
     const isZipOrDocx = startsWithBytes(buffer, [0x50, 0x4b, 0x03, 0x04]);
     const isPdf = startsWithBytes(buffer, [0x25, 0x50, 0x44, 0x46, 0x2d]);
     const isOleDoc = startsWithBytes(buffer, [0xd0, 0xcf, 0x11, 0xe0]);
+    const isRtf = startsWithBytes(buffer, [0x7b, 0x5c, 0x72, 0x74, 0x66]);
     const looksPlainText = !buffer.subarray(0, 64).includes(0);
-    if (!isPdf && !isZipOrDocx && !isOleDoc && !looksPlainText) {
+
+    if (ext === '.pdf' && !isPdf) {
+      throw new BadRequestError('Invalid PDF binary signature.', 'INVALID_DOCUMENT_SIGNATURE');
+    }
+    if (ext === '.docx' && !isZipOrDocx) {
+      throw new BadRequestError('Invalid DOCX binary signature.', 'INVALID_DOCUMENT_SIGNATURE');
+    }
+    if (ext === '.doc' && !isOleDoc && !isRtf) {
+      throw new BadRequestError('Invalid DOC binary signature.', 'INVALID_DOCUMENT_SIGNATURE');
+    }
+    if (!isPdf && !isZipOrDocx && !isOleDoc && !isRtf && !looksPlainText) {
       throw new BadRequestError(
         'Invalid or unsupported document binary signature.',
         'INVALID_DOCUMENT_SIGNATURE',
@@ -111,13 +165,13 @@ export interface ValidateUploadFileOptions {
   allowedExtensions: ReadonlySet<string>;
   allowedMimeTypes: ReadonlySet<string>;
   maxSizeBytes: number;
-  expectedKind?: 'image' | 'video' | 'document';
+  expectedKind?: 'image' | 'video' | 'document' | 'audio';
 }
 
 export function inferMediaKindFromMimeOrExt(
   mimeType: string,
   ext: string,
-): 'image' | 'video' | 'document' {
+): 'image' | 'video' | 'document' | 'audio' {
   const mime = mimeType.toLowerCase();
   if (mime.startsWith('image/') || ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
     return 'image';
@@ -125,13 +179,16 @@ export function inferMediaKindFromMimeOrExt(
   if (mime.startsWith('video/') || ['.mp4', '.mov', '.webm', '.m4v'].includes(ext)) {
     return 'video';
   }
+  if (mime.startsWith('audio/') || ALLOWED_AUDIO_EXTENSIONS.has(ext)) {
+    return 'audio';
+  }
   return 'document';
 }
 
 export function validateUploadedMediaFile(
   file: Express.Multer.File,
   options: ValidateUploadFileOptions,
-): 'image' | 'video' | 'document' {
+): 'image' | 'video' | 'document' | 'audio' {
   if (!file || !file.buffer || file.size <= 0 || file.buffer.length <= 0) {
     throw new BadRequestError('Uploaded file is empty', 'EMPTY_UPLOAD');
   }
@@ -163,12 +220,18 @@ export function validateUploadedMediaFile(
     ? 'image'
     : mime.startsWith('video/')
       ? 'video'
-      : 'document';
+      : mime.startsWith('audio/')
+        ? 'audio'
+        : 'document';
   const extKind = ALLOWED_IMAGE_EXTENSIONS.has(ext)
     ? 'image'
-    : ['.mp4', '.mov', '.webm', '.m4v'].includes(ext)
+    : ['.mp4', '.mov', '.m4v'].includes(ext)
       ? 'video'
-      : 'document';
+      : ext === '.webm' && mime.startsWith('video/')
+        ? 'video'
+        : ALLOWED_AUDIO_EXTENSIONS.has(ext)
+          ? 'audio'
+          : 'document';
 
   if (mimeKind !== extKind) {
     throw new BadRequestError(
@@ -178,6 +241,6 @@ export function validateUploadedMediaFile(
   }
 
   const resolvedKind = options.expectedKind ?? mimeKind;
-  verifySafeMediaMagicBytes(file.buffer, resolvedKind);
+  verifySafeMediaMagicBytes(file.buffer, resolvedKind, ext);
   return resolvedKind;
 }

@@ -5,13 +5,17 @@ import {
 } from '@vyonex/shared-types';
 import {
   BadRequestError,
+  ConflictError,
   ForbiddenError,
   NotFoundError,
 } from '../../common/errors/AppError';
 import { getEnv } from '../../config/env';
+import { AdminAuditLogModel } from '../admin/adminAuditLog.model';
+import { buildConnectionPairKey, ConnectionModel } from '../network/connection.model';
 import { notificationService } from '../notifications/notification.service';
 import { ProfileModel } from '../profiles/profile.model';
 import { profileService } from '../profiles/profile.service';
+import { ReportModel } from '../reports/report.model';
 import { UserModel } from '../users/user.model';
 import { VideoModel } from '../videos/video.model';
 import { CommentDocument, CommentModel } from './comment.model';
@@ -407,7 +411,13 @@ export const interactionService = {
       UserModel.findById(followerId),
       UserModel.findById(targetUserId),
     ]);
-    if (!follower || !targetUser) {
+    if (
+      !follower ||
+      !targetUser ||
+      targetUser.status !== 'ACTIVE' ||
+      targetUser.deletionRequestedAt ||
+      targetUser.privacyAnonymizedAt
+    ) {
       throw new NotFoundError('User account not found', 'USER_NOT_FOUND');
     }
 
@@ -482,8 +492,10 @@ export const interactionService = {
     page = 1,
     limit = 20,
     viewerUserId?: string,
+    viewerIsAdmin = false,
   ): Promise<PaginatedResponse<FollowUserItem>> {
-    const blockedIds = await blockService.getBlockedUserIdsFor(viewerUserId);
+    await assertCanViewFollowList(userId, viewerUserId, viewerIsAdmin);
+    const blockedIds = viewerIsAdmin ? [] : await blockService.getBlockedUserIdsFor(viewerUserId);
     const query: Record<string, unknown> = { followingId: userId };
     if (blockedIds.length > 0) {
       query.followerId = { $nin: blockedIds };
@@ -494,7 +506,7 @@ export const interactionService = {
       FollowModel.countDocuments(query),
     ]);
     const userIds = docs.map((d) => d.followerId);
-    const items = await hydrateFollowUsers(userIds, viewerUserId);
+    const items = await hydrateFollowUsers(userIds, viewerUserId, viewerIsAdmin);
     return {
       items,
       pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
@@ -506,8 +518,10 @@ export const interactionService = {
     page = 1,
     limit = 20,
     viewerUserId?: string,
+    viewerIsAdmin = false,
   ): Promise<PaginatedResponse<FollowUserItem>> {
-    const blockedIds = await blockService.getBlockedUserIdsFor(viewerUserId);
+    await assertCanViewFollowList(userId, viewerUserId, viewerIsAdmin);
+    const blockedIds = viewerIsAdmin ? [] : await blockService.getBlockedUserIdsFor(viewerUserId);
     const query: Record<string, unknown> = { followerId: userId };
     if (blockedIds.length > 0) {
       query.followingId = { $nin: blockedIds };
@@ -518,44 +532,319 @@ export const interactionService = {
       FollowModel.countDocuments(query),
     ]);
     const userIds = docs.map((d) => d.followingId);
-    const items = await hydrateFollowUsers(userIds, viewerUserId);
+    const items = await hydrateFollowUsers(userIds, viewerUserId, viewerIsAdmin);
     return {
       items,
       pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
     };
   },
+
+  async adminRemoveComment(params: {
+    commentId: string;
+    actor: { userId: string; email: string; ipAddress?: string };
+    reason: string;
+    reportId?: string;
+  }): Promise<{
+    commentId: string;
+    videoId: string;
+    isDeleted: boolean;
+    moderationReason: string;
+    resolvedReportIds: string[];
+  }> {
+    const reason = params.reason.trim();
+    if (reason.length < 5) {
+      throw new BadRequestError(
+        'Moderation reason must be at least 5 characters',
+        'INVALID_MODERATION_REASON',
+      );
+    }
+
+    if (params.reportId) {
+      const targetReport = await ReportModel.findById(params.reportId)
+        .select('targetType targetId status')
+        .lean();
+      if (!targetReport) {
+        throw new NotFoundError('Report not found', 'REPORT_NOT_FOUND');
+      }
+      if (
+        targetReport.targetType !== 'COMMENT' ||
+        targetReport.targetId.toString() !== params.commentId
+      ) {
+        throw new BadRequestError(
+          'Report does not match the specified comment target',
+          'REPORT_TARGET_MISMATCH',
+        );
+      }
+      if (targetReport.status !== 'OPEN') {
+        throw new ConflictError(
+          'This comment report has already been resolved',
+          'REPORT_ALREADY_RESOLVED',
+        );
+      }
+    }
+
+    const now = new Date();
+    const comment = await CommentModel.findOneAndUpdate(
+      { _id: params.commentId, isDeleted: false },
+      {
+        $set: {
+          isDeleted: true,
+          moderatedBy: params.actor.userId,
+          moderatedAt: now,
+          moderationReason: reason,
+        },
+      },
+      { new: true },
+    );
+
+    if (!comment) {
+      const exists = await CommentModel.exists({ _id: params.commentId });
+      if (exists) {
+        throw new ConflictError(
+          'This comment has already been removed or deleted',
+          'COMMENT_ALREADY_REMOVED',
+        );
+      }
+      throw new NotFoundError('Comment not found', 'COMMENT_NOT_FOUND');
+    }
+
+    await VideoModel.updateOne(
+      { _id: comment.videoId, commentsCount: { $gt: 0 } },
+      { $inc: { commentsCount: -1 } },
+    );
+    if (comment.parentCommentId) {
+      await CommentModel.updateOne(
+        { _id: comment.parentCommentId, repliesCount: { $gt: 0 } },
+        { $inc: { repliesCount: -1 } },
+      );
+    }
+
+    const openReports = await ReportModel.find({
+      targetType: 'COMMENT',
+      targetId: comment._id,
+      status: 'OPEN',
+    })
+      .select('_id reporterId')
+      .lean();
+
+    const resolvedReportIds = openReports.map((r) => r._id.toString());
+    if (resolvedReportIds.length > 0) {
+      await ReportModel.updateMany(
+        { _id: { $in: openReports.map((r) => r._id) }, status: 'OPEN' },
+        {
+          $set: {
+            status: 'ACTION_TAKEN',
+            reviewedBy: params.actor.userId,
+            resolutionNotes: reason,
+          },
+        },
+      );
+    }
+
+    await AdminAuditLogModel.create({
+      actorId: params.actor.userId,
+      actorEmail: params.actor.email,
+      action: 'ADMIN_COMMENT_REMOVED',
+      targetType: 'COMMENT',
+      targetId: comment._id.toString(),
+      metadata: {
+        videoId: comment.videoId.toString(),
+        authorId: comment.authorId.toString(),
+        reason,
+        resolvedReportIds,
+      },
+      ...(params.actor.ipAddress ? { ipAddress: params.actor.ipAddress } : {}),
+    });
+
+    const authorId = comment.authorId.toString();
+    if (authorId !== params.actor.userId) {
+      await notificationService
+        .notify({
+          recipientId: authorId,
+          actorId: params.actor.userId,
+          actorName: 'FIC VYONEX Moderation',
+          type: 'ADMIN_MODERATION',
+          title: 'Comment Removed by Moderation',
+          message: `Your comment was removed by moderation: ${reason}`,
+          entityType: 'COMMENT',
+          entityId: comment._id.toString(),
+        })
+        .catch(() => {});
+    }
+
+    const notifiedReporters = new Set<string>();
+    for (const rep of openReports) {
+      const reporterId = rep.reporterId.toString();
+      if (
+        reporterId !== params.actor.userId &&
+        reporterId !== authorId &&
+        !notifiedReporters.has(reporterId)
+      ) {
+        notifiedReporters.add(reporterId);
+        await notificationService
+          .notify({
+            recipientId: reporterId,
+            actorId: params.actor.userId,
+            actorName: 'FIC VYONEX Moderation',
+            type: 'ADMIN_MODERATION',
+            title: 'Report Action Taken',
+            message: 'Thank you for reporting. Moderation removed the reported comment.',
+            entityType: 'REPORT',
+            entityId: rep._id.toString(),
+          })
+          .catch(() => {});
+      }
+    }
+
+    return {
+      commentId: comment._id.toString(),
+      videoId: comment.videoId.toString(),
+      isDeleted: true,
+      moderationReason: reason,
+      resolvedReportIds,
+    };
+  },
 };
+
+export async function assertCanViewFollowList(
+  targetUserId: string,
+  viewerUserId?: string,
+  viewerIsAdmin = false,
+): Promise<void> {
+  const [targetUser, targetProfile] = await Promise.all([
+    UserModel.findById(targetUserId)
+      .select('status deletionRequestedAt privacyAnonymizedAt')
+      .lean(),
+    ProfileModel.findOne({ userId: targetUserId }).select('privacy').lean(),
+  ]);
+
+  if (
+    !targetUser ||
+    (!viewerIsAdmin &&
+      (targetUser.status === 'BLOCKED' ||
+        Boolean(targetUser.deletionRequestedAt) ||
+        Boolean(targetUser.privacyAnonymizedAt)))
+  ) {
+    throw new NotFoundError('Profile not found', 'PROFILE_NOT_FOUND');
+  }
+
+  if (viewerIsAdmin || (viewerUserId && viewerUserId === targetUserId)) {
+    return;
+  }
+
+  if (viewerUserId) {
+    const blocked = await blockService.isBlockedEitherWay(targetUserId, viewerUserId);
+    if (blocked) {
+      throw new ForbiddenError('This profile is unavailable', 'USER_BLOCKED');
+    }
+  }
+
+  const vis = targetProfile?.privacy?.profileVisibility ?? 'PUBLIC';
+  if (vis === 'PRIVATE') {
+    throw new ForbiddenError('Follow list is private', 'PROFILE_PRIVACY_RESTRICTED');
+  }
+  if (vis === 'FOLLOWERS_ONLY') {
+    const isFollower = viewerUserId
+      ? await FollowModel.exists({ followerId: viewerUserId, followingId: targetUserId })
+      : null;
+    if (!isFollower) {
+      throw new ForbiddenError(
+        'Follow list is visible to followers only',
+        'PROFILE_PRIVACY_RESTRICTED',
+      );
+    }
+  }
+  if (vis === 'CONNECTIONS_ONLY') {
+    const isConnected = viewerUserId
+      ? await ConnectionModel.exists({
+          pairKey: buildConnectionPairKey(viewerUserId, targetUserId),
+        })
+      : null;
+    if (!isConnected) {
+      throw new ForbiddenError(
+        'Follow list is visible to connections only',
+        'PROFILE_PRIVACY_RESTRICTED',
+      );
+    }
+  }
+}
 
 async function hydrateFollowUsers(
   userIds: unknown[],
   viewerUserId?: string,
+  viewerIsAdmin = false,
 ): Promise<FollowUserItem[]> {
-  if (userIds.length === 0) return [];
-  const [users, profiles, viewerFollows] = await Promise.all([
-    UserModel.find({ _id: { $in: userIds } }).lean(),
-    ProfileModel.find({ userId: { $in: userIds } }).lean(),
+  const uniqueIds = Array.from(new Set(userIds.map((id) => String(id))));
+  if (uniqueIds.length === 0) return [];
+
+  const [users, profiles, viewerFollows, viewerConns, blockedIds] = await Promise.all([
+    UserModel.find({
+      _id: { $in: uniqueIds },
+      ...(viewerIsAdmin
+        ? {}
+        : {
+            status: 'ACTIVE',
+            deletionRequestedAt: { $exists: false },
+            privacyAnonymizedAt: { $exists: false },
+          }),
+    }).lean(),
+    ProfileModel.find({ userId: { $in: uniqueIds } }).lean(),
     viewerUserId
-      ? FollowModel.find({ followerId: viewerUserId, followingId: { $in: userIds } }).lean()
+      ? FollowModel.find({ followerId: viewerUserId, followingId: { $in: uniqueIds } }).lean()
+      : Promise.resolve([]),
+    viewerUserId
+      ? ConnectionModel.find({
+          pairKey: { $in: uniqueIds.map((uid) => buildConnectionPairKey(viewerUserId, uid)) },
+        })
+          .select('pairKey')
+          .lean()
+      : Promise.resolve([]),
+    !viewerIsAdmin && viewerUserId
+      ? blockService.getBlockedUserIdsFor(viewerUserId)
       : Promise.resolve([]),
   ]);
 
+  const userMap = new Map(users.map((u) => [u._id.toString(), u]));
   const profileMap = new Map(profiles.map((p) => [p.userId.toString(), p]));
   const followingSet = new Set(viewerFollows.map((f) => f.followingId.toString()));
+  const connPairSet = new Set(viewerConns.map((c) => c.pairKey));
+  const blockedSet = new Set(blockedIds.map((id) => id.toString()));
 
-  return users.map((u) => {
-    const uid = u._id.toString();
+  const items: FollowUserItem[] = [];
+  for (const uid of uniqueIds) {
+    if (blockedSet.has(uid)) continue;
+    const u = userMap.get(uid);
+    if (!u) continue;
     const profile = profileMap.get(uid);
-    return {
+    const isOwner = viewerUserId === uid;
+    const privilegedViewer = isOwner || Boolean(viewerIsAdmin);
+    const isFollowing = followingSet.has(uid);
+    const isConnected = Boolean(
+      viewerUserId && connPairSet.has(buildConnectionPairKey(viewerUserId, uid)),
+    );
+    const vis = profile?.privacy?.profileVisibility ?? 'PUBLIC';
+    const privacyRestricted =
+      !privilegedViewer &&
+      (vis === 'PRIVATE' ||
+        (vis === 'FOLLOWERS_ONLY' && !isFollowing) ||
+        (vis === 'CONNECTIONS_ONLY' && !isConnected));
+
+    items.push({
       userId: uid,
       fullName: u.fullName,
       username: profile?.username ?? uid.slice(-8),
       avatarUrl: u.avatarUrl,
-      businessName: u.businessName,
-      industry: u.industry,
+      ...(privacyRestricted
+        ? { privacyRestricted: true }
+        : {
+            businessName: u.businessName,
+            industry: u.industry,
+          }),
       activeRole: u.activeRole,
       isVerified: u.isVerified,
       followersCount: profile?.followersCount ?? 0,
-      isFollowing: followingSet.has(uid),
-    };
-  });
+      isFollowing,
+    });
+  }
+  return items;
 }

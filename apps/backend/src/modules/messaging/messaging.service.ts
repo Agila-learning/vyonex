@@ -5,9 +5,11 @@ import {
   ConversationLeadContext,
   ConversationMemberInfo,
   ConversationProjectContext,
+  MESSAGE_DELETE_WINDOW_HOURS,
   MESSAGE_EDIT_WINDOW_MINUTES,
   MessageAttachment,
   MessageAttachmentKind,
+  MessageDeleteMode,
   MessageItem,
   MessageReactionSummary,
   MessageReplySnippet,
@@ -18,6 +20,7 @@ import {
   PredefinedReaction,
   SOCKET_EVENTS,
   UserPresenceInfo,
+  UserSelectableAvailability,
 } from '@vyonex/shared-types';
 import {
   BadRequestError,
@@ -27,9 +30,16 @@ import {
 } from '../../common/errors/AppError';
 import { appendLocalMediaTokenIfNeeded } from '../../common/storage/mediaAccessToken';
 import { getStorageAdapter } from '../../common/storage/storage.factory';
-import { verifySafeMediaMagicBytes } from '../../common/utils/fileValidation';
+import {
+  ALLOWED_AUDIO_EXTENSIONS,
+  ALLOWED_AUDIO_MIME_TYPES,
+  verifySafeMediaMagicBytes,
+} from '../../common/utils/fileValidation';
+import path from 'path';
 import { notificationService } from '../notifications/notification.service';
 import { blockService } from '../interactions/block.service';
+import { FollowModel } from '../interactions/follow.model';
+import { buildConnectionPairKey, ConnectionModel } from '../network/connection.model';
 import { ProfileModel } from '../profiles/profile.model';
 import { BusinessLeadModel } from '../leads/models/businessLead.model';
 import { BusinessTeamMemberModel } from '../leads/models/businessTeamMember.model';
@@ -59,20 +69,45 @@ export function sanitizeMessageContent(raw: string): string {
     .trim();
 }
 
-export function toPresenceDTO(doc: UserPresenceDocument | null, userId: string): UserPresenceInfo {
+export function toPresenceDTO(
+  doc: UserPresenceDocument | null,
+  userId: string,
+  profileStatus?: { statusMessage?: string; statusEmoji?: string; statusExpiresAt?: Date },
+): UserPresenceInfo {
+  const noteValid = Boolean(
+    profileStatus?.statusMessage &&
+      (!profileStatus.statusExpiresAt || profileStatus.statusExpiresAt.getTime() > Date.now()),
+  );
+  const noteExtras = noteValid
+    ? {
+        statusMessage: profileStatus!.statusMessage,
+        ...(profileStatus!.statusEmoji ? { statusEmoji: profileStatus!.statusEmoji } : {}),
+      }
+    : {};
+
   if (!doc) {
     return {
       userId,
       isOnline: false,
       availability: 'OFFLINE',
+      ...noteExtras,
       showOnlineStatus: true,
       showLastSeen: true,
     };
   }
+  const dndExpired = Boolean(
+    doc.availability === 'DO_NOT_DISTURB' && doc.dndUntil && doc.dndUntil.getTime() <= Date.now(),
+  );
+  const effectiveAvailability = dndExpired ? (doc.isOnline ? 'AVAILABLE' : 'OFFLINE') : doc.availability;
+
   return {
     userId,
     isOnline: doc.showOnlineStatus ? doc.isOnline : false,
-    availability: doc.showOnlineStatus ? doc.availability : 'OFFLINE',
+    availability: doc.showOnlineStatus ? effectiveAvailability : 'OFFLINE',
+    ...(doc.showOnlineStatus && doc.dndUntil && !dndExpired
+      ? { dndUntil: doc.dndUntil.toISOString() }
+      : {}),
+    ...noteExtras,
     lastSeenAt: doc.showLastSeen ? doc.lastSeenAt?.toISOString() : undefined,
     showOnlineStatus: doc.showOnlineStatus,
     showLastSeen: doc.showLastSeen,
@@ -102,6 +137,7 @@ export function toMessageReportDTO(
 async function hydrateMessages(
   docs: MessageDocument[],
   viewerUserId?: string,
+  viewerSessionFamily?: string,
 ): Promise<MessageItem[]> {
   if (docs.length === 0) return [];
 
@@ -195,11 +231,18 @@ async function hydrateMessages(
       mimeType: att.mimeType,
       sizeBytes: att.sizeBytes,
       storageKey: att.storageKey,
+      ...(att.durationSeconds !== undefined ? { durationSeconds: att.durationSeconds } : {}),
       url: viewerUserId
-        ? appendLocalMediaTokenIfNeeded(att.url, att.storageKey, {
-            userId: viewerUserId,
-            scope: 'USER',
-          }) ?? att.url
+        ? appendLocalMediaTokenIfNeeded(
+            att.url,
+            att.storageKey,
+            {
+              userId: viewerUserId,
+              scope: 'USER',
+              ...(viewerSessionFamily ? { sid: viewerSessionFamily } : {}),
+            },
+            900,
+          ) ?? att.url
         : att.url,
     }));
 
@@ -300,9 +343,35 @@ async function hydrateConversations(
             .select('campaignId status')
             .lean()
         : Promise.resolve([]),
-      MessageModel.find({ conversationId: { $in: convIds }, isPinned: true, isDeleted: false })
-        .sort({ pinnedAt: -1 }),
+      MessageModel.find({
+        conversationId: { $in: convIds },
+        isPinned: true,
+        isDeleted: false,
+        deletedForUserIds: { $ne: viewerUserId },
+      }).sort({ pinnedAt: -1 }),
     ]);
+
+  const lastMsgIds = convDocs
+    .map((c) => c.lastMessageId)
+    .filter((id): id is mongoose.Types.ObjectId => Boolean(id));
+  const hiddenLastMsgs = lastMsgIds.length
+    ? await MessageModel.find({ _id: { $in: lastMsgIds }, deletedForUserIds: viewerUserId })
+        .select('_id conversationId')
+        .lean()
+    : [];
+  const hiddenLastByConv = new Map<string, MessageDocument | null>();
+  if (hiddenLastMsgs.length > 0) {
+    const affectedConvIds = Array.from(new Set(hiddenLastMsgs.map((m) => m.conversationId.toString())));
+    await Promise.all(
+      affectedConvIds.map(async (cid) => {
+        const latestVisible = await MessageModel.findOne({
+          conversationId: cid,
+          deletedForUserIds: { $ne: viewerUserId },
+        }).sort({ createdAt: -1 });
+        hiddenLastByConv.set(cid, latestVisible);
+      }),
+    );
+  }
 
   const collabCampaignIds = Array.from(new Set(collabs.map((c) => c.campaignId.toString())));
   const collabCampaigns = collabCampaignIds.length
@@ -417,6 +486,26 @@ async function hydrateConversations(
         }
       : undefined;
 
+    const fallbackLast = hiddenLastByConv.has(cid) ? hiddenLastByConv.get(cid) : undefined;
+    const effectiveLastPreview = hiddenLastByConv.has(cid)
+      ? fallbackLast
+        ? fallbackLast.isDeleted
+          ? '[Message deleted]'
+          : fallbackLast.content ||
+            (fallbackLast.attachments?.[0]?.kind === 'VOICE'
+              ? '[Voice Note]'
+              : fallbackLast.attachments?.[0]?.fileName
+                ? `[Attachment] ${fallbackLast.attachments[0].fileName}`
+                : '')
+        : undefined
+      : conv.lastMessagePreview;
+    const effectiveLastAt = hiddenLastByConv.has(cid)
+      ? fallbackLast?.createdAt?.toISOString()
+      : conv.lastMessageAt?.toISOString();
+    const effectiveLastSenderId = hiddenLastByConv.has(cid)
+      ? fallbackLast?.senderId?.toString()
+      : conv.lastMessageSenderId?.toString();
+
     return {
       id: cid,
       type: conv.type,
@@ -430,9 +519,9 @@ async function hydrateConversations(
       projectContext,
       pinnedMessage: pinnedByConv.get(cid) ?? null,
       participants,
-      lastMessagePreview: conv.lastMessagePreview,
-      lastMessageAt: conv.lastMessageAt?.toISOString(),
-      lastMessageSenderId: conv.lastMessageSenderId?.toString(),
+      lastMessagePreview: effectiveLastPreview,
+      lastMessageAt: effectiveLastAt,
+      lastMessageSenderId: effectiveLastSenderId,
       unreadCount: viewerMember?.unreadCount ?? 0,
       isArchived: Boolean(viewerMember?.isArchived),
       isMuted: Boolean(viewerMember?.isMuted),
@@ -440,6 +529,47 @@ async function hydrateConversations(
       updatedAt: conv.updatedAt.toISOString(),
     };
   });
+}
+
+async function enforceDirectMessagePrivacy(
+  senderId: string,
+  recipientId: string,
+): Promise<void> {
+  const recipientProfile = await ProfileModel.findOne({ userId: recipientId })
+    .select('privacy.allowMessagesFrom')
+    .lean();
+  const mode = recipientProfile?.privacy?.allowMessagesFrom ?? 'EVERYONE';
+  if (mode === 'EVERYONE') return;
+
+  if (mode === 'NONE') {
+    throw new ForbiddenError(
+      'This member is not accepting direct messages right now',
+      'MESSAGING_PRIVACY_RESTRICTED',
+    );
+  }
+
+  const pairKey = buildConnectionPairKey(senderId, recipientId);
+  const connected = Boolean(await ConnectionModel.exists({ pairKey }));
+  if (connected) return;
+
+  if (mode === 'CONNECTIONS_ONLY') {
+    throw new ForbiddenError(
+      'Only mutual connections can direct message this member',
+      'CONNECTIONS_ONLY_MESSAGING',
+    );
+  }
+
+  if (mode === 'FOLLOWERS') {
+    const followsRecipient = Boolean(
+      await FollowModel.exists({ followerId: senderId, followingId: recipientId }),
+    );
+    if (!followsRecipient) {
+      throw new ForbiddenError(
+        'Only followers or mutual connections can direct message this member',
+        'FOLLOWERS_ONLY_MESSAGING',
+      );
+    }
+  }
 }
 
 export const messagingService = {
@@ -557,6 +687,10 @@ export const messagingService = {
 
     const validLeadObjectId =
       leadId && mongoose.isValidObjectId(leadId) ? new mongoose.Types.ObjectId(leadId) : undefined;
+
+    if (!validLeadObjectId) {
+      await enforceDirectMessagePrivacy(userId, participantId);
+    }
 
     const directKey = [userId, participantId].sort().join(':');
     let conversation = await ConversationModel.findOne({ directKey });
@@ -897,10 +1031,14 @@ export const messagingService = {
     conversationId: string,
     userId: string,
     query: { before?: string; q?: string; limit: number },
+    viewerSessionFamily?: string,
   ): Promise<{ items: MessageItem[]; hasMore: boolean; nextBefore: string | null }> {
     const { membership } = await this.assertConversationAccess(conversationId, userId);
 
-    const filter: Record<string, unknown> = { conversationId };
+    const filter: Record<string, unknown> = {
+      conversationId,
+      deletedForUserIds: { $ne: userId },
+    };
     const createdAtFilter: Record<string, Date> = {};
 
     if (membership.deletedForUserAt) {
@@ -927,7 +1065,7 @@ export const messagingService = {
 
     const hasMore = docs.length > query.limit;
     const sliced = hasMore ? docs.slice(0, query.limit) : docs;
-    const hydrated = await hydrateMessages(sliced, userId);
+    const hydrated = await hydrateMessages(sliced, userId, viewerSessionFamily);
 
     const oldest = sliced[sliced.length - 1];
     return {
@@ -941,6 +1079,8 @@ export const messagingService = {
     conversationId: string;
     senderId: string;
     file?: Express.Multer.File;
+    durationSeconds?: number;
+    senderSessionFamily?: string;
   }): Promise<MessageAttachment> {
     const sender = await UserModel.findById(params.senderId);
     if (!sender) throw new NotFoundError('Sender not found', 'USER_NOT_FOUND');
@@ -962,6 +1102,7 @@ export const messagingService = {
     }
 
     const mime = file.mimetype.toLowerCase();
+    const ext = path.extname(file.originalname || '').toLowerCase();
     let kind: MessageAttachmentKind | null = null;
     if (['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mime)) {
       kind = 'IMAGE';
@@ -976,16 +1117,24 @@ export const messagingService = {
       ].includes(mime)
     ) {
       kind = 'DOCUMENT';
+    } else if (ALLOWED_AUDIO_MIME_TYPES.has(mime) && (!ext || ALLOWED_AUDIO_EXTENSIONS.has(ext))) {
+      if (file.size > 10 * 1024 * 1024) {
+        throw new BadRequestError('Voice note must not exceed 10 MB', 'INVALID_FILE_SIZE');
+      }
+      kind = 'VOICE';
     }
 
     if (!kind) {
       throw new BadRequestError(
-        'Unsupported attachment format. Only JPEG/PNG/WEBP images, PDF, TXT, CSV, and DOC/DOCX files are allowed.',
+        'Unsupported attachment format. Allowed: JPEG/PNG/WEBP, PDF, TXT, CSV, DOC/DOCX, or voice audio (M4A/MP3/AAC/OGG/WAV/WEBM).',
         'UNSUPPORTED_ATTACHMENT_TYPE',
       );
     }
 
-    verifySafeMediaMagicBytes(file.buffer, kind === 'IMAGE' ? 'image' : 'document');
+    verifySafeMediaMagicBytes(
+      file.buffer,
+      kind === 'IMAGE' ? 'image' : kind === 'VOICE' ? 'audio' : 'document',
+    );
 
     const storage = getStorageAdapter();
     const stored = await storage.saveFile({
@@ -998,15 +1147,24 @@ export const messagingService = {
     return {
       id: crypto.randomUUID(),
       kind,
-      fileName: file.originalname.slice(0, 180) || 'attachment',
+      fileName: file.originalname.slice(0, 180) || (kind === 'VOICE' ? 'voice-note.m4a' : 'attachment'),
       mimeType: stored.mimeType,
       sizeBytes: stored.sizeBytes,
       storageKey: stored.key,
+      ...(kind === 'VOICE' && params.durationSeconds !== undefined
+        ? { durationSeconds: params.durationSeconds }
+        : {}),
       url:
-        appendLocalMediaTokenIfNeeded(stored.url, stored.key, {
-          userId: params.senderId,
-          scope: 'USER',
-        }) ?? stored.url,
+        appendLocalMediaTokenIfNeeded(
+          stored.url,
+          stored.key,
+          {
+            userId: params.senderId,
+            scope: 'USER',
+            ...(params.senderSessionFamily ? { sid: params.senderSessionFamily } : {}),
+          },
+          900,
+        ) ?? stored.url,
     };
   },
 
@@ -1015,6 +1173,7 @@ export const messagingService = {
     userId: string,
     page = 1,
     limit = 30,
+    viewerSessionFamily?: string,
   ): Promise<
     PaginatedResponse<{
       messageId: string;
@@ -1029,6 +1188,7 @@ export const messagingService = {
     const filter: Record<string, unknown> = {
       conversationId,
       isDeleted: false,
+      deletedForUserIds: { $ne: userId },
       'attachments.0': { $exists: true },
     };
     if (membership.deletedForUserAt) {
@@ -1036,7 +1196,7 @@ export const messagingService = {
     }
 
     const docs = await MessageModel.find(filter).sort({ createdAt: -1 }).limit(150);
-    const hydrated = await hydrateMessages(docs, userId);
+    const hydrated = await hydrateMessages(docs, userId, viewerSessionFamily);
 
     const flat: Array<{
       messageId: string;
@@ -1081,6 +1241,7 @@ export const messagingService = {
     replyToMessageId?: string;
     clientMessageId?: string;
     attachments?: MessageAttachment[];
+    senderSessionFamily?: string;
   }): Promise<MessageItem> {
     const sender = await UserModel.findById(params.senderId);
     if (!sender) throw new NotFoundError('Sender not found', 'USER_NOT_FOUND');
@@ -1105,6 +1266,9 @@ export const messagingService = {
           recipientId,
           'Direct messaging is unavailable because one user has blocked the other',
         );
+        if (!conversation.leadId && !conversation.campaignCollaborationId) {
+          await enforceDirectMessagePrivacy(params.senderId, recipientId);
+        }
       }
     }
 
@@ -1116,7 +1280,11 @@ export const messagingService = {
         clientMessageId: params.clientMessageId,
       });
       if (existing) {
-        const [hydrated] = await hydrateMessages([existing], params.senderId);
+        const [hydrated] = await hydrateMessages(
+          [existing],
+          params.senderId,
+          params.senderSessionFamily,
+        );
         return hydrated;
       }
     }
@@ -1171,7 +1339,12 @@ export const messagingService = {
     });
 
     const previewText =
-      sanitized || (safeAttachments.length > 0 ? `[Attachment] ${safeAttachments[0].fileName}` : '');
+      sanitized ||
+      (safeAttachments.length > 0
+        ? safeAttachments[0].kind === 'VOICE'
+          ? '[Voice Note]'
+          : `[Attachment] ${safeAttachments[0].fileName}`
+        : '');
     conversation.lastMessageId = msg._id;
     conversation.lastMessagePreview = previewText.slice(0, 140);
     conversation.lastMessageAt = msg.createdAt;
@@ -1184,7 +1357,7 @@ export const messagingService = {
       { $inc: { unreadCount: 1 }, $unset: { deletedForUserAt: '' } },
     );
 
-    const [hydrated] = await hydrateMessages([msg], params.senderId);
+    const [hydrated] = await hydrateMessages([msg], params.senderId, params.senderSessionFamily);
 
     // Emit real-time message to conversation room and personal inbox rooms
     emitToConversation(conversation._id.toString(), SOCKET_EVENTS.NEW_MESSAGE, hydrated);
@@ -1228,11 +1401,23 @@ export const messagingService = {
     return hydrated;
   },
 
-  async editMessage(messageId: string, userId: string, content: string): Promise<MessageItem> {
+  async editMessage(
+    messageId: string,
+    userId: string,
+    content: string,
+    viewerSessionFamily?: string,
+  ): Promise<MessageItem> {
+    if (!mongoose.isValidObjectId(messageId)) {
+      throw new NotFoundError('Message not found', 'MESSAGE_NOT_FOUND');
+    }
+
     const msg = await MessageModel.findById(messageId);
     if (!msg) throw new NotFoundError('Message not found', 'MESSAGE_NOT_FOUND');
 
-    await this.assertConversationAccess(msg.conversationId.toString(), userId);
+    const { conversation } = await this.assertConversationAccess(
+      msg.conversationId.toString(),
+      userId,
+    );
 
     if (msg.senderId?.toString() !== userId) {
       throw new ForbiddenError('You can only edit your own messages', 'FORBIDDEN');
@@ -1241,50 +1426,163 @@ export const messagingService = {
       throw new BadRequestError('This message cannot be edited', 'MESSAGE_NOT_EDITABLE');
     }
 
-    const ageMinutes = (Date.now() - msg.createdAt.getTime()) / (60 * 1000);
-    if (ageMinutes > MESSAGE_EDIT_WINDOW_MINUTES) {
+    const sanitized = sanitizeMessageContent(content);
+    if (!sanitized) {
+      throw new BadRequestError('Message content cannot be empty', 'EMPTY_MESSAGE');
+    }
+
+    const windowCutoff = new Date(Date.now() - MESSAGE_EDIT_WINDOW_MINUTES * 60 * 1000);
+    if (msg.createdAt < windowCutoff) {
       throw new BadRequestError(
         `Messages can only be edited within ${MESSAGE_EDIT_WINDOW_MINUTES} minutes of sending`,
         'EDIT_WINDOW_EXPIRED',
       );
     }
 
-    msg.content = sanitizeMessageContent(content);
-    msg.isEdited = true;
-    msg.editedAt = new Date();
-    await msg.save();
+    const updated = await MessageModel.findOneAndUpdate(
+      {
+        _id: messageId,
+        senderId: userId,
+        isDeleted: false,
+        type: 'TEXT',
+        createdAt: { $gte: windowCutoff },
+      },
+      {
+        $set: {
+          content: sanitized,
+          isEdited: true,
+          editedAt: new Date(),
+        },
+      },
+      { new: true },
+    );
 
-    const [hydrated] = await hydrateMessages([msg], userId);
-    emitToConversation(msg.conversationId.toString(), SOCKET_EVENTS.MESSAGE_UPDATED, hydrated);
+    if (!updated) {
+      const latest = await MessageModel.findById(messageId).select('isDeleted').lean();
+      if (latest?.isDeleted) {
+        throw new BadRequestError('Deleted messages cannot be edited', 'MESSAGE_NOT_EDITABLE');
+      }
+      throw new BadRequestError(
+        `Messages can only be edited within ${MESSAGE_EDIT_WINDOW_MINUTES} minutes of sending`,
+        'EDIT_WINDOW_EXPIRED',
+      );
+    }
+
+    if (conversation.lastMessageId?.toString() === updated._id.toString()) {
+      conversation.lastMessagePreview = sanitized.slice(0, 140);
+      await conversation.save();
+    }
+
+    const [hydrated] = await hydrateMessages([updated], userId, viewerSessionFamily);
+    const cid = updated.conversationId.toString();
+    emitToConversation(cid, SOCKET_EVENTS.MESSAGE_UPDATED, hydrated);
+    for (const pid of conversation.participantIds) {
+      emitToUser(pid.toString(), SOCKET_EVENTS.MESSAGE_UPDATED, hydrated);
+    }
     return hydrated;
   },
 
-  async deleteMessage(messageId: string, userId: string): Promise<MessageItem> {
+  async deleteMessage(
+    messageId: string,
+    userId: string,
+    mode: MessageDeleteMode = 'FOR_EVERYONE',
+    viewerSessionFamily?: string,
+  ): Promise<MessageItem> {
+    if (!mongoose.isValidObjectId(messageId)) {
+      throw new NotFoundError('Message not found', 'MESSAGE_NOT_FOUND');
+    }
+
     const msg = await MessageModel.findById(messageId);
     if (!msg) throw new NotFoundError('Message not found', 'MESSAGE_NOT_FOUND');
 
-    const { membership } = await this.assertConversationAccess(
+    const { conversation, membership } = await this.assertConversationAccess(
       msg.conversationId.toString(),
       userId,
     );
 
-    const isSender = msg.senderId?.toString() === userId;
-    const isGroupOwner = membership.roleInChat === 'OWNER';
-    if (!isSender && !isGroupOwner) {
-      throw new ForbiddenError('You can only delete your own messages', 'FORBIDDEN');
+    if (mode === 'FOR_ME') {
+      const alreadyRead = msg.readByUserIds.some((id) => id.toString() === userId);
+      const updated = await MessageModel.findOneAndUpdate(
+        { _id: messageId, conversationId: conversation._id },
+        { $addToSet: { deletedForUserIds: userId } },
+        { new: true },
+      );
+      if (!updated) throw new NotFoundError('Message not found', 'MESSAGE_NOT_FOUND');
+
+      if (!alreadyRead && membership.unreadCount > 0) {
+        membership.unreadCount = Math.max(0, membership.unreadCount - 1);
+        await membership.save();
+      }
+
+      const [hydrated] = await hydrateMessages([updated], userId, viewerSessionFamily);
+      const payload: MessageItem = { ...hydrated, deletedForMe: true };
+      emitToUser(userId, SOCKET_EVENTS.MESSAGE_DELETED, payload);
+      return payload;
     }
 
-    msg.isDeleted = true;
-    msg.isPinned = false;
-    msg.pinnedBy = undefined;
-    msg.pinnedAt = undefined;
-    msg.deletedAt = new Date();
-    msg.deletedBy = userId as unknown as typeof msg.deletedBy;
-    msg.content = '[Message deleted]';
-    await msg.save();
+    if (msg.senderId?.toString() !== userId) {
+      throw new ForbiddenError(
+        'Only the message sender can delete a message for everyone',
+        'FORBIDDEN',
+      );
+    }
+    if (msg.type === 'SYSTEM') {
+      throw new BadRequestError('System messages cannot be deleted for everyone', 'MESSAGE_NOT_DELETABLE');
+    }
+    if (msg.isDeleted) {
+      throw new ConflictError('Message has already been deleted', 'MESSAGE_ALREADY_DELETED');
+    }
 
-    const [hydrated] = await hydrateMessages([msg], userId);
-    emitToConversation(msg.conversationId.toString(), SOCKET_EVENTS.MESSAGE_DELETED, hydrated);
+    const deleteCutoff = new Date(Date.now() - MESSAGE_DELETE_WINDOW_HOURS * 60 * 60 * 1000);
+    if (msg.createdAt < deleteCutoff) {
+      throw new BadRequestError(
+        `Messages can only be deleted for everyone within ${MESSAGE_DELETE_WINDOW_HOURS} hours of sending`,
+        'DELETE_WINDOW_EXPIRED',
+      );
+    }
+
+    const staleStorageKeys = (msg.attachments ?? [])
+      .map((a) => a.storageKey)
+      .filter((k): k is string => Boolean(k));
+
+    const updated = await MessageModel.findOneAndUpdate(
+      { _id: messageId, senderId: userId, isDeleted: false },
+      {
+        $set: {
+          isDeleted: true,
+          isPinned: false,
+          deletedAt: new Date(),
+          deletedBy: userId,
+          attachments: [],
+          content: '[Message deleted]',
+        },
+        $unset: { pinnedBy: 1, pinnedAt: 1 },
+      },
+      { new: true },
+    );
+
+    if (!updated) {
+      throw new ConflictError('Message was already deleted concurrently', 'MESSAGE_ALREADY_DELETED');
+    }
+
+    if (staleStorageKeys.length > 0) {
+      const storage = getStorageAdapter();
+      await Promise.all(
+        staleStorageKeys.map((key) => storage.deleteObject(key).catch(() => {})),
+      );
+    }
+
+    if (conversation.lastMessageId?.toString() === updated._id.toString()) {
+      conversation.lastMessagePreview = '[Message deleted]';
+      await conversation.save();
+    }
+
+    const [hydrated] = await hydrateMessages([updated], userId, viewerSessionFamily);
+    const cid = updated.conversationId.toString();
+    emitToConversation(cid, SOCKET_EVENTS.MESSAGE_DELETED, hydrated);
+    for (const pid of conversation.participantIds) {
+      emitToUser(pid.toString(), SOCKET_EVENTS.MESSAGE_DELETED, hydrated);
+    }
     return hydrated;
   },
 
@@ -1376,6 +1674,7 @@ export const messagingService = {
     const unreadMessages = await MessageModel.find({
       conversationId,
       readByUserIds: { $ne: userId },
+      deletedForUserIds: { $ne: userId },
     })
       .select('_id')
       .lean();
@@ -1470,33 +1769,103 @@ export const messagingService = {
     });
   },
 
-  async getPresenceForUsers(userIds: string[]): Promise<UserPresenceInfo[]> {
+  async getPresenceForUsers(userIds: string[], viewerUserId?: string): Promise<UserPresenceInfo[]> {
     const validIds = userIds.filter((id) => mongoose.isValidObjectId(id)).slice(0, 50);
     if (validIds.length === 0) return [];
-    const docs = await UserPresenceModel.find({ userId: { $in: validIds } });
+    const blockedSet = new Set<string>();
+    if (viewerUserId) {
+      const blockedIds = await blockService.getBlockedUserIdsFor(viewerUserId);
+      for (const b of blockedIds) blockedSet.add(b.toString());
+    }
+    const [docs, profiles, follows, conns] = await Promise.all([
+      UserPresenceModel.find({ userId: { $in: validIds } }),
+      ProfileModel.find({ userId: { $in: validIds } })
+        .select('userId statusMessage statusEmoji statusExpiresAt privacy')
+        .lean(),
+      viewerUserId
+        ? FollowModel.find({ followerId: viewerUserId, followingId: { $in: validIds } })
+            .select('followingId')
+            .lean()
+        : Promise.resolve([]),
+      viewerUserId
+        ? ConnectionModel.find({
+            pairKey: { $in: validIds.map((id) => buildConnectionPairKey(viewerUserId, id)) },
+          })
+            .select('pairKey')
+            .lean()
+        : Promise.resolve([]),
+    ]);
     const map = new Map(docs.map((d) => [d.userId.toString(), d]));
-    return validIds.map((id) => toPresenceDTO(map.get(id) ?? null, id));
+    const profMap = new Map(profiles.map((p) => [p.userId.toString(), p]));
+    const followSet = new Set(follows.map((f) => f.followingId.toString()));
+    const connPairSet = new Set(conns.map((c) => c.pairKey));
+
+    return validIds.map((id) => {
+      if (blockedSet.has(id)) {
+        return {
+          userId: id,
+          isOnline: false,
+          availability: 'OFFLINE',
+          showOnlineStatus: false,
+          showLastSeen: false,
+        };
+      }
+      const prof = profMap.get(id);
+      const isSelf = viewerUserId === id;
+      const vis = prof?.privacy?.profileVisibility ?? 'PUBLIC';
+      const allowedByProfile =
+        isSelf ||
+        vis === 'PUBLIC' ||
+        (vis === 'FOLLOWERS_ONLY' && followSet.has(id)) ||
+        (vis === 'CONNECTIONS_ONLY' &&
+          Boolean(viewerUserId && connPairSet.has(buildConnectionPairKey(viewerUserId, id))));
+      const showAvailability = prof?.privacy?.showAvailability !== false;
+      if (!allowedByProfile || !showAvailability) {
+        return {
+          userId: id,
+          isOnline: false,
+          availability: 'OFFLINE',
+          showOnlineStatus: false,
+          showLastSeen: false,
+        };
+      }
+      return toPresenceDTO(map.get(id) ?? null, id, prof);
+    });
   },
 
   async updatePresencePrivacy(
     userId: string,
     input: {
-      availability?: 'AVAILABLE' | 'BUSY' | 'AWAY';
+      availability?: UserSelectableAvailability;
+      dndUntil?: string | null;
       showOnlineStatus?: boolean;
       showLastSeen?: boolean;
     },
   ): Promise<UserPresenceInfo> {
     const update: Record<string, unknown> = {};
-    if (input.availability !== undefined) update.availability = input.availability;
+    if (input.availability !== undefined) {
+      update.availability = input.availability;
+      if (input.availability !== 'DO_NOT_DISTURB') {
+        update.dndUntil = null;
+      }
+    }
+    if (input.dndUntil !== undefined) {
+      update.dndUntil = input.dndUntil ? new Date(input.dndUntil) : null;
+    }
     if (input.showOnlineStatus !== undefined) update.showOnlineStatus = input.showOnlineStatus;
     if (input.showLastSeen !== undefined) update.showLastSeen = input.showLastSeen;
 
-    const doc = await UserPresenceModel.findOneAndUpdate(
-      { userId },
-      { $set: update, $setOnInsert: { userId, lastSeenAt: new Date() } },
-      { upsert: true, new: true },
-    );
+    const [doc, profile] = await Promise.all([
+      UserPresenceModel.findOneAndUpdate(
+        { userId },
+        { $set: update, $setOnInsert: { userId, lastSeenAt: new Date() } },
+        { upsert: true, new: true },
+      ),
+      ProfileModel.findOne({ userId })
+        .select('statusMessage statusEmoji statusExpiresAt')
+        .lean(),
+    ]);
 
-    return toPresenceDTO(doc, userId);
+    return toPresenceDTO(doc, userId, profile ?? undefined);
   },
 };

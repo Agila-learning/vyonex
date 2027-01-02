@@ -4,9 +4,11 @@ import path from 'path';
 import mongoose, { Document, Schema } from 'mongoose';
 import { getEnv } from '../../config/env';
 import { logger } from '../../config/logger';
+import { JobApplicationModel } from '../../modules/jobs/job.model';
+import { MessageModel } from '../../modules/messaging/models/message.model';
 import { VideoModel } from '../../modules/videos/video.model';
 import { chunkUploadService } from '../../modules/videos/chunkUpload.service';
-import { getStorageAdapterForProvider } from '../storage/storage.factory';
+import { getLocalStorageAdapter, getStorageAdapterForProvider } from '../storage/storage.factory';
 
 export interface WorkerHeartbeatDocument extends Document {
   workerKey: string;
@@ -180,6 +182,40 @@ export async function runMediaCleanupSweep(): Promise<{
     }
   } catch (err) {
     logger.warn('Temp upload directory cleanup encountered warning', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  // Clean orphaned local private uploads (job-resumes and chat voice/attachments) older than 24h without active DB refs
+  try {
+    const localAdapter = getLocalStorageAdapter();
+    const orphanCutoff = Date.now() - 24 * 60 * 60 * 1000;
+
+    for (const folder of ['job-resumes', 'messages'] as const) {
+      const folderPath = path.dirname(localAdapter.getAbsoluteFilePath(`${folder}/probe`));
+      if (!fs.existsSync(folderPath)) continue;
+      const entries = await fs.promises.readdir(folderPath, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const fullPath = path.join(folderPath, entry.name);
+        const stat = await fs.promises.stat(fullPath).catch(() => null);
+        if (!stat || stat.mtimeMs > orphanCutoff) continue;
+
+        const key = `${folder}/${entry.name}`;
+        const hasReference =
+          folder === 'job-resumes'
+            ? Boolean(await JobApplicationModel.exists({ resumeStorageKey: key }))
+            : Boolean(
+                await MessageModel.exists({ 'attachments.storageKey': key, isDeleted: false }),
+              );
+        if (!hasReference) {
+          await localAdapter.deleteObject(key).catch(() => {});
+          tempDirsCleaned += 1;
+        }
+      }
+    }
+  } catch (err) {
+    logger.warn('Orphaned private media cleanup encountered warning', {
       error: err instanceof Error ? err.message : String(err),
     });
   }

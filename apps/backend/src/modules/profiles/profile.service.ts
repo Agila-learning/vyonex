@@ -1,10 +1,13 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import {
+  AvailabilityStatus,
   BusinessOperatingAddress,
   BusinessProfileType,
   BusinessServiceAreas,
+  ConnectionStatus,
   ProfessionalProfile,
+  ProfileViewVisibility,
   PublicRoleVerificationSummary,
 } from '@vyonex/shared-types';
 import {
@@ -23,6 +26,12 @@ import { assertSafeExternalUrl } from '../../common/utils/ssrfGuard';
 import { isSafeHttpUrl } from '@vyonex/validation';
 import { blockService } from '../interactions/block.service';
 import { FollowModel } from '../interactions/follow.model';
+import { UserPresenceModel } from '../messaging/models/userPresence.model';
+import {
+  buildConnectionPairKey,
+  ConnectionModel,
+  ConnectionRequestModel,
+} from '../network/connection.model';
 import { platformService } from '../platform/platform.service';
 import { roleVerificationService } from '../roleVerifications/roleVerification.service';
 import { rewardPointsService } from '../rewards/services/rewardPoints.service';
@@ -77,17 +86,53 @@ export function mergeProfileDTO(
   profile: ProfileDocument,
   options: {
     isOwner?: boolean;
+    isAdmin?: boolean;
     isFollowing?: boolean;
     isBlockedByMe?: boolean;
     roleVerifications?: PublicRoleVerificationSummary[];
+    availability?: AvailabilityStatus;
+    connectionStatus?: ConnectionStatus;
+    connectionRequestId?: string;
+    mutualConnectionsCount?: number;
   } = {},
 ): ProfessionalProfile {
   const isOwner = options.isOwner ?? false;
-  const privacy = profile.privacy ?? {
-    showEmail: false,
-    showPhone: false,
-    allowMessagesFrom: 'EVERYONE' as const,
+  const isAdmin = options.isAdmin ?? false;
+  const privilegedViewer = isOwner || isAdmin;
+  const privacy = {
+    showEmail: profile.privacy?.showEmail ?? false,
+    showPhone: profile.privacy?.showPhone ?? false,
+    allowMessagesFrom: profile.privacy?.allowMessagesFrom ?? ('EVERYONE' as const),
+    profileViewVisibility: profile.privacy?.profileViewVisibility ?? ('FULL' as const),
+    profileVisibility: profile.privacy?.profileVisibility ?? ('PUBLIC' as const),
+    showPortfolio: profile.privacy?.showPortfolio ?? true,
+    showServices: profile.privacy?.showServices ?? true,
+    showAvailability: profile.privacy?.showAvailability ?? true,
+    showLocationDetails: profile.privacy?.showLocationDetails ?? true,
   };
+
+  const isFollower = Boolean(options.isFollowing);
+  const isConnected = options.connectionStatus === 'CONNECTED';
+  const visibilityRestricted =
+    !privilegedViewer &&
+    (privacy.profileVisibility === 'PRIVATE' ||
+      (privacy.profileVisibility === 'FOLLOWERS_ONLY' && !isFollower) ||
+      (privacy.profileVisibility === 'CONNECTIONS_ONLY' && !isConnected));
+
+  const statusAllowed =
+    !visibilityRestricted && (privilegedViewer || privacy.showAvailability !== false);
+  const statusActive = Boolean(
+    statusAllowed &&
+      profile.statusMessage &&
+      (!profile.statusExpiresAt || profile.statusExpiresAt.getTime() > Date.now()),
+  );
+
+  const allowPortfolio =
+    !visibilityRestricted && (privilegedViewer || privacy.showPortfolio !== false);
+  const allowServices =
+    !visibilityRestricted && (privilegedViewer || privacy.showServices !== false);
+  const allowLocationDetails =
+    !visibilityRestricted && (privilegedViewer || privacy.showLocationDetails !== false);
 
   return {
     id: profile._id.toString(),
@@ -95,36 +140,64 @@ export function mergeProfileDTO(
     username: profile.username,
     fullName: user.fullName,
     avatarUrl: user.avatarUrl,
-    coverImageUrl: profile.coverImageUrl,
-    bio: user.bio,
-    location: {
-      country: user.location?.country ?? 'India',
-      state: user.location?.state,
-      district: user.location?.district,
-      city: user.location?.city,
-      pinCode: user.location?.pinCode,
-    },
-    professionalCategory: profile.professionalCategory,
-    businessProfileType: profile.businessProfileType ?? 'INDIVIDUAL_PROFESSIONAL',
-    businessCategorySlug: profile.businessCategorySlug,
-    businessSubcategory: profile.businessSubcategory,
-    productsAndServices: profile.productsAndServices ?? [],
-    operatingAddress: profile.operatingAddress,
-    serviceAreas: profile.serviceAreas,
-    businessIntroVideoId: profile.businessIntroVideoId?.toString(),
+    ...(visibilityRestricted ? {} : { coverImageUrl: profile.coverImageUrl }),
+    ...(visibilityRestricted
+      ? {}
+      : {
+          headline: profile.headline,
+          about: profile.about,
+          bio: user.bio,
+        }),
+    servicesOffered: allowServices ? profile.servicesOffered ?? [] : [],
+    openToWork: visibilityRestricted ? false : Boolean(profile.openToWork),
+    location: allowLocationDetails
+      ? {
+          country: user.location?.country ?? 'India',
+          state: user.location?.state,
+          district: user.location?.district,
+          city: user.location?.city,
+          pinCode: user.location?.pinCode,
+        }
+      : {
+          country: user.location?.country ?? 'India',
+        },
+    ...(visibilityRestricted
+      ? {}
+      : {
+          professionalCategory: profile.professionalCategory,
+          businessProfileType: profile.businessProfileType ?? 'INDIVIDUAL_PROFESSIONAL',
+          businessCategorySlug: profile.businessCategorySlug,
+          businessSubcategory: profile.businessSubcategory,
+          companyDetails: profile.companyDetails ?? {
+            companyName: user.businessName,
+          },
+          industry: user.industry,
+          businessIntroVideoId: profile.businessIntroVideoId?.toString(),
+        }),
+    productsAndServices: allowServices ? profile.productsAndServices ?? [] : [],
+    ...(allowLocationDetails
+      ? {
+          operatingAddress: profile.operatingAddress,
+          serviceAreas: profile.serviceAreas,
+        }
+      : {}),
     businessVerificationStatus: profile.businessVerificationStatus ?? 'UNVERIFIED',
-    businessVerificationNotes: profile.businessVerificationNotes,
+    ...(privilegedViewer ? { businessVerificationNotes: profile.businessVerificationNotes } : {}),
     indiaEligibilityStatus: user.indiaEligibilityStatus ?? 'REVIEW_REQUIRED',
-    industry: user.industry,
-    skills: user.skills ?? [],
-    companyDetails: profile.companyDetails ?? {
-      companyName: user.businessName,
-    },
-    website: user.website ?? profile.socialLinks?.website,
-    socialLinks: profile.socialLinks ?? {},
-    portfolio: profile.portfolio ?? [],
+    skills: visibilityRestricted ? [] : user.skills ?? [],
+    ...(allowPortfolio
+      ? {
+          website: user.website ?? profile.socialLinks?.website,
+          socialLinks: profile.socialLinks ?? {},
+          portfolio: profile.portfolio ?? [],
+        }
+      : {
+          socialLinks: {},
+          portfolio: [],
+        }),
     followersCount: profile.followersCount ?? 0,
     followingCount: profile.followingCount ?? 0,
+    connectionsCount: profile.connectionsCount ?? 0,
     publishedVideosCount: profile.publishedVideosCount ?? 0,
     roles: user.roles,
     activeRole: user.activeRole,
@@ -132,11 +205,41 @@ export function mergeProfileDTO(
     identityVerificationStatus:
       user.identityVerificationStatus ?? (user.isVerified ? 'VERIFIED' : 'UNVERIFIED'),
     ...(options.roleVerifications ? { roleVerifications: options.roleVerifications } : {}),
-    privacy,
-    ...(isOwner || privacy.showEmail ? { email: user.email } : {}),
-    ...(isOwner || privacy.showPhone ? { phoneNumber: user.phoneNumber } : {}),
+    privacy: isOwner
+      ? privacy
+      : {
+          showEmail: privacy.showEmail,
+          showPhone: privacy.showPhone,
+          allowMessagesFrom: privacy.allowMessagesFrom,
+          profileVisibility: privacy.profileVisibility,
+          showPortfolio: privacy.showPortfolio,
+          showServices: privacy.showServices,
+          showAvailability: privacy.showAvailability,
+          showLocationDetails: privacy.showLocationDetails,
+        },
+    ...(visibilityRestricted ? { privacyRestricted: true } : {}),
+    ...(statusActive
+      ? {
+          statusMessage: profile.statusMessage,
+          statusEmoji: profile.statusEmoji,
+          statusUpdatedAt: profile.statusUpdatedAt?.toISOString(),
+          statusExpiresAt: profile.statusExpiresAt?.toISOString(),
+        }
+      : {}),
+    ...(statusAllowed && options.availability ? { availability: options.availability } : {}),
+    ...(!visibilityRestricted && (privilegedViewer || privacy.showEmail)
+      ? { email: user.email }
+      : {}),
+    ...(!visibilityRestricted && (privilegedViewer || privacy.showPhone)
+      ? { phoneNumber: user.phoneNumber }
+      : {}),
     ...(options.isFollowing !== undefined ? { isFollowing: options.isFollowing } : {}),
     ...(options.isBlockedByMe !== undefined ? { isBlockedByMe: options.isBlockedByMe } : {}),
+    ...(options.connectionStatus ? { connectionStatus: options.connectionStatus } : {}),
+    ...(options.connectionRequestId ? { connectionRequestId: options.connectionRequestId } : {}),
+    ...(options.mutualConnectionsCount !== undefined
+      ? { mutualConnectionsCount: options.mutualConnectionsCount }
+      : {}),
     createdAt: profile.createdAt.toISOString(),
     updatedAt: profile.updatedAt.toISOString(),
   };
@@ -162,13 +265,15 @@ export const profileService = {
     const user = await UserModel.findById(userId);
     if (!user) throw new NotFoundError('User not found', 'USER_NOT_FOUND');
 
-    const [profile, roleMap] = await Promise.all([
+    const [profile, roleMap, presence] = await Promise.all([
       this.ensureProfileForUser(user),
       roleVerificationService.getPublicSummariesForUsers([userId]),
+      UserPresenceModel.findOne({ userId }).lean(),
     ]);
     return mergeProfileDTO(user, profile, {
       isOwner: true,
       roleVerifications: roleMap.get(user._id.toString()) ?? [],
+      availability: presence?.availability,
     });
   },
 
@@ -187,7 +292,11 @@ export const profileService = {
       username?: string;
       avatarUrl?: string;
       coverImageUrl?: string;
+      headline?: string;
+      about?: string;
       bio?: string;
+      servicesOffered?: string[];
+      openToWork?: boolean;
       location?: { country?: string; state?: string; district?: string; city?: string; pinCode?: string };
       professionalCategory?: string;
       businessProfileType?: BusinessProfileType;
@@ -214,7 +323,13 @@ export const profileService = {
       privacy?: {
         showEmail?: boolean;
         showPhone?: boolean;
-        allowMessagesFrom?: 'EVERYONE' | 'FOLLOWERS' | 'NONE';
+        allowMessagesFrom?: 'EVERYONE' | 'CONNECTIONS_ONLY' | 'FOLLOWERS' | 'NONE';
+        profileViewVisibility?: ProfileViewVisibility;
+        profileVisibility?: 'PUBLIC' | 'FOLLOWERS_ONLY' | 'CONNECTIONS_ONLY' | 'PRIVATE';
+        showPortfolio?: boolean;
+        showServices?: boolean;
+        showAvailability?: boolean;
+        showLocationDetails?: boolean;
       };
     },
   ): Promise<ProfessionalProfile> {
@@ -257,6 +372,10 @@ export const profileService = {
       if (input.coverImageUrl) validateExternalHttpUrl(input.coverImageUrl, 'coverImageUrl');
       profile.coverImageUrl = input.coverImageUrl;
     }
+    if (input.headline !== undefined) profile.headline = input.headline;
+    if (input.about !== undefined) profile.about = input.about;
+    if (input.servicesOffered !== undefined) profile.servicesOffered = input.servicesOffered;
+    if (input.openToWork !== undefined) profile.openToWork = input.openToWork;
     if (input.professionalCategory !== undefined) {
       profile.professionalCategory = input.professionalCategory;
     }
@@ -342,6 +461,16 @@ export const profileService = {
         showPhone: input.privacy.showPhone ?? profile.privacy?.showPhone ?? false,
         allowMessagesFrom:
           input.privacy.allowMessagesFrom ?? profile.privacy?.allowMessagesFrom ?? 'EVERYONE',
+        profileViewVisibility:
+          input.privacy.profileViewVisibility ?? profile.privacy?.profileViewVisibility ?? 'FULL',
+        profileVisibility:
+          input.privacy.profileVisibility ?? profile.privacy?.profileVisibility ?? 'PUBLIC',
+        showPortfolio: input.privacy.showPortfolio ?? profile.privacy?.showPortfolio ?? true,
+        showServices: input.privacy.showServices ?? profile.privacy?.showServices ?? true,
+        showAvailability:
+          input.privacy.showAvailability ?? profile.privacy?.showAvailability ?? true,
+        showLocationDetails:
+          input.privacy.showLocationDetails ?? profile.privacy?.showLocationDetails ?? true,
       };
     }
 
@@ -429,6 +558,7 @@ export const profileService = {
   async getPublicProfile(
     identifier: string,
     viewerUserId?: string,
+    viewerIsAdmin = false,
   ): Promise<ProfessionalProfile> {
     let user: UserDocument | null = null;
     let profile: ProfileDocument | null = null;
@@ -455,29 +585,128 @@ export const profileService = {
     }
 
     const isOwner = viewerUserId === user._id.toString();
+    const targetId = user._id.toString();
     let isFollowing = false;
     let isBlockedByMe = false;
+    let connectionStatus: ConnectionStatus = 'NONE';
+    let connectionRequestId: string | undefined;
+    let mutualConnectionsCount = 0;
+
     if (viewerUserId && !isOwner) {
-      const blockedByTarget = await blockService.hasUserBlockedViewer(
-        user._id.toString(),
-        viewerUserId,
-      );
+      const blockedByTarget = await blockService.hasUserBlockedViewer(targetId, viewerUserId);
       if (blockedByTarget) {
         throw new ForbiddenError('This profile is unavailable', 'USER_BLOCKED');
       }
-      [isFollowing, isBlockedByMe] = await Promise.all([
-        FollowModel.exists({ followerId: viewerUserId, followingId: user._id }).then(Boolean),
-        blockService.hasUserBlockedViewer(viewerUserId, user._id.toString()),
-      ]);
+      const pairKey = buildConnectionPairKey(viewerUserId, targetId);
+      const [followingDoc, blockedDoc, connDoc, pendingReq, viewerConns, targetConns] =
+        await Promise.all([
+          FollowModel.exists({ followerId: viewerUserId, followingId: user._id }),
+          blockService.hasUserBlockedViewer(viewerUserId, targetId),
+          ConnectionModel.findOne({ pairKey }).select('_id').lean(),
+          ConnectionRequestModel.findOne({ pairKey, status: 'PENDING' })
+            .select('_id senderId')
+            .lean(),
+          ConnectionModel.find({
+            $or: [{ userAId: viewerUserId }, { userBId: viewerUserId }],
+          })
+            .select('userAId userBId')
+            .lean(),
+          ConnectionModel.find({
+            $or: [{ userAId: targetId }, { userBId: targetId }],
+          })
+            .select('userAId userBId')
+            .lean(),
+        ]);
+
+      isFollowing = Boolean(followingDoc);
+      isBlockedByMe = Boolean(blockedDoc);
+      if (connDoc) {
+        connectionStatus = 'CONNECTED';
+      } else if (pendingReq) {
+        connectionStatus =
+          pendingReq.senderId.toString() === viewerUserId ? 'PENDING_SENT' : 'PENDING_RECEIVED';
+        connectionRequestId = pendingReq._id.toString();
+      }
+      const viewerSet = new Set(
+        viewerConns.map((c) =>
+          c.userAId.toString() === viewerUserId ? c.userBId.toString() : c.userAId.toString(),
+        ),
+      );
+      for (const c of targetConns) {
+        const other = c.userAId.toString() === targetId ? c.userBId.toString() : c.userAId.toString();
+        if (viewerSet.has(other)) mutualConnectionsCount += 1;
+      }
     }
 
-    const rvMap = await roleVerificationService.getPublicSummariesForUsers([user._id.toString()]);
+    const [rvMap, presence] = await Promise.all([
+      roleVerificationService.getPublicSummariesForUsers([targetId]),
+      UserPresenceModel.findOne({ userId: targetId }).lean(),
+    ]);
     return mergeProfileDTO(user, profile, {
       isOwner,
+      isAdmin: viewerIsAdmin,
       isFollowing,
       isBlockedByMe,
-      roleVerifications: rvMap.get(user._id.toString()) ?? [],
+      roleVerifications: rvMap.get(targetId) ?? [],
+      availability: presence?.showOnlineStatus !== false ? presence?.availability : 'OFFLINE',
+      ...(viewerUserId && !isOwner
+        ? { connectionStatus, connectionRequestId, mutualConnectionsCount }
+        : {}),
     });
+  },
+
+  async updateStatusNote(
+    userId: string,
+    input: {
+      statusMessage?: string;
+      statusEmoji?: string;
+      expiresInHours?: number;
+      clear?: boolean;
+    },
+  ): Promise<ProfessionalProfile> {
+    const user = await UserModel.findById(userId);
+    if (!user) throw new NotFoundError('User not found', 'USER_NOT_FOUND');
+    const profile = await this.ensureProfileForUser(user);
+
+    const msg = input.statusMessage?.trim() ?? '';
+    if (input.clear || !msg) {
+      profile.statusMessage = undefined;
+      profile.statusEmoji = undefined;
+      profile.statusUpdatedAt = undefined;
+      profile.statusExpiresAt = undefined;
+    } else {
+      const now = new Date();
+      profile.statusMessage = msg;
+      profile.statusEmoji = input.statusEmoji?.trim() || undefined;
+      profile.statusUpdatedAt = now;
+      profile.statusExpiresAt = input.expiresInHours
+        ? new Date(now.getTime() + input.expiresInHours * 3600_000)
+        : undefined;
+    }
+    await profile.save();
+    return this.getMyProfile(userId);
+  },
+
+  async updateViewPrivacy(
+    userId: string,
+    profileViewVisibility: ProfileViewVisibility,
+  ): Promise<ProfessionalProfile> {
+    const user = await UserModel.findById(userId);
+    if (!user) throw new NotFoundError('User not found', 'USER_NOT_FOUND');
+    const profile = await this.ensureProfileForUser(user);
+    profile.privacy = {
+      showEmail: profile.privacy?.showEmail ?? false,
+      showPhone: profile.privacy?.showPhone ?? false,
+      allowMessagesFrom: profile.privacy?.allowMessagesFrom ?? 'EVERYONE',
+      profileViewVisibility,
+      profileVisibility: profile.privacy?.profileVisibility ?? 'PUBLIC',
+      showPortfolio: profile.privacy?.showPortfolio ?? true,
+      showServices: profile.privacy?.showServices ?? true,
+      showAvailability: profile.privacy?.showAvailability ?? true,
+      showLocationDetails: profile.privacy?.showLocationDetails ?? true,
+    };
+    await profile.save();
+    return this.getMyProfile(userId);
   },
 
   async requestBusinessVerification(

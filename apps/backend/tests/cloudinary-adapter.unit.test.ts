@@ -28,6 +28,9 @@ function applyBaseStagingEnv(): void {
   process.env.CLOUDINARY_FOLDER_PREFIX = 'vyonex-staging';
   process.env.MAX_VIDEO_SIZE_MB = '95';
   process.env.MAX_IMAGE_SIZE_MB = '10';
+  process.env.FIREBASE_PROJECT_ID = 'vyonex-staging-unit';
+  process.env.FIREBASE_CLIENT_EMAIL = 'fcm-unit@vyonex-staging-unit.iam.gserviceaccount.com';
+  process.env.FIREBASE_PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----\\n${'A'.repeat(96)}\\n-----END PRIVATE KEY-----`;
 }
 
 describe('VYONEX Stage 10A: CloudinaryStorageAdapter & Staging Env Validation (Mocked)', () => {

@@ -31,6 +31,14 @@ export const subscriptionController = {
     return sendSuccess(res, checkout, 'Razorpay subscription checkout initialized', 201);
   }),
 
+  refreshStatus: asyncHandler(async (req: Request, res: Response) => {
+    const refreshed = await subscriptionService.refreshSubscriptionStatus(
+      req.auth!.userId,
+      String(req.params.subscriptionId),
+    );
+    return sendSuccess(res, refreshed, 'Subscription status synchronized from Razorpay');
+  }),
+
   verifyCheckout: asyncHandler(async (req: Request, res: Response) => {
     const sub = await subscriptionService.verifySubscriptionCheckout(
       req.auth!.userId,

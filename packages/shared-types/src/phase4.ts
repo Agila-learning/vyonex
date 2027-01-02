@@ -6,7 +6,7 @@ export type ConversationType = (typeof CONVERSATION_TYPES)[number];
 export const MESSAGE_TYPES = ['TEXT', 'SYSTEM', 'PROJECT_UPDATE'] as const;
 export type MessageType = (typeof MESSAGE_TYPES)[number];
 
-export const MESSAGE_ATTACHMENT_KINDS = ['IMAGE', 'PDF', 'DOCUMENT'] as const;
+export const MESSAGE_ATTACHMENT_KINDS = ['IMAGE', 'PDF', 'DOCUMENT', 'VOICE'] as const;
 export type MessageAttachmentKind = (typeof MESSAGE_ATTACHMENT_KINDS)[number];
 
 export interface MessageAttachment {
@@ -17,6 +17,7 @@ export interface MessageAttachment {
   sizeBytes: number;
   storageKey: string;
   url: string;
+  durationSeconds?: number;
 }
 
 export interface ConversationLeadContext {
@@ -41,6 +42,10 @@ export const PREDEFINED_REACTIONS = ['👍', '❤️', '🚀', '👏', '💡', '
 export type PredefinedReaction = (typeof PREDEFINED_REACTIONS)[number];
 
 export const MESSAGE_EDIT_WINDOW_MINUTES = 15;
+export const MESSAGE_DELETE_WINDOW_HOURS = 24;
+
+export const MESSAGE_DELETE_MODES = ['FOR_ME', 'FOR_EVERYONE'] as const;
+export type MessageDeleteMode = (typeof MESSAGE_DELETE_MODES)[number];
 
 export interface ConversationMemberInfo {
   userId: string;
@@ -93,6 +98,7 @@ export interface MessageItem {
   editedAt?: string;
   isDeleted: boolean;
   deletedAt?: string;
+  deletedForMe?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -129,7 +135,10 @@ export interface ConversationItem {
 export interface UserPresenceInfo {
   userId: string;
   isOnline: boolean;
-  availability: 'AVAILABLE' | 'BUSY' | 'AWAY' | 'OFFLINE';
+  availability: 'AVAILABLE' | 'BUSY' | 'DO_NOT_DISTURB' | 'AWAY' | 'ON_LEAVE' | 'OFFLINE';
+  dndUntil?: string;
+  statusMessage?: string;
+  statusEmoji?: string;
   lastSeenAt?: string;
   showOnlineStatus: boolean;
   showLastSeen: boolean;

@@ -19,6 +19,8 @@ import {
   BusinessServiceScope,
   BusinessVerificationStatus,
   IndiaEligibilityStatus,
+  PROFILE_VISIBILITY_MODES,
+  ProfileVisibilityMode,
   VideoItem,
 } from '@vyonex/shared-types';
 import { upsertProfessionalProfileSchema } from '@vyonex/validation';
@@ -41,6 +43,10 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
   const [businessSubcategory, setBusinessSubcategory] = useState<string | undefined>(undefined);
   const [professionalCategory, setProfessionalCategory] = useState('');
   const [industry, setIndustry] = useState('');
+  const [headline, setHeadline] = useState('');
+  const [about, setAbout] = useState('');
+  const [servicesOfferedText, setServicesOfferedText] = useState('');
+  const [openToWork, setOpenToWork] = useState(false);
   const [bio, setBio] = useState('');
   const [city, setCity] = useState('');
   const [district, setDistrict] = useState('');
@@ -62,7 +68,13 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
   const [verificationNotes, setVerificationNotes] = useState('');
   const [portfolioTitle, setPortfolioTitle] = useState('');
   const [portfolioDesc, setPortfolioDesc] = useState('');
+  const [profileVisibility, setProfileVisibility] = useState<ProfileVisibilityMode>('PUBLIC');
   const [showEmail, setShowEmail] = useState(false);
+  const [showPhone, setShowPhone] = useState(false);
+  const [showPortfolio, setShowPortfolio] = useState(true);
+  const [showServices, setShowServices] = useState(true);
+  const [showAvailability, setShowAvailability] = useState(true);
+  const [showLocationDetails, setShowLocationDetails] = useState(true);
   const [saving, setSaving] = useState(false);
   const [requestingVerification, setRequestingVerification] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +93,10 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
         setBusinessCategorySlug(p.businessCategorySlug);
         setBusinessSubcategory(p.businessSubcategory);
         setProfessionalCategory(p.professionalCategory ?? '');
+        setHeadline(p.headline ?? '');
+        setAbout(p.about ?? '');
+        setServicesOfferedText((p.servicesOffered ?? []).join(', '));
+        setOpenToWork(Boolean(p.openToWork));
         setIndustry(p.industry ?? '');
         setBio(p.bio ?? '');
         setCity(p.location.city ?? '');
@@ -99,7 +115,13 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
         setBusinessIntroVideoId(p.businessIntroVideoId);
         if (p.businessVerificationStatus) setVerificationStatus(p.businessVerificationStatus);
         if (p.indiaEligibilityStatus) setIndiaEligibility(p.indiaEligibilityStatus);
+        if (p.privacy?.profileVisibility) setProfileVisibility(p.privacy.profileVisibility);
         setShowEmail(Boolean(p.privacy?.showEmail));
+        setShowPhone(Boolean(p.privacy?.showPhone));
+        setShowPortfolio(p.privacy?.showPortfolio !== false);
+        setShowServices(p.privacy?.showServices !== false);
+        setShowAvailability(p.privacy?.showAvailability !== false);
+        setShowLocationDetails(p.privacy?.showLocationDetails !== false);
         if (videosRes?.data.items) setMyVideos(videosRes.data.items);
       } catch {
         // Ignore initial load error
@@ -158,6 +180,10 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
       businessCategorySlug,
       businessSubcategory,
       professionalCategory: professionalCategory.trim() || undefined,
+      headline: headline.trim() || undefined,
+      about: about.trim() || undefined,
+      servicesOffered: splitCsv(servicesOfferedText),
+      openToWork,
       industry: industry.trim() || undefined,
       bio: bio.trim() || undefined,
       website: website.trim() || undefined,
@@ -195,7 +221,15 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
         linkedin: linkedin.trim() || undefined,
       },
       skills: splitCsv(skillsText),
-      privacy: { showEmail },
+      privacy: {
+        profileVisibility,
+        showEmail,
+        showPhone,
+        showPortfolio,
+        showServices,
+        showAvailability,
+        showLocationDetails,
+      },
     };
 
     if (portfolioTitle.trim()) {
@@ -350,6 +384,12 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
           />
 
           <VInput
+            label="Profile Headline (Short Tagline)"
+            value={headline}
+            onChangeText={setHeadline}
+            placeholder="e.g. Cloud Architect | Helping Indian SaaS scale"
+          />
+          <VInput
             label="Professional Headline / Category"
             value={professionalCategory}
             onChangeText={setProfessionalCategory}
@@ -357,12 +397,31 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
           />
           <VInput label="Industry" value={industry} onChangeText={setIndustry} />
           <VInput
+            label="Services Offered (comma-separated)"
+            value={servicesOfferedText}
+            onChangeText={setServicesOfferedText}
+            placeholder="UI/UX Audits, React Native Apps, DevOps Retainer"
+          />
+          <VInput
             label="Products & Services (comma-separated)"
             value={productsText}
             onChangeText={setProductsText}
             placeholder="Custom ERP, Cloud Migration, Logistics Consulting"
           />
-          <VInput label="Bio" value={bio} onChangeText={setBio} multiline />
+          <VInput
+            label="About / Extended Professional Summary"
+            value={about}
+            onChangeText={setAbout}
+            multiline
+            placeholder="Share your background, key wins, and collaboration focus..."
+          />
+          <VInput label="Short Bio" value={bio} onChangeText={setBio} multiline />
+          <View style={styles.switchRow}>
+            <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>
+              Open to Job &amp; Freelance Opportunities
+            </Text>
+            <Switch value={openToWork} onValueChange={setOpenToWork} />
+          </View>
 
           <VIndiaLocationPicker
             value={{ state, district, city, pinCode }}
@@ -476,11 +535,67 @@ export const EditProfessionalProfileScreen: React.FC<{ onBack: () => void }> = (
             onChangeText={setPortfolioDesc}
           />
 
+          <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+            Profile Visibility
+          </Text>
+          <View style={styles.chipWrap}>
+            {PROFILE_VISIBILITY_MODES.map((visKey) => {
+              const active = profileVisibility === visKey;
+              return (
+                <TouchableOpacity
+                  key={visKey}
+                  onPress={() => setProfileVisibility(visKey)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active ? theme.accent : theme.surfaceSubtle,
+                      borderColor: active ? theme.accent : theme.border,
+                    },
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: active ? '#FFF' : theme.textSecondary }}>
+                    {visKey.replace(/_/g, ' ')}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
           <View style={styles.switchRow}>
             <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>
               Show Email Publicly
             </Text>
             <Switch value={showEmail} onValueChange={setShowEmail} />
+          </View>
+          <View style={styles.switchRow}>
+            <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>
+              Show Phone Publicly
+            </Text>
+            <Switch value={showPhone} onValueChange={setShowPhone} />
+          </View>
+          <View style={styles.switchRow}>
+            <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>
+              Show Portfolio &amp; Links
+            </Text>
+            <Switch value={showPortfolio} onValueChange={setShowPortfolio} />
+          </View>
+          <View style={styles.switchRow}>
+            <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>
+              Show Services &amp; Products
+            </Text>
+            <Switch value={showServices} onValueChange={setShowServices} />
+          </View>
+          <View style={styles.switchRow}>
+            <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>
+              Show Availability &amp; Status Note
+            </Text>
+            <Switch value={showAvailability} onValueChange={setShowAvailability} />
+          </View>
+          <View style={styles.switchRow}>
+            <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>
+              Show City, District &amp; PIN Details
+            </Text>
+            <Switch value={showLocationDetails} onValueChange={setShowLocationDetails} />
           </View>
 
           {error && <Text style={{ color: theme.danger, fontSize: 12 }}>{error}</Text>}

@@ -11,8 +11,10 @@ import {
   loginSchema,
   refreshTokenSchema,
   registerSchema,
+  requestEmailOtpSchema,
   resendVerificationSchema,
   resetPasswordSchema,
+  verifyEmailOtpSchema,
   verifyEmailSchema,
 } from './auth.validation';
 
@@ -66,6 +68,20 @@ authRouter.post(
   verificationResendLimiter,
   validateRequest({ body: resendVerificationSchema }),
   authController.resendVerification,
+);
+authRouter.post(
+  '/email-otp/request',
+  authenticate,
+  verificationResendLimiter,
+  validateRequest({ body: requestEmailOtpSchema }),
+  authController.requestEmailOtp,
+);
+authRouter.post(
+  '/email-otp/verify',
+  authenticate,
+  authLimiter,
+  validateRequest({ body: verifyEmailOtpSchema }),
+  authController.verifyEmailOtp,
 );
 
 // Future Phase interfaces (explicitly return 501 until provider keys are configured)

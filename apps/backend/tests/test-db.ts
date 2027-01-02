@@ -1,5 +1,6 @@
 import path from 'path';
 import dotenv from 'dotenv';
+import mongoose from 'mongoose';
 import { NoopEmailProvider } from '../src/common/email/brevoEmailProvider';
 import { setEmailProviderOverride } from '../src/common/email/email.service';
 import { connectDatabase, disconnectDatabase } from '../src/config/database';
@@ -42,6 +43,12 @@ export async function setupAtlasTestEnvironment(): Promise<string> {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       await connectDatabase(testUri);
+      if (mongoose.connection.name !== 'vyonex_test') {
+        await disconnectDatabase().catch(() => {});
+        throw new Error(
+          `Safety guard aborted integration test setup: connected to "${mongoose.connection.name}" instead of "vyonex_test"`,
+        );
+      }
       await roleService.ensureDefaultRolesAndPermissions();
       return testUri;
     } catch (err) {

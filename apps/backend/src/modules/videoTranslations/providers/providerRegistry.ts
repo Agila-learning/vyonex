@@ -23,6 +23,14 @@ export function setTranslationProviderOverrides(
   overrideSuite = overrides;
 }
 
+export function isTranslationProviderOverridden(): boolean {
+  return Boolean(
+    overrideSuite?.translation &&
+      overrideSuite?.speechToText &&
+      overrideSuite?.audioProcessing,
+  );
+}
+
 export function getTranslationProviders(): TranslationProviderSuite {
   return {
     languageDetection: overrideSuite?.languageDetection ?? defaultSuite.languageDetection,

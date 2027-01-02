@@ -12,6 +12,7 @@ import { AdminBadge, AdminButton, AdminCard, AdminConfirmModal, AdminEmptyState,
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { adminMobileApi } from '../lib/api';
+import { getAdminPushDiagnostics, registerAdminPushDevice } from '../lib/pushNotifications';
 
 export const AdminApprovalsPlaceholderScreen: React.FC = () => {
   const { theme } = useTheme();
@@ -94,6 +95,39 @@ export const AdminSettingsScreen: React.FC = () => {
   const [health, setHealth] = useState<HealthCheckResponse | null>(null);
   const [opsHealth, setOpsHealth] = useState<AdminOperationsHealthResponse | null>(null);
   const [opsLoading, setOpsLoading] = useState(false);
+  const [pushDiag, setPushDiag] = useState(() => getAdminPushDiagnostics());
+  const [pushStatus, setPushStatus] = useState<{
+    activeDeviceCount: number;
+    fcmConfigured: boolean;
+  } | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+
+  const loadPushDiagnostics = async () => {
+    setPushDiag(getAdminPushDiagnostics());
+    try {
+      const res = await adminMobileApi.notifications.getPushStatus();
+      setPushStatus({
+        activeDeviceCount: res.data.activeDeviceCount,
+        fcmConfigured: res.data.fcmConfigured,
+      });
+    } catch {
+      // Ignore transient status fetch error
+    }
+  };
+
+  useEffect(() => {
+    void loadPushDiagnostics();
+  }, []);
+
+  const refreshPushRegistration = async () => {
+    setPushBusy(true);
+    try {
+      await registerAdminPushDevice();
+      await loadPushDiagnostics();
+    } finally {
+      setPushBusy(false);
+    }
+  };
   const [mfaSetup, setMfaSetup] = useState<AdminMfaSetupResponse | null>(null);
   const [mfaCode, setMfaCode] = useState('');
   const [mfaBusy, setMfaBusy] = useState(false);
@@ -285,6 +319,31 @@ export const AdminSettingsScreen: React.FC = () => {
             variant="outline"
             loading={opsLoading}
             onPress={() => void checkHealth()}
+          />
+        </AdminCard>
+
+        <AdminCard style={{ gap: 10 }}>
+          <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+            Push Notification Readiness
+          </Text>
+          <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+            Provider: {pushDiag.provider} · Permission: {pushDiag.permissionStatus ?? 'unknown'} · Local:{' '}
+            {pushDiag.registered ? 'Registered' : 'Not Registered'}
+          </Text>
+          {pushStatus && (
+            <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+              Registered Admin Devices: {pushStatus.activeDeviceCount} · Server FCM:{' '}
+              {pushStatus.fcmConfigured ? 'Configured' : 'Unavailable'}
+            </Text>
+          )}
+          {pushDiag.lastError && (
+            <Text style={{ color: theme.danger, fontSize: 12 }}>{pushDiag.lastError}</Text>
+          )}
+          <AdminButton
+            title="Refresh Admin Push Token"
+            variant="outline"
+            loading={pushBusy}
+            onPress={() => void refreshPushRegistration()}
           />
         </AdminCard>
 

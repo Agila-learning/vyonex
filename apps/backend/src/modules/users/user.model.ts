@@ -51,6 +51,11 @@ export interface UserDocument extends Document {
   authProviders: AuthProviderType[];
   emailVerificationTokenHash?: string;
   emailVerificationExpiresAt?: Date;
+  emailOtpHash?: string;
+  emailOtpExpiresAt?: Date;
+  emailOtpAttempts?: number;
+  emailOtpLastSentAt?: Date;
+  welcomeEmailSentAt?: Date;
   passwordResetTokenHash?: string;
   passwordResetExpiresAt?: Date;
   adminMfaEnabled?: boolean;
@@ -63,6 +68,7 @@ export interface UserDocument extends Document {
   deletionRequestedAt?: Date;
   deletionScheduledAt?: Date;
   privacyAnonymizedAt?: Date;
+  tokenValidAfter?: Date;
   notificationPreferences?: {
     socialInteractions?: boolean;
     projectUpdates?: boolean;
@@ -72,6 +78,7 @@ export interface UserDocument extends Document {
     rewardUpdates?: boolean;
     billingAndSecurity?: boolean;
     marketingEmails?: boolean;
+    hideLockScreenPreviews?: boolean;
   };
   lastLoginAt?: Date;
   createdAt: Date;
@@ -234,6 +241,26 @@ const userSchema = new Schema<UserDocument>(
       type: Date,
       select: false,
     },
+    emailOtpHash: {
+      type: String,
+      select: false,
+    },
+    emailOtpExpiresAt: {
+      type: Date,
+      select: false,
+    },
+    emailOtpAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    emailOtpLastSentAt: {
+      type: Date,
+      select: false,
+    },
+    welcomeEmailSentAt: {
+      type: Date,
+    },
     passwordResetTokenHash: {
       type: String,
       select: false,
@@ -277,6 +304,9 @@ const userSchema = new Schema<UserDocument>(
     privacyAnonymizedAt: {
       type: Date,
     },
+    tokenValidAfter: {
+      type: Date,
+    },
     notificationPreferences: {
       socialInteractions: { type: Boolean, default: true },
       projectUpdates: { type: Boolean, default: true },
@@ -286,6 +316,7 @@ const userSchema = new Schema<UserDocument>(
       rewardUpdates: { type: Boolean, default: true },
       billingAndSecurity: { type: Boolean, default: true },
       marketingEmails: { type: Boolean, default: false },
+      hideLockScreenPreviews: { type: Boolean, default: false },
     },
     lastLoginAt: {
       type: Date,

@@ -3,6 +3,24 @@ export interface UserNotificationRouteTarget {
   params?: Record<string, unknown>;
 }
 
+const SUBSCRIPTION_ENTITIES = new Set([
+  'SUBSCRIPTION',
+  'SUBSCRIPTION_PAYMENT',
+  'SUBSCRIPTION_MANDATE',
+  'SUBSCRIPTION_REFUND',
+  'SUBSCRIPTION_INVOICE',
+]);
+
+const REWARD_ENTITIES = new Set([
+  'REWARD',
+  'REWARD_WALLET',
+  'REWARD_REDEMPTION',
+  'REWARD_COUPON',
+  'REWARD_ACHIEVEMENT',
+  'REWARD_EXPERIENCE',
+  'REFERRAL',
+]);
+
 export function resolveUserNotificationRoute(
   data: unknown,
 ): UserNotificationRouteTarget | null {
@@ -41,11 +59,38 @@ export function resolveUserNotificationRoute(
   if (entityType === 'VIDEO_TRANSLATION' && entityId) {
     return { screen: 'VideoTranslationManager', params: { videoId: entityId } };
   }
-  if (entityType === 'SUBSCRIPTION') {
+  if (SUBSCRIPTION_ENTITIES.has(entityType)) {
     return { screen: 'SubscriptionHub' };
   }
-  if (entityType === 'REWARD') {
+  if (entityType === 'SCRATCH_CARD' || type === 'SCRATCH_CARD_UNLOCKED') {
+    return {
+      screen: 'RewardsHub',
+      ...(entityId ? { params: { focusScratchCardId: entityId } } : {}),
+    };
+  }
+  if (REWARD_ENTITIES.has(entityType)) {
     return { screen: 'RewardsHub' };
+  }
+  if (type === 'CONNECTION_REQUEST_RECEIVED' || entityType === 'CONNECTION_REQUEST') {
+    return { screen: 'NetworkHub', params: { initialTab: 'requests' } };
+  }
+  if (entityType === 'PROFILE_VIEW' || type === 'PROFILE_VIEWED') {
+    return { screen: 'ProfileViews' };
+  }
+  if (entityType === 'PROFILE' && entityId) {
+    return { screen: 'PublicProfile', params: { userId: entityId } };
+  }
+  if ((entityType === 'JOB' || entityType === 'JOB_APPLICATION') && entityId) {
+    return { screen: 'JobDetails', params: { jobId: entityId } };
+  }
+  if (entityType === 'POST') {
+    return { screen: 'FeedPosts' };
+  }
+  if (entityType === 'STORY') {
+    return { screen: 'Tabs' };
+  }
+  if (entityType === 'ROLE_VERIFICATION') {
+    return { screen: 'RoleVerification', params: {} };
   }
 
   return { screen: 'Notifications' };

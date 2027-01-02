@@ -8,7 +8,9 @@ import {
   adminAdjustPointsSchema,
   adminCampaignListQuerySchema,
   adminModerateCampaignSchema,
+  adminModeratePostOrJobSchema,
   adminModerateSubmissionSchema,
+  adminRemoveCommentSchema,
   adminProcessRefundSchema,
   adminProjectConfigSchema,
   adminProjectListQuerySchema,
@@ -40,6 +42,9 @@ import {
   createCouponSchema,
   createOrUpdateCatalogRewardSchema,
   createReferralCampaignSchema,
+  createScratchCampaignSchema,
+  grantScratchCardSchema,
+  moderateStorySchema,
   moderationApproveSchema,
   moderationRejectSchema,
   resolveLeadReportSchema,
@@ -258,6 +263,17 @@ adminRouter.patch(
   requirePermissions(PERMISSIONS.VIDEO_MODERATE),
   validateRequest({ params: reportIdParam, body: resolveReportSchema }),
   adminController.resolveReport,
+);
+
+const commentIdParam = z.object({
+  commentId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid comment ID'),
+});
+
+adminRouter.post(
+  '/comments/:commentId/remove',
+  requirePermissions(PERMISSIONS.VIDEO_MODERATE),
+  validateRequest({ params: commentIdParam, body: adminRemoveCommentSchema }),
+  adminController.removeComment,
 );
 
 const projectIdParam = z.object({
@@ -724,6 +740,17 @@ adminRouter.post('/rewards/coupons', requirePermissions(PERMISSIONS.ADMIN_SETTIN
 adminRouter.get('/rewards/referrals', requirePermissions(PERMISSIONS.ADMIN_USER_READ), adminController.listAdminReferrals);
 adminRouter.get('/rewards/referral-campaigns', requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE), adminController.listAdminReferralCampaigns);
 adminRouter.post('/rewards/referral-campaigns', requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE), validateRequest({ body: createReferralCampaignSchema }), adminController.createAdminReferralCampaign);
+const scratchCampaignParam = z.object({ campaignId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid campaign ID') });
+const scratchCampaignUpdateSchema = z.object({
+  title: z.string().trim().min(3).max(120).optional(),
+  description: z.string().trim().min(5).max(500).optional(),
+  isActive: z.boolean().optional(),
+  endDate: z.string().datetime().nullable().optional(),
+});
+adminRouter.get('/rewards/scratch-campaigns', requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE), adminController.listScratchCampaigns);
+adminRouter.post('/rewards/scratch-campaigns', requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE), validateRequest({ body: createScratchCampaignSchema }), adminController.createScratchCampaign);
+adminRouter.patch('/rewards/scratch-campaigns/:campaignId', requirePermissions(PERMISSIONS.ADMIN_SETTINGS_MANAGE), validateRequest({ params: scratchCampaignParam, body: scratchCampaignUpdateSchema }), adminController.updateScratchCampaign);
+adminRouter.post('/rewards/scratch-cards/grant', requirePermissions(PERMISSIONS.ADMIN_USER_UPDATE), validateRequest({ body: grantScratchCardSchema }), adminController.grantScratchCard);
 adminRouter.get('/rewards/experience-applications', requirePermissions(PERMISSIONS.ADMIN_USER_READ), adminController.listAdminExperienceApplications);
 adminRouter.patch('/rewards/experience-applications/:appId', requirePermissions(PERMISSIONS.ADMIN_USER_UPDATE), validateRequest({ params: rwAppParam, body: reviewExperienceApplicationSchema }), adminController.reviewExperienceApplication);
 adminRouter.get('/rewards/fraud-cases', requirePermissions(PERMISSIONS.ADMIN_USER_READ), adminController.listRewardFraudCases);
@@ -921,4 +948,49 @@ adminRouter.post(
   requirePermissions(PERMISSIONS.ADMIN_USER_READ),
   validateRequest({ params: adminVerificationIdParamSchema }),
   roleVerificationController.adminGetEvidenceLinks,
+);
+
+const adminStoryParamSchema = z.object({
+  storyId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid story ID'),
+});
+adminRouter.get(
+  '/stories',
+  requirePermissions(PERMISSIONS.VIDEO_MODERATE),
+  adminController.listAdminStories,
+);
+adminRouter.patch(
+  '/stories/:storyId/moderate',
+  requirePermissions(PERMISSIONS.VIDEO_MODERATE),
+  validateRequest({ params: adminStoryParamSchema, body: moderateStorySchema }),
+  adminController.moderateAdminStory,
+);
+
+const adminJobParamSchema = z.object({
+  jobId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid job ID'),
+});
+adminRouter.get(
+  '/jobs',
+  requirePermissions(PERMISSIONS.VIDEO_MODERATE),
+  adminController.listAdminJobs,
+);
+adminRouter.patch(
+  '/jobs/:jobId/moderate',
+  requirePermissions(PERMISSIONS.VIDEO_MODERATE),
+  validateRequest({ params: adminJobParamSchema, body: adminModeratePostOrJobSchema }),
+  adminController.moderateAdminJob,
+);
+
+const adminPostParamSchema = z.object({
+  postId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid post ID'),
+});
+adminRouter.get(
+  '/posts',
+  requirePermissions(PERMISSIONS.VIDEO_MODERATE),
+  adminController.listAdminPosts,
+);
+adminRouter.patch(
+  '/posts/:postId/moderate',
+  requirePermissions(PERMISSIONS.VIDEO_MODERATE),
+  validateRequest({ params: adminPostParamSchema, body: adminModeratePostOrJobSchema }),
+  adminController.moderateAdminPost,
 );

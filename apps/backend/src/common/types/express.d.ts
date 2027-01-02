@@ -7,6 +7,7 @@ export interface AuthenticatedContext {
   activeRole: AccountRole;
   permissions: PermissionKey[];
   scope: TokenScope;
+  sessionFamily?: string;
 }
 
 declare global {
