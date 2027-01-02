@@ -146,11 +146,45 @@ describe('Stage 17G: Native Configuration Hardening, Firebase Fail-Closed Valida
 
           const manifestResult = await manifestMod({
             modRequest: {},
-            modResults: { manifest: { application: [{ $: { 'android:name': '.MainApplication' } }] } },
+            modResults: {
+              manifest: {
+                $: {},
+                application: [
+                  {
+                    $: { 'android:name': '.MainApplication' },
+                    'meta-data': [
+                      {
+                        $: {
+                          'android:name':
+                            'com.google.firebase.messaging.default_notification_channel_id',
+                          'android:value': 'vyonex_default',
+                        },
+                      },
+                      {
+                        $: {
+                          'android:name':
+                            'com.google.firebase.messaging.default_notification_color',
+                          'android:resource': '@color/notification_icon_color',
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
           });
+          expect(manifestResult.modResults.manifest.$['xmlns:tools']).toBe(
+            'http://schemas.android.com/tools',
+          );
           expect(manifestResult.modResults.manifest.application[0].$['android:usesCleartextTraffic']).toBe(
             envName === 'development' ? 'true' : 'false',
           );
+          expect(
+            manifestResult.modResults.manifest.application[0]['meta-data'][0].$['tools:replace'],
+          ).toBe('android:value');
+          expect(
+            manifestResult.modResults.manifest.application[0]['meta-data'][1].$['tools:replace'],
+          ).toBe('android:resource');
 
           const gradleResult = await gradleMod({
             modRequest: {},

@@ -47,8 +47,22 @@ function withAndroidBuildAndNetworkConfig(config, props = {}) {
   const { allowCleartext } = resolveCleartextTrafficPolicy(config, props, process.env);
 
   let updated = withAndroidManifest(config, (mod) => {
+    mod.modResults.manifest.$ = mod.modResults.manifest.$ || {};
+    if (!mod.modResults.manifest.$['xmlns:tools']) {
+      mod.modResults.manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
+    }
     const application = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
     application.$['android:usesCleartextTraffic'] = allowCleartext ? 'true' : 'false';
+
+    const metaList = Array.isArray(application['meta-data']) ? application['meta-data'] : [];
+    for (const meta of metaList) {
+      const name = meta && meta.$ && meta.$['android:name'];
+      if (name === 'com.google.firebase.messaging.default_notification_channel_id') {
+        meta.$['tools:replace'] = 'android:value';
+      } else if (name === 'com.google.firebase.messaging.default_notification_color') {
+        meta.$['tools:replace'] = 'android:resource';
+      }
+    }
     return mod;
   });
 
