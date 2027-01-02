@@ -59,7 +59,7 @@ function withAndroidBuildAndNetworkConfig(config, props = {}) {
     mod.modResults.push({
       type: 'property',
       key: 'android.kotlinVersion',
-      value: '1.9.24',
+      value: '1.9.25',
     });
     return mod;
   });

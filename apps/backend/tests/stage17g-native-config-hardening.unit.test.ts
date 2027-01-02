@@ -159,7 +159,7 @@ describe('Stage 17G: Native Configuration Hardening, Firebase Fail-Closed Valida
           expect(gradleResult.modResults).toContainEqual({
             type: 'property',
             key: 'android.kotlinVersion',
-            value: '1.9.24',
+            value: '1.9.25',
           });
         }
       },
